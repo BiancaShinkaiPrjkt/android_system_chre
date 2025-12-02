@@ -470,6 +470,7 @@ pw::Status ProducerBase::commit(size_t count) {
   }
   mReserved -= count;
   advanceWriteIndex(count, /*data=*/std::nullopt);
+  mDataNotifier->onWrite(*this);
   return pw::OkStatus();
 }
 
@@ -483,6 +484,7 @@ pw::Result<size_t> ProducerBase::push(pw::ConstByteSpan data,
   }
   PW_TRY_ASSIGN(auto count, checkAvailable(data.size(), allOrNothing));
   advanceWriteIndex(count, data);
+  mDataNotifier->onWrite(*this);
   return count;
 }
 
@@ -668,6 +670,9 @@ pw::Result<uint32_t> ProducerBase::addConsumer(pw::ConstByteSpan id,
     region.allocator->Deallocate(desc);
     return pw::Status::ResourceExhausted();
   }
+  PW_TRY(checkPolicy(policy));
+  // Set the policy on the node.
+  node->policy = policy;
   // Initialize the descriptor.
   std::memset(desc, 0, sizeof(internal::ConsumerDesc));
   // Let the consumer know if they are overwritable.
@@ -685,6 +690,7 @@ pw::Result<uint32_t> ProducerBase::addConsumer(pw::ConstByteSpan id,
 
 pw::Status ProducerBase::updateConsumerPolicy(pw::ConstByteSpan id,
                                               ConsumerPolicy policy) {
+  PW_TRY(checkPolicy(policy));
   for (auto node = mQueue->consumerList.begin();
        node != mQueue->consumerList.end();) {
     if (id.size() == node->id.size() &&
@@ -760,6 +766,20 @@ void ProducerBase::eraseConsumerNode(
   // Delete the descriptor and node.
   nodePtr->region.allocator->Delete(nodePtr->desc);
   mRegion.allocator->Delete(nodePtr);
+}
+
+pw::Status ProducerBase::checkPolicy(ConsumerPolicy policy) {
+  if (policy.notification == NotificationPolicy::kHighWaterMark ||
+      policy.notification == NotificationPolicy::kOpportunistic) {
+    uint64_t threshold = policy.data;
+    if (mQueue->config.mode == Queue::DataConfig::Mode::kFixedSize) {
+      threshold *= mQueue->config.fixedSize.elementSize;
+    }
+    if (threshold > capacity()) {
+      return pw::Status::InvalidArgument();
+    }
+  }
+  return pw::OkStatus();
 }
 
 pw::Result<std::pair<Queue *, ConsumerDesc *>> ConsumerBase::checkArgs(
@@ -879,7 +899,7 @@ pw::Result<pw::ConstByteSpan> ConsumerBase::peek(size_t count) {
   return pw::ConstByteSpan(data, count);
 }
 
-pw::Status ConsumerBase::release(size_t count) {
+pw::Status ConsumerBase::releaseNoNotify(size_t count) {
   PW_TRY(checkState());
   // It is valid to peek more than the available count. If so, clear mPeeked
   // and update mAvailable.
@@ -900,7 +920,7 @@ pw::Status ConsumerBase::release(size_t count) {
   return pw::OkStatus();
 }
 
-pw::Status ConsumerBase::pop(pw::ByteSpan data) {
+pw::Status ConsumerBase::popNoNotify(pw::ByteSpan data) {
   if (mPeeked) {  // pop() is not allowed when there is un-release()d data.
     return pw::Status::FailedPrecondition();
   }
@@ -916,6 +936,7 @@ pw::Status ConsumerBase::resync(size_t offset) {
     return pw::Status::OutOfRange();
   }
   advanceReadIndex(mAvailable - offset, /*buf=*/std::nullopt);
+  maybeNotifyOnRead();
   mAvailable -= offset;
   mPeeked = 0;  // Reset the current block/index to the new head.
   return pw::OkStatus();
@@ -947,8 +968,9 @@ pw::Status ConsumerBase::checkAvailable(size_t count) {
   return pw::OkStatus();
 }
 
-void ConsumerBase::advanceReadIndex(size_t count,
-                                    std::optional<pw::ByteSpan> buf) {
+size_t ConsumerBase::advanceReadIndex(size_t count,
+                                      std::optional<pw::ByteSpan> buf,
+                                      bool stopOnNextBlock) {
   auto pending = count;
   auto readIndex = mDesc->readIndex.load();
   uint32_t blockIndex = (readIndex + mDesc->indexCorrection) % kBlockCapacity;
@@ -973,10 +995,17 @@ void ConsumerBase::advanceReadIndex(size_t count,
           indexCorrectionIncrement(mHeadBlock, nextBlock, kBlockCapacity);
       mHeadBlock = nextBlock;
       blockIndex = mHeadBlock->baseIndex.load();
+      if (stopOnNextBlock) {
+        break;
+      }
     }
   }
-  mDesc->readIndex.store(readIndex + count);
+  mDesc->readIndex.store(readIndex + count - pending);
   mDesc->indexCorrection = correction;
+  return count - pending;
+}
+
+void ConsumerBase::maybeNotifyOnRead() {
   if (getProducerFlags(mCurrentFlags) == ProducerFlags::kBlocking) {
     notifyProducer();
     clearFlags();
@@ -998,8 +1027,7 @@ pw::Status ConsumerBase::handleOverwrite() {
   // as that would require the capacity to have increased (meaning the epoch
   // would have changed).
   PW_ASSERT(mAvailable >= offset);
-  advanceReadIndex(mAvailable - offset, /*buf=*/std::nullopt);
-  mAvailable -= offset;
+  PW_TRY(overwriteFastForward(offset));
   // If the epoch changed since we attempted to fast forward, the fast forward
   // is invalidated. Sync to the producer.
   if (mQueue->blockListEpoch.load() != mBlockListEpoch) {
@@ -1012,6 +1040,12 @@ pw::Status ConsumerBase::updateAvailable() {
   PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
   mAvailable =
       writeReadDiff(producerDesc->writeIndex.load(), mDesc->readIndex.load());
+  return pw::OkStatus();
+}
+
+pw::Status ConsumerBase::overwriteFastForward(size_t offset) {
+  advanceReadIndex(mAvailable - offset, /*buf=*/std::nullopt);
+  mAvailable -= offset;
   return pw::OkStatus();
 }
 
@@ -1059,14 +1093,74 @@ void ConsumerBase::clearFlags() {
 
 }  // namespace internal
 
-void DataNotifier::onWrite(internal::ProducerBase & /*producer*/) {
-  // TODO(b/445482700): Implement.
+void DataNotifier::onWrite(internal::ProducerBase &producer) {
+  // Only notify consumers that are in a good state to read (i.e. either no
+  // flags or ProducerFlags::kBlocking).
+  uint16_t excludeMask =
+      ~(static_cast<uint16_t>(internal::ProducerFlags::kBlocking));
+  uint32_t tail = producer.mDesc->writeIndex.load();
+  producer.forAllConsumers(
+      excludeMask,
+      [&](internal::ConsumerNode &node, uint32_t /*producerFlags*/,
+          uint32_t tail) {
+        auto &desc = *node.desc;
+        bool clearPeriod = true;
+        auto policyData = node.policy.data;
+        switch (node.policy.notification) {
+          case NotificationPolicy::kNever:
+            break;
+          case NotificationPolicy::kOpportunistic:
+            // Check that either the queue is local or the remote endpoint is
+            // active. Then check that the low watermark has been reached.
+            if ((!producer.mRemoteNotifyFn || isActive(node.id))) {
+              notifyIfAtWatermark(producer, tail, policyData, desc);
+            }
+            break;
+          case NotificationPolicy::kHighWaterMark:
+            notifyIfAtWatermark(producer, tail, policyData, desc);
+            break;
+          case NotificationPolicy::kStreaming:
+            producer.notifyConsumer(desc);
+            break;
+          case NotificationPolicy::kPeriodic:
+            clearPeriod = false;
+            updatePeriod(producer, node, policyData);
+            break;
+          default:
+            // Invalid policy. Ignore.
+            break;
+        }
+        if (clearPeriod) {
+          // Disable any timers associated with this consumer.
+          updatePeriod(producer, node, /*periodMs=*/std::nullopt);
+        }
+      },
+      tail);
 }
 
-void DataNotifier::updatePeriod(internal::ProducerBase & /*producer*/,
-                                pw::span<const uint8_t, 16> /*consumerId*/,
-                                std::optional<uint32_t> /*periodMs*/) {
-  // TODO(b/445482700): Implement.
+void DataNotifier::updatePeriod(internal::ProducerBase &producer,
+                                internal::ConsumerNode &consumer,
+                                std::optional<uint32_t> periodMs) {
+  if (periodMs) {
+    // The default implementation has no timer support, so just notify the
+    // consumer.
+    producer.notifyConsumer(*consumer.desc);
+  }
+}
+
+void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
+                                       uint32_t writeIndex, uint32_t policyData,
+                                       internal::ConsumerDesc &consumer) {
+  // Calculate the threshold in bytes from the policy data and queue
+  // configuration.
+  uint32_t threshold = policyData;
+  if (producer.mQueue->config.mode == DataConfigMode::kFixedSize) {
+    threshold *= producer.mQueue->config.fixedSize.elementSize;
+  }
+  if (internal::writeReadDiff(writeIndex, consumer.readIndex.load()) >=
+      threshold) {
+    producer.notifyConsumer(consumer);
+  }
 }
 
 pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
@@ -1157,9 +1251,13 @@ pw::Status VariableDataProducer::commit() {
   }
   mCurrentHdrPtr = nullptr;
   updateFirstElementIndex();  // Enable consumers to seek to an element.
-  // Commit the entire reservation. Notifies consumers as required.
+  // Commit the entire reservation. Notifies consumers as required. Round up the
+  // reservation size to the header alignment. This should always be possible as
+  // the reservation is header aligned and the block capacity is a multiple of
+  // the header size.
+  mReserved =
+      internal::alignTo(mReserved, alignof(internal::VariableDataHeader));
   PW_TRY(Base::commit(mReserved));
-  alignWriteIndex();  // Next element header should be aligned.
   return pw::OkStatus();
 }
 
@@ -1167,14 +1265,21 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
   if (mReserved) {
     return pw::Status::FailedPrecondition();
   }
-  PW_TRY(checkAvailable(element.size() + sizeof(internal::VariableDataHeader),
-                        /*allOrNothing=*/true));
+  // Calculate the total size of the element and header, rounding up to align
+  // the next header.
+  const auto kTotalSize =
+      internal::alignTo(element.size() + sizeof(internal::VariableDataHeader),
+                        alignof(internal::VariableDataHeader));
+  PW_TRY(checkAvailable(kTotalSize, /*allOrNothing=*/true));
   updateFirstElementIndex();  // Enable consumers to seek to an element.
   internal::VariableDataHeader hdr{.size =
                                        static_cast<uint32_t>(element.size())};
   advanceWriteIndex(sizeof(hdr), pw::as_bytes(pw::span(&hdr, 1)));
   advanceWriteIndex(hdr.size, element);
-  alignWriteIndex();  // Next element header should be aligned.
+  advanceWriteIndex(kTotalSize - element.size() - sizeof(hdr),
+                    /*data=*/std::nullopt);
+  // Notify consumers as required.
+  mDataNotifier->onWrite(*this);
   return pw::OkStatus();
 }
 
@@ -1195,13 +1300,6 @@ void VariableDataProducer::enterNextBlock(internal::BlockHeader *&block,
   Base::enterNextBlock(block, correction, index, convertSkipToBase);
   auto *varDataBlock = reinterpret_cast<internal::VariableDataBlock *>(block);
   varDataBlock->header.firstElementIndex = kBlockCapacity;
-}
-
-void VariableDataProducer::alignWriteIndex() {
-  constexpr size_t kAlignment = alignof(internal::VariableDataHeader);
-  if (auto offset = mDesc->writeIndex.load() & (kAlignment - 1); offset) {
-    advanceWriteIndex(kAlignment - offset, /*buf=*/std::nullopt);
-  }
 }
 
 pw::Result<VariableDataConsumer> VariableDataConsumer::createLocal(
@@ -1261,48 +1359,109 @@ VariableDataConsumer::VariableDataConsumer(const Region &region,
                    std::move(remoteNotifyFn), memAccess) {}
 
 pw::Result<size_t> VariableDataConsumer::getHeadSize() {
-  // TODO(b/455007019): Implement
-  return pw::Status::Unimplemented();
+  if (mCurrentHdr) {
+    return mCurrentHdr->size;
+  }
+  internal::VariableDataHeader hdr;
+  PW_TRY(Base::popNoNotify(pw::as_writable_bytes(pw::span(&hdr, 1))));
+  mCurrentHdr = hdr;
+  return mCurrentHdr->size;
 }
 
 pw::Result<pw::ConstByteSpan> VariableDataConsumer::peek() {
-  // TODO(b/455007019): Implement
-  return pw::Status::Unimplemented();
+  if (!mCurrentHdr) {
+    PW_TRY(getHeadSize());
+  }
+  // Peek from the remaining bytes of the current head element.
+  return Base::peek(mCurrentHdr->size - mPeeked);
 }
 
-pw::Status VariableDataConsumer::release() {
-  // TODO(b/455007019): Implement
-  return pw::Status::Unimplemented();
+pw::Status VariableDataConsumer::releaseNoNotify() {
+  // If an element hasn't yet been peeked, get the size of the next element.
+  if (!mCurrentHdr) {
+    PW_TRY(getHeadSize());
+  }
+  // Get the total size including alignment adjustment.
+  auto totalSize = internal::alignTo(mCurrentHdr->size,
+                                     alignof(internal::VariableDataHeader));
+  PW_TRY(Base::releaseNoNotify(totalSize));
+  mCurrentHdr.reset();
+  return pw::OkStatus();
 }
 
-pw::Status VariableDataConsumer::pop(pw::ByteSpan & /*buffer*/) {
-  // TODO(b/455007019): Implement
-  return pw::Status::Unimplemented();
+pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
+  if (!mCurrentHdr) {
+    PW_TRY(getHeadSize());
+  }
+  buffer = buffer.subspan(0, mCurrentHdr->size);
+  PW_TRY(Base::popNoNotify(buffer));
+  // Move the read index to the start of the next element, notifying the
+  // producer if required.
+  constexpr size_t kAlignment = alignof(internal::VariableDataHeader);
+  auto offset = mCurrentHdr->size & (kAlignment - 1);
+  auto adjustment = offset ? kAlignment - offset : 0;
+  PW_TRY(Base::release(adjustment));
+  mCurrentHdr.reset();
+  return pw::OkStatus();
 }
 
-pw::Status VariableDataConsumer::resync(size_t /*offset*/) {
-  // TODO(b/455007019): Implement
-  return pw::Status::Unimplemented();
+pw::Status VariableDataConsumer::resync(size_t offset) {
+  mCurrentHdr.reset();
+  PW_TRY(checkState());
+  PW_TRY(updateAvailable());
+  if (offset > mAvailable) {
+    return pw::Status::OutOfRange();
+  }
+  // Fast-forward through elements until the offset is reached.
+  while (mAvailable > offset) {
+    PW_TRY(releaseNoNotify());
+  }
+  maybeNotifyOnRead();
+  return pw::OkStatus();
 }
 
-pw::Result<size_t> VariableDataConsumer::size() {
-  // TODO(b/455007019): Implement
-  return pw::Status::Unimplemented();
+pw::Status VariableDataConsumer::overwriteFastForward(size_t offset) {
+  // Fast-forward through blocks until we reach an identifiable element boundary
+  // past where the producer has overwritten.
+  while (mAvailable > offset) {
+    auto advance = advanceReadIndex(mAvailable, /*buf=*/std::nullopt,
+                                    /*stopOnNextBlock=*/true);
+    mAvailable -= advance;
+    uint32_t firstElementIndex =
+        reinterpret_cast<internal::VariableDataBlock *>(mHeadBlock)
+            ->header.firstElementIndex;
+    if (firstElementIndex != kBlockCapacity && mAvailable < capacity()) {
+      auto diff = internal::ringDiff(
+          firstElementIndex, mHeadBlock->baseIndex.load(), kBlockCapacity);
+      mAvailable -= advanceReadIndex(diff, /*buf=*/std::nullopt);
+      break;
+    }
+  }
+  // If the epoch changed since we attempted to fast forward, the fast forward
+  // is invalidated. Sync to the producer.
+  if (mQueue->blockListEpoch.load() != mBlockListEpoch) {
+    return syncToProducer();
+  }
+  clearFlags();
+  // We're in a good state now. Just resync().
+  return resync(offset);
 }
 
 pw::Status initQueue(void *queue, size_t capacity, size_t elementSize,
                      size_t elementAlignment, bool local) {
   auto &queueRef = *static_cast<internal::Queue *>(queue);
   queueRef.producerOffset = internal::kOffsetInvalid;
-  queueRef.blockCapacity = capacity;
   if (elementSize) {
     if (capacity % elementSize != 0) {
       return pw::Status::InvalidArgument();
     }
+    queueRef.blockCapacity = capacity;
     queueRef.config.mode = DataConfigMode::kFixedSize;
     queueRef.config.fixedSize.elementSize = elementSize;
     queueRef.config.fixedSize.elementAlignment = elementAlignment;
   } else {
+    queueRef.blockCapacity =
+        internal::alignTo(capacity, alignof(internal::VariableDataHeader));
     queueRef.config.mode = DataConfigMode::kVariableSizeBasic;
   }
   queueRef.localNotify = local;
