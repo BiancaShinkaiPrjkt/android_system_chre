@@ -100,17 +100,25 @@ bool ChreApiWifiFunctions::ConfigureScanMonitorAsync(bool enable,
       ->getWifiRequestManager()
       .configureScanMonitor(nanoapp, enable, cookie);
 #else
+  UNUSED_VAR(enable);
+  UNUSED_VAR(cookie);
   return false;
 #endif  // CHRE_WIFI_SUPPORT_ENABLED
 }
 
 bool ChreApiWifiFunctions::RequestScanAsync(const chreWifiScanParams* params,
                                             const void* cookie) {
+#ifdef CHRE_WIFI_SUPPORT_ENABLED
   chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return (params == nullptr) ? false
                              : EventLoopManagerSingleton::get()
                                    ->getWifiRequestManager()
                                    .requestScan(nanoapp, params, cookie);
+#else
+  UNUSED_VAR(params);
+  UNUSED_VAR(cookie);
+  return false;
+#endif  // CHRE_WIFI_SUPPORT_ENABLED
 }
 
 bool ChreApiWifiFunctions::RequestRangingAsync(
@@ -122,6 +130,8 @@ bool ChreApiWifiFunctions::RequestRangingAsync(
       .requestRanging(chre::WifiRequestManager::RangingType::WIFI_AP, nanoapp,
                       params, cookie);
 #else
+  UNUSED_VAR(params);
+  UNUSED_VAR(cookie);
   return false;
 #endif  // CHRE_WIFI_SUPPORT_ENABLED
 }
