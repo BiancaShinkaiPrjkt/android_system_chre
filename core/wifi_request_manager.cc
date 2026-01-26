@@ -216,36 +216,37 @@ bool WifiRequestManager::configureScanMonitor(Nanoapp *nanoapp, bool enable,
                                               const void *cookie) {
   CHRE_ASSERT(nanoapp);
 
-  bool success = false;
   uint16_t instanceId = nanoapp->getInstanceId();
   bool hasScanMonitorRequest = nanoappHasScanMonitorRequest(instanceId);
   if (!mPendingScanMonitorRequests.empty()) {
-    success = addScanMonitorRequestToQueue(nanoapp, enable, cookie);
-  } else if (scanMonitorIsInRequestedState(enable, hasScanMonitorRequest)) {
+    return addScanMonitorRequestToQueue(nanoapp, enable, cookie);
+  }
+  if (scanMonitorIsInRequestedState(enable, hasScanMonitorRequest)) {
     // The scan monitor is already in the requested state. A success event can
     // be posted immediately.
-    success = postScanMonitorAsyncResultEvent(instanceId, true /* success */,
-                                              enable, CHRE_ERROR_NONE, cookie);
-  } else if (scanMonitorStateTransitionIsRequired(enable,
-                                                  hasScanMonitorRequest)) {
-    success = addScanMonitorRequestToQueue(nanoapp, enable, cookie);
-    if (success) {
-      success = mPlatformWifi.configureScanMonitor(enable);
-      addDebugLog(
-          DebugLogEntry::forScanMonitorRequest(instanceId, enable, success));
-      if (!success) {
-        mPendingScanMonitorRequests.pop_back();
-        LOGE("Failed to enable the scan monitor for nanoapp instance %" PRIu16,
-             instanceId);
-      } else {
-        mConfigureScanMonitorTimeoutHandle = setConfigureScanMonitorTimer();
-      }
-    }
-  } else {
-    CHRE_ASSERT_LOG(false, "Invalid scan monitor configuration");
+    return postScanMonitorAsyncResultEvent(instanceId, /*success=*/true, enable,
+                                           CHRE_ERROR_NONE, cookie);
+  }
+  if (!scanMonitorStateTransitionIsRequired(enable, hasScanMonitorRequest)) {
+    CHRE_ASSERT_LOG(false, "Inconsistent scan monitor state");
+    return false;
+  }
+  if (!addScanMonitorRequestToQueue(nanoapp, enable, cookie)) {
+    return false;
   }
 
-  return success;
+  bool success = mPlatformWifi.configureScanMonitor(enable);
+  addDebugLog(
+      DebugLogEntry::forScanMonitorRequest(instanceId, enable, success));
+  if (!success) {
+    mPendingScanMonitorRequests.pop_back();
+    LOGE("Failed to enable the scan monitor for nanoapp instance %" PRIu16,
+         instanceId);
+    return false;
+  }
+
+  mConfigureScanMonitorTimeoutHandle = setConfigureScanMonitorTimer();
+  return true;
 }
 
 uint32_t WifiRequestManager::disableAllSubscriptions(Nanoapp *nanoapp) {
@@ -547,7 +548,7 @@ void WifiRequestManager::handleScanEvent(struct chreWifiScanEvent *event) {
                             static_cast<struct chreWifiScanEvent *>(data);
                         EventLoopManagerSingleton::get()
                             ->getWifiRequestManager()
-                            .distributeScanEventSync(scanEvent);
+                            .handleScanEventSync(scanEvent);
                       };
 
   EventLoopManagerSingleton::get()->deferCallback(
@@ -903,7 +904,7 @@ bool WifiRequestManager::addScanMonitorRequestToQueue(Nanoapp *nanoapp,
 
   bool success = mPendingScanMonitorRequests.push(scanMonitorStateTransition);
   if (!success) {
-    LOGW("Too many scan monitor state transitions");
+    LOGE("Too many scan monitor state transitions");
   }
 
   return success;
@@ -983,8 +984,11 @@ bool WifiRequestManager::postScanMonitorAsyncResultEvent(
   // may have been handled but delivering the result ran into an error).
   if (event == nullptr) {
     LOG_OOM();
-  } else if ((!success && enable) ||
-             updateNanoappScanMonitoringList(enable, nanoappInstanceId)) {
+    return false;
+  }
+
+  if ((!success && enable) ||
+      updateNanoappScanMonitoringList(enable, nanoappInstanceId)) {
     event->requestType = CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR;
     event->success = success;
     event->errorCode = errorCode;
@@ -1002,6 +1006,9 @@ bool WifiRequestManager::postScanMonitorAsyncResultEvent(
         nanoappInstanceId);
     eventPosted = true;
   } else {
+    LOGE(
+        "Failed to post scan monitor async result event. success=%d, enable=%d",
+        success, enable);
     memoryFree(event);
   }
 
@@ -1015,20 +1022,6 @@ void WifiRequestManager::postScanMonitorAsyncResultEventFatal(
                                        errorCode, cookie)) {
     FATAL_ERROR("Failed to send WiFi scan monitor async result event");
   }
-}
-
-Nanoapp *WifiRequestManager::getUnregisteredNanoappRequestingScan() const {
-  if (mScanRequestResultsArePending) {
-    uint16_t requesterId = mPendingScanRequests.front().nanoappInstanceId;
-    if (!nanoappHasScanMonitorRequest(requesterId)) {
-      Nanoapp *nanoapp = EventLoopManagerSingleton::get()
-                             ->getEventLoop()
-                             .findNanoappByInstanceId(requesterId);
-      return nanoapp;
-    }
-  }
-
-  return nullptr;
 }
 
 bool WifiRequestManager::postScanRequestAsyncResultEvent(
@@ -1063,36 +1056,20 @@ bool WifiRequestManager::postScanRequestAsyncResultEvent(
   return eventPosted;
 }
 
-bool WifiRequestManager::distributeScanRequestAsyncResultSync(
-    uint16_t nanoappInstanceId, bool success, uint8_t errorCode,
-    const void *cookie) {
-  bool eventPosted = false;
-  chreAsyncResult event;
+void WifiRequestManager::handleScanEventSync(chreWifiScanEvent *event) {
+  addDebugLog(DebugLogEntry::forScanEvent(*event));
 
-  event.requestType = CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN;
-  event.success = success;
-  event.errorCode = errorCode;
-  event.reserved = 0;
-  event.cookie = cookie;
-
-  if (errorCode < CHRE_ERROR_SIZE) {
-    mActiveScanErrorHistogram[errorCode]++;
-  } else {
-    LOGE("Undefined error in ScanRequestAsyncResult: %" PRIu8, errorCode);
-  }
-
-  eventPosted =
-      EventLoopManagerSingleton::get()->getEventLoop().distributeEventSync(
-          CHRE_EVENT_WIFI_ASYNC_RESULT, &event, nanoappInstanceId);
-
-  return eventPosted;
-}
-
-void WifiRequestManager::distributeScanEventSync(chreWifiScanEvent *event) {
-  // Register requesting nanoapp for broadcast if it isn't already
-  Nanoapp *tempRegisterNanoapp = getUnregisteredNanoappRequestingScan();
-  if (tempRegisterNanoapp != nullptr) {
-    tempRegisterNanoapp->registerForBroadcastEvent(CHRE_EVENT_WIFI_SCAN_RESULT);
+  // Check if there is a pending active WiFi scan, and send a unicast event
+  // to the requesting nanoapp. Since this event will be broadcasted to all
+  // event loops for (potentially) scan monitor handling, we postpone the
+  // event freeing to the broadcast event.
+  if (!mPendingScanRequests.empty()) {
+    uint16_t requesterId = mPendingScanRequests.front().nanoappInstanceId;
+    if (!nanoappHasScanMonitorRequest(requesterId)) {
+      EventLoopManagerSingleton::get()->postEventOrDie(
+          CHRE_EVENT_WIFI_SCAN_RESULT, event, /* freeCallback= */ nullptr,
+          requesterId);
+    }
   }
 
   bool resultsComplete = false;
@@ -1111,24 +1088,23 @@ void WifiRequestManager::distributeScanEventSync(chreWifiScanEvent *event) {
     }
   }
 
-  EventLoopManagerSingleton::get()->getEventLoop().distributeEventSync(
-      CHRE_EVENT_WIFI_SCAN_RESULT, event, kBroadcastInstanceId);
-  if (tempRegisterNanoapp != nullptr) {
-    tempRegisterNanoapp->unregisterForBroadcastEvent(
-        CHRE_EVENT_WIFI_SCAN_RESULT);
-  }
-
   // Clear after event distribution to block new requests from being dispatched
   // before this request is completed.
   if (resultsComplete) {
     mScanRequestResultsArePending = false;
   }
 
-  addDebugLog(DebugLogEntry::forScanEvent(*event));
-  mPlatformWifi.releaseScanEvent(event);
   if (!mScanRequestResultsArePending) {
     dispatchQueuedScanRequests();
   }
+
+  auto freeCallback = [](uint16_t /* eventType*/, void *eventData) {
+    EventLoopManagerSingleton::get()
+        ->getWifiRequestManager()
+        .releaseWifiScanEvent(static_cast<chreWifiScanEvent *>(eventData));
+  };
+  EventLoopManagerSingleton::get()->postEventOrDie(
+      CHRE_EVENT_WIFI_SCAN_RESULT, event, freeCallback, kBroadcastInstanceId);
 }
 
 void WifiRequestManager::handleScanMonitorStateChangeSync(bool enabled,
@@ -1209,12 +1185,11 @@ void WifiRequestManager::handleScanResponseSync(bool pending,
     // Set a flag to indicate that results may be pending.
     mScanRequestResultsArePending = pending;
 
-    // The scan events are delivered synchronously, so the async result must
-    // also be delivered synchronously. If not, the async result may be
-    // delivered after the event results.
-    distributeScanRequestAsyncResultSync(currentScanRequest.nanoappInstanceId,
-                                         success, errorCode,
-                                         currentScanRequest.cookie);
+    // Note: The scan response must be posted asynchronously to ensure proper
+    // ordering between the scan result and the scan events.
+    postScanRequestAsyncResultEvent(currentScanRequest.nanoappInstanceId,
+                                    success, errorCode,
+                                    currentScanRequest.cookie);
 
     if (!pending) {
       // If the scan results are not pending, pop the first event since it's no
