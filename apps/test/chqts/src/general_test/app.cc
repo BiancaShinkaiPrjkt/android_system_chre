@@ -67,7 +67,6 @@ using nanoapp_testing::MessageType;
 using nanoapp_testing::sendInternalFailureToHost;
 
 namespace general_test {
-
 // The size of this array is checked at compile time by the static_assert
 // in getNew().
 alignas(alignof(max_align_t)) static uint8_t gGetNewBackingMemory[128];
@@ -271,6 +270,11 @@ void App::freeTest() {
 
 }  // namespace general_test
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 static general_test::App gApp;
 
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
@@ -307,3 +311,17 @@ void nanoappEnd(void) {
   //     but that would be good to test.  Since it's supposed to happen
   //     after this call completes, it's difficult to test.
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // namespace chre
+}  // anonymous namespace
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(GeneralTest1, 0x476f6f6754000000, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_ALL);
+CHRE_STATIC_NANOAPP_INIT(GeneralTest2, 0x476f6f6754000001, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_ALL);
+#endif  // CHRE_NANOAPP_INTERNAL

@@ -54,6 +54,11 @@
 
 #define LOG_TAG "[BusyStartup]"
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 /**
  * A helper macro to perform an assertion, clean up asynchronous state,
  * and return from the current function.
@@ -350,3 +355,15 @@ void nanoappEnd(void) {
     FAIL_AND_RETURN("nanoappEnd called in reentrant manner");
   }
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(BusyStartup, 0x476f6f6754fffffc, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL
