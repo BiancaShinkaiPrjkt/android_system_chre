@@ -615,6 +615,13 @@ class EventLoopManager : public NonCopyable {
   }
 
   /**
+   * @return The global power control manager.
+   */
+  PowerControlManager &getPowerControlManager() {
+    return mPowerControlManager;
+  }
+
+  /**
    * Performs second-stage initialization of things that are not necessarily
    * required at construction time but need to be completed prior to executing
    * any nanoapps.
@@ -696,6 +703,46 @@ Same as chreBleGetFilterCapabilities, but must be called with the global API
    * @return The WWAN capabilities.
    */
   uint32_t getWwanCapabilitiesLocked();
+
+  /**
+   * Iterates through all nanoapps in all event loops and calls the provided
+   * function for each nanoapp's endpoint.
+   *
+   * @param function The function to call for each endpoint. Return true to stop
+   *     iteration.
+   */
+  void onMatchingNanoappEndpoint(
+      const pw::Function<bool(const message::EndpointInfo &)> &function);
+
+  /**
+   * Gets the endpoint info for a given endpoint ID by searching through all
+   * event loops.
+   *
+   * @param endpointId The endpoint ID to search for.
+   * @return The endpoint info if found, otherwise std::nullopt.
+   */
+  std::optional<message::EndpointInfo> getEndpointInfo(
+      message::EndpointId endpointId);
+
+  /**
+   * Checks if a nanoapp has a legacy RPC service.
+   *
+   * @param nanoappId The app ID of the nanoapp.
+   * @param serviceId The service ID to check for.
+   * @return true if the nanoapp has the service, false otherwise.
+   */
+  bool doesNanoappHaveLegacyService(uint64_t nanoappId, uint64_t serviceId);
+
+  /**
+   * Iterates through all nanoapps in all event loops and calls the provided
+   * function for each nanoapp's service.
+   *
+   * @param function The function to call for each service. Return true to stop
+   *     iteration.
+   */
+  void onMatchingNanoappService(
+      const pw::Function<bool(const message::EndpointInfo &,
+                              const message::ServiceInfo &)> &function);
 
  private:
   /**
@@ -818,6 +865,9 @@ Same as chreBleGetFilterCapabilities, but must be called with the global API
   //! A global mutex used to synchronize concurrent CHRE API calls across
   //! potentially multiple threads, or no-op if multi-threading is not enabled.
   MultiThreadingApiMutex mGlobalApiMutex;
+
+  //! The object which manages power related controls.
+  PowerControlManager mPowerControlManager;
 };
 
 //! Provide an alias to the EventLoopManager singleton.
