@@ -68,13 +68,17 @@ bool PlatformNanoappBase::copyNanoappFragment(const void *buffer,
   return success;
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return dlinit(mDsoHandle) == 0;
+}
+
 bool PlatformNanoapp::start() {
   bool success = false;
 
   if (!openNanoapp()) {
     LOGE("Failed to open the nanoapp");
   } else if (mAppInfo != nullptr) {
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   } else {
     LOGE("app info was null - unable to start nanoapp");
   }
@@ -209,6 +213,7 @@ bool PlatformNanoappBase::openNanoapp() {
   }
 
   if (mAppBinary != nullptr) {
+    dlclosebinary(mDsoHandle);
     nanoappBinaryDramFree(mAppBinary);
     mAppBinary = nullptr;
   }

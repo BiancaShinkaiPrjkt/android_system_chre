@@ -53,6 +53,10 @@ PlatformNanoapp::~PlatformNanoapp() {
   }
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return dlinit(mDsoHandle) == 0;
+}
+
 bool PlatformNanoapp::start() {
   //! Always force DRAM access when starting since nanoapps are loaded via DRAM.
   forceDramAccess();
@@ -67,7 +71,7 @@ bool PlatformNanoapp::start() {
     sendTokenDatabaseInfo();
 #endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
     NanoappMemoryGuard guard(*this);
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   }
 
   return success;
@@ -364,6 +368,7 @@ bool PlatformNanoappBase::openNanoapp() {
   }
 
   if (mAppBinary != nullptr) {
+    dlclosebinary(mDsoHandle);
     nanoappBinaryDramFree(mAppBinary);
     mAppBinary = nullptr;
   }

@@ -42,6 +42,11 @@ class PlatformNanoappBase {
   bool isLoaded() const;
 
   /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
+  /**
    * @return true if this app is loaded into TCM.
    */
   bool isTcmApp() const;

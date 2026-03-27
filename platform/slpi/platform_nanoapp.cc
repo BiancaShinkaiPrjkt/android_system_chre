@@ -43,13 +43,17 @@ PlatformNanoapp::~PlatformNanoapp() {
   }
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return dlinit(mDsoHandle) == 0;
+}
+
 bool PlatformNanoapp::start() {
   // Invoke the start entry point after successfully opening the app
   if (!isUimgApp()) {
     slpiForceBigImage();
   }
 
-  return openNanoapp() && mAppInfo->entryPoints.start();
+  return openNanoapp() && initNanoapp() && mAppInfo->entryPoints.start();
 }
 
 void PlatformNanoapp::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
@@ -221,10 +225,14 @@ bool PlatformNanoappBase::openNanoappFromBuffer() {
 
   mDsoHandle = dlopenbuf(filename, static_cast<const char *>(mAppBinary),
                          static_cast<int>(mAppBinaryLen), RTLD_NOW);
+
+  bool success = verifyNanoappInfo();
+
+  dlclosebinary(mDsoHandle);
   memoryFreeBigImage(mAppBinary);
   mAppBinary = nullptr;
 
-  return verifyNanoappInfo();
+  return success;
 }
 
 bool PlatformNanoappBase::openNanoappFromFile() {

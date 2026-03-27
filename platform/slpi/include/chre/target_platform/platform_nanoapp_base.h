@@ -86,6 +86,11 @@ class PlatformNanoappBase {
   bool isLoaded() const;
 
   /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
+  /**
    * @return true if the app runs in micro-image.
    */
   bool isUimgApp() const;

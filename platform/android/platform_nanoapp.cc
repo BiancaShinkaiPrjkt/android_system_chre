@@ -32,8 +32,12 @@ PlatformNanoapp::~PlatformNanoapp() {
   closeNanoapp();
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return true;
+}
+
 bool PlatformNanoapp::start() {
-  return openNanoapp() && mAppInfo->entryPoints.start();
+  return openNanoapp() && initNanoapp() && mAppInfo->entryPoints.start();
 }
 
 void PlatformNanoapp::handleEvent(uint32_t senderInstanceId, uint16_t eventType,

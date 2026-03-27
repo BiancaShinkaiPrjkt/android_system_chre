@@ -43,6 +43,11 @@ class PlatformNanoappBase {
   bool isLoaded() const;
 
   /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
+  /**
    * Reserves buffer space for a nanoapp's binary. This method should be called
    * before copyNanoappFragment is called.
    *

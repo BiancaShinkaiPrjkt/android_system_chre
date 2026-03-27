@@ -181,6 +181,18 @@ class NanoappLoader {
     return mMapping.getLoadableSegments();
   }
 
+  /**
+   * Invokes all initialization functions in .init_array segment.
+   *
+   * @return true if static initialization succeeded.
+   */
+  bool callInitArray();
+
+  /**
+   * Clears pointers to the nanoapp binary.
+   */
+  void clearBinaryPointers();
+
  private:
   /**
    * A class that handles the allocation, mapping, and management of memory
@@ -338,13 +350,6 @@ class NanoappLoader {
    * Invokes all functions registered via atexit during static initialization.
    */
   void callAtexitFunctions();
-
-  /**
-   * Invokes all initialization functions in .init_array segment.
-   *
-   * @return true if static initialization succeeded.
-   */
-  bool callInitArray();
 
   /**
    * Invokes all termination functions in the .fini_array segment.

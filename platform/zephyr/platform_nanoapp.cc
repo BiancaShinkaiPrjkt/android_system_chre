@@ -34,11 +34,15 @@ bool PlatformNanoapp::openNanoapp() {
 }
 #endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 
+bool PlatformNanoappBase::initNanoapp() {
+  return true;
+}
+
 bool PlatformNanoapp::start() {
   bool success = false;
 
   if (mAppInfo != nullptr) {
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   }
 
   return success;
