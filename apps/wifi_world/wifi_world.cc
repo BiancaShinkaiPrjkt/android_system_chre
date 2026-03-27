@@ -368,6 +368,8 @@ bool nanoappStart() {
     }
   }
 
+  chreConfigureHostSleepStateEvents(true);
+
   requestDelayedWifiScan();
   return true;
 }
@@ -389,6 +391,12 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
       break;
     case CHRE_EVENT_TIMER:
       handleTimerEvent(eventData);
+      break;
+    case CHRE_EVENT_HOST_AWAKE:
+      LOGI("Received host awake event");
+      break;
+    case CHRE_EVENT_HOST_ASLEEP:
+      LOGI("Received host asleep event");
       break;
     default:
       LOGW("Unhandled event type %" PRIu16, eventType);
