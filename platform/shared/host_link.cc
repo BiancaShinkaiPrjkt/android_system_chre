@@ -20,7 +20,6 @@
 #include "chre/platform/context.h"
 #include "chre/platform/shared/host_protocol_chre.h"
 #include "chre/platform/shared/nanoapp_load_manager.h"
-#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -58,14 +57,13 @@ void HostMessageHandlers::startNanoappCallback(
   }
 }
 
-#if CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 void HostMessageHandlers::finishLoadingNanoappCallback(
     SystemCallbackType type, UniquePtr<LoadNanoappCallbackData> &&cbData) {
   EventLoop *currentEventLoop = getCurrentEventLoop();
   CHRE_ASSERT(currentEventLoop != nullptr);
   CHRE_ASSERT(cbData != nullptr);
-  if (!cbData->nanoapp->isLoaded() || !cbData->nanoapp->openNanoapp()) {
-    LOGE("Nanoapp is not loaded or failed to open");
+  if (!cbData->nanoapp->isLoaded() || !cbData->nanoapp->isOpen()) {
+    LOGE("Nanoapp is not loaded or open");
     if (cbData->sendFragmentResponse) {
       HostMessageHandlers::sendFragmentResponse(
           cbData->hostClientId, cbData->transactionId, cbData->fragmentId,
@@ -83,25 +81,6 @@ void HostMessageHandlers::finishLoadingNanoappCallback(
     }
   }
 }
-#else
-// TODO(b/475537998): Optimize callbacks to avoid unnecessary global mutex locks
-void HostMessageHandlers::finishLoadingNanoappCallback(
-    SystemCallbackType type, UniquePtr<LoadNanoappCallbackData> &&cbData) {
-  constexpr size_t kInitialBufferSize = 48;
-  ChreFlatBufferBuilder builder(kInitialBufferSize);
-
-  CHRE_ASSERT(cbData != nullptr);
-  if (cbData->nanoapp->isLoaded()) {
-    startNanoappCallback(type, std::move(cbData));
-  } else {
-    LOGE("Nanoapp is not loaded");
-    if (cbData->sendFragmentResponse) {
-      sendFragmentResponse(cbData->hostClientId, cbData->transactionId,
-                           cbData->fragmentId, /* success= */ false);
-    }
-  }
-}
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 
 void HostMessageHandlers::loadNanoappData(
     uint16_t hostClientId, uint32_t transactionId, uint64_t appId,
@@ -158,14 +137,26 @@ void HostMessageHandlers::loadNanoappData(
       cbData->sendFragmentResponse = !respondBeforeStart;
       cbData->getEventLoopFn = std::move(getEventLoopFn);
 
-      // Note that if this fails, we'll generate the error response in
-      // the normal deferred callback
-      EventLoopManagerSingleton::get()->deferCallback(
-          SystemCallbackType::FinishLoadingNanoapp, std::move(cbData),
-          finishLoadingNanoappCallback);
-      if (respondBeforeStart) {
-        sendFragmentResponse(hostClientId, transactionId, fragmentId, success);
-      }  // else the response will be sent in finishLoadingNanoappCallback
+      // Call openNanoapp() as soon as the nanoapp is loaded (in other words,
+      // its binary fragments are reassembled). In this way the temp mem
+      // allocated for the raw binary can be freed before loading another
+      // nanoapp so that the peak heap memory usage is reduced.
+      bool openSuccess = cbData->nanoapp->openNanoapp();
+      if (!openSuccess) {
+        LOGE("Failed to open nanoapp");
+        sendFragmentResponse(hostClientId, transactionId, fragmentId,
+                             /* success= */ false);
+      } else {
+        // Note that if this fails, we'll generate the error response in
+        // the normal deferred callback
+        EventLoopManagerSingleton::get()->deferCallback(
+            SystemCallbackType::FinishLoadingNanoapp, std::move(cbData),
+            finishLoadingNanoappCallback);
+        if (respondBeforeStart) {
+          sendFragmentResponse(hostClientId, transactionId, fragmentId,
+                               /* success= */ true);
+        }  // else the response will be sent in finishLoadingNanoappCallback
+      }
     }
   } else {
     // send a response for this fragment

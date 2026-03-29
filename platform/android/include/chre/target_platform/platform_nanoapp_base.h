@@ -75,16 +75,6 @@ class PlatformNanoappBase {
   //! loadFromFile), this will be set to the filename string to pass to dlopen()
   std::string mFilename;
 
-#if !CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-  /**
-   * Calls through to openNanoappFromFile if the nanoapp was loaded from a
-   * shared object or returns true if the nanoapp is static.
-   *
-   * @return true if the nanoapp was loaded successfully.
-   */
-  bool openNanoapp();
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-
   /**
    * Calls dlopen on the app filename, and fetches and validates the app info
    * pointer. This will result in execution of any on-load handlers (e.g.

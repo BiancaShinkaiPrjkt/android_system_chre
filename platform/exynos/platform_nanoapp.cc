@@ -186,16 +186,12 @@ bool PlatformNanoappBase::verifyNanoappInfo() {
   return success;
 }
 
-#if CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 bool PlatformNanoapp::isOpen() const {
   return mIsStatic || (mDsoHandle != nullptr);
 }
 
 bool PlatformNanoapp::openNanoapp() {
   if (isOpen()) return true;
-#else
-bool PlatformNanoappBase::openNanoapp() {
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
   bool success = false;
   if (mIsStatic) {
     success = true;
