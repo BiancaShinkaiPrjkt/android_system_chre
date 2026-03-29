@@ -15,6 +15,7 @@
  */
 
 #include "chre/platform/platform_nanoapp.h"
+#include "chre/platform/shared/dram_vote_client.h"
 #include "chre/platform/shared/libc/dlfcn.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/platform/shared/nanoapp_dso_util.h"
@@ -197,6 +198,7 @@ bool PlatformNanoapp::openNanoapp() {
     return true;
   }
   bool success = false;
+  DramVoteClientSingleton::get()->incrementDramVoteCount();
   if (mAppBinary != nullptr) {
     if (mDsoHandle != nullptr) {
       LOGE("Trying to reopen an existing buffer");
@@ -216,19 +218,19 @@ bool PlatformNanoapp::openNanoapp() {
     mAppBinary = nullptr;
   }
 
+  DramVoteClientSingleton::get()->decrementDramVoteCount();
   return success;
 }
 
 void PlatformNanoappBase::closeNanoapp() {
   if (mDsoHandle != nullptr) {
-    // Force DRAM access since dl* functions are only safe to call with DRAM
-    // available.
-    forceDramAccess();
+    DramVoteClientSingleton::get()->incrementDramVoteCount();
     mAppInfo = nullptr;
     if (dlclose(mDsoHandle) != 0) {
       LOGE("dlclose failed");
     }
     mDsoHandle = nullptr;
+    DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
 

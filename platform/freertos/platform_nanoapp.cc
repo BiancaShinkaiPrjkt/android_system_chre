@@ -23,6 +23,7 @@
 #include "chre/platform/host_link.h"
 #include "chre/platform/log.h"
 #include "chre/platform/shared/authentication.h"
+#include "chre/platform/shared/dram_vote_client.h"
 #include "chre/platform/shared/nanoapp_dso_util.h"
 #include "chre/platform/shared/nanoapp_loader.h"
 #include "chre/platform/shared/nanoapp_memory_guard.h"
@@ -48,8 +49,9 @@ PlatformNanoapp::~PlatformNanoapp() {
   closeNanoapp();
 
   if (mAppBinary != nullptr) {
-    forceDramAccess();
+    DramVoteClientSingleton::get()->incrementDramVoteCount();
     nanoappBinaryDramFree(mAppBinary);
+    DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
 
@@ -333,11 +335,8 @@ bool PlatformNanoapp::openNanoapp() {
     return true;
   }
 
-  //! Always force DRAM access when opening since nanoapps are loaded via DRAM.
-  forceDramAccess();
-
   bool success = false;
-
+  DramVoteClientSingleton::get()->incrementDramVoteCount();
   if (mAppBinary != nullptr) {
     //! The true start of the binary will be after the authentication header.
     //! Use the returned value from authenticateBinary to ensure dlopenbuf has
@@ -368,20 +367,19 @@ bool PlatformNanoapp::openNanoapp() {
   if (mAppInfo != nullptr) {
     mIsTcmNanoapp = mAppInfo->isTcmNanoapp;
   }
-
+  DramVoteClientSingleton::get()->decrementDramVoteCount();
   return success;
 }
 
 void PlatformNanoappBase::closeNanoapp() {
   if (mDsoHandle != nullptr) {
-    // Force DRAM access since dl* functions are only safe to call with DRAM
-    // available.
-    forceDramAccess();
+    DramVoteClientSingleton::get()->incrementDramVoteCount();
     mAppInfo = nullptr;
     if (dlclose(mDsoHandle) != 0) {
       LOGE("dlclose failed");
     }
     mDsoHandle = nullptr;
+    DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
 
