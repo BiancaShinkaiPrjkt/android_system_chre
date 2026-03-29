@@ -43,6 +43,22 @@ namespace {
 const char kDefaultAppVersionString[] = "<undefined>";
 size_t kDefaultAppVersionStringSize = ARRAY_SIZE(kDefaultAppVersionString);
 
+// TODO(b/498341164) - This is a temporary solution and should be updated once
+//  we have memoryAlignedAlloc ready for use.
+template <typename T>
+T roundUpToNanoappLoadAlignment(T size) {
+  if (CHRE_NANOAPP_LOAD_ALIGNMENT == 0 || CHRE_NANOAPP_LOAD_ALIGNMENT == 1) {
+    return size;
+  }
+
+  static_assert(
+      (CHRE_NANOAPP_LOAD_ALIGNMENT & (CHRE_NANOAPP_LOAD_ALIGNMENT - 1)) == 0,
+      "CHRE_NANOAPP_LOAD_ALIGNMENT must be a power of 2");
+
+  return (size + CHRE_NANOAPP_LOAD_ALIGNMENT - 1) &
+         ~(CHRE_NANOAPP_LOAD_ALIGNMENT - 1);
+}
+
 }  // namespace
 
 PlatformNanoapp::~PlatformNanoapp() {
@@ -50,7 +66,7 @@ PlatformNanoapp::~PlatformNanoapp() {
 
   if (mAppBinary != nullptr) {
     DramVoteClientSingleton::get()->incrementDramVoteCount();
-    nanoappBinaryDramFree(mAppBinary);
+    memoryFreeDram(mAppBinaryAllocatedMemory);
     DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
@@ -227,29 +243,31 @@ bool PlatformNanoappBase::reserveBuffer(uint64_t appId, uint32_t appVersion,
                                         uint32_t appFlags, size_t appBinaryLen,
                                         uint32_t targetApiVersion) {
   CHRE_ASSERT(!isLoaded());
-
-  forceDramAccess();
-
-  bool success = false;
-  mAppBinary =
-      nanoappBinaryDramAlloc(appBinaryLen, CHRE_NANOAPP_LOAD_ALIGNMENT);
-
   bool isSigned = IS_BIT_SET(appFlags, CHRE_NAPP_HEADER_SIGNED);
   if (!isSigned) {
     LOGE("Unable to load unsigned nanoapps");
-  } else if (mAppBinary == nullptr) {
-    LOG_OOM();
-  } else {
-    bool tcmCapable = IS_BIT_SET(appFlags, CHRE_NAPP_HEADER_TCM_CAPABLE);
-    mExpectedAppId = appId;
-    mExpectedAppVersion = appVersion;
-    mExpectedTargetApiVersion = targetApiVersion;
-    mExpectedTcmCapable = tcmCapable;
-    mAppBinaryLen = appBinaryLen;
-    success = true;
+    return false;
   }
 
-  return success;
+  forceDramAccess();
+
+  size_t requiredSize = roundUpToNanoappLoadAlignment(
+      CHRE_NANOAPP_LOAD_ALIGNMENT - 1 + appBinaryLen);
+  mAppBinaryAllocatedMemory = memoryAllocDram(requiredSize);
+  if (mAppBinaryAllocatedMemory == nullptr) {
+    LOG_OOM();
+    return false;
+  }
+
+  mAppBinary = reinterpret_cast<void *>(roundUpToNanoappLoadAlignment(
+      reinterpret_cast<uintptr_t>(mAppBinaryAllocatedMemory)));
+  bool tcmCapable = IS_BIT_SET(appFlags, CHRE_NAPP_HEADER_TCM_CAPABLE);
+  mExpectedAppId = appId;
+  mExpectedAppVersion = appVersion;
+  mExpectedTargetApiVersion = targetApiVersion;
+  mExpectedTcmCapable = tcmCapable;
+  mAppBinaryLen = appBinaryLen;
+  return true;
 }
 
 bool PlatformNanoappBase::copyNanoappFragment(const void *buffer,
@@ -358,8 +376,9 @@ bool PlatformNanoapp::openNanoapp() {
 
   if (mAppBinary != nullptr) {
     dlclosebinary(mDsoHandle);
-    nanoappBinaryDramFree(mAppBinary);
+    memoryFreeDram(mAppBinaryAllocatedMemory);
     mAppBinary = nullptr;
+    mAppBinaryAllocatedMemory = nullptr;
   }
 
   // Save this flag locally since it may be referenced while the system is in
