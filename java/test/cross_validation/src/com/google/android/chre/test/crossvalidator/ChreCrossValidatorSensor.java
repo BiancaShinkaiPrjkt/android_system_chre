@@ -655,7 +655,6 @@ public class ChreCrossValidatorSensor
                 }
             } else {
                 float diff = Math.abs(apDp.values[i] - chreDp.values[i]);
-                // TODO(b/157732778): Find a better way to compare sensor values.
                 if (diff > errorMargin) {
                     return false;
                 }
