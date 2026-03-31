@@ -1694,6 +1694,37 @@ TEST_F(QueueTest, SetMinTargetBlockCountDeferredAllocationAtBoundary) {
   }
 }
 
+TEST_F(QueueTest, GetQueueInfoReturnsCorrectInfoForFixedSizeQueue) {
+  // Verifies correct behavior for a fixed-size queue.
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  auto infoResult = getQueueInfo({.base = base(), .size = size()},
+                                 mProducer->getQueueOffset(),
+                                 /*memAccess=*/nullptr);
+  ASSERT_EQ(infoResult.status(), pw::OkStatus());
+  EXPECT_EQ(infoResult->elementSize, static_cast<uint32_t>(sizeof(int)));
+  EXPECT_EQ(infoResult->alignment, static_cast<uint32_t>(alignof(int)));
+}
+
+TEST_F(QueueTest, GetQueueInfoReturnsCorrectInfoForVariableSizeQueue) {
+  // Verifies correct behavior for a variable-size queue.
+  initLocalVarDataProducer(kEmptyLocalNotifyArgs);
+
+  auto infoResult = getQueueInfo({.base = base(), .size = size()},
+                                 mVarDataProducer->getQueueOffset(),
+                                 /*memAccess=*/nullptr);
+  ASSERT_EQ(infoResult.status(), pw::OkStatus());
+  EXPECT_EQ(infoResult->elementSize, 0u);
+  EXPECT_EQ(infoResult->alignment, 1u);
+}
+
+TEST_F(QueueTest, GetQueueInfoReturnsInvalidArgumentOnInvalidOffset) {
+  // Verifies that an invalid offset correctly returns an InvalidArgument status.
+  auto infoResult = getQueueInfo({.base = base(), .size = size()},
+                                 size(), /*memAccess=*/nullptr);
+  EXPECT_EQ(infoResult.status(), pw::Status::InvalidArgument());
+}
+
 class MockMemoryAccess : public MemoryAccess {
  public:
   MOCK_METHOD(void, acquire, (), (override));
@@ -1990,6 +2021,20 @@ TEST_F(MemoryAccessTest, ConsumerOperations) {
 
     verifyAcquireRelease([&] { consumer.reset(); }, __LINE__);
   }
+}
+
+TEST_F(MemoryAccessTest, GetQueueInfoAcquiresAndReleasesMemoryAccess) {
+  // Verifies that getQueueInfo correctly acquires and releases memory access.
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  verifyAcquireRelease(
+      [&] {
+        auto infoResult = getQueueInfo({.base = base(), .size = size()},
+                                       mProducer->getQueueOffset(),
+                                       &mMockMemoryAccess);
+        ASSERT_EQ(infoResult.status(), pw::OkStatus());
+      },
+      __LINE__);
 }
 
 // TODO(b/493725596): Re-enable this test once the bug is fixed.
