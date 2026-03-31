@@ -121,6 +121,10 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
         // require a start message (e.g. starts on load like the busy_startup nanoapp).
         private final boolean mSendStartMessage;
 
+        // Set to true if the nanoapp should be queried
+        // for its result instead of sent a start message.
+        private final boolean mSendQueryResultMessage;
+
         /**
          * Constructs a dynamic test nanoapp that is loaded and started automatically.
          *
@@ -133,6 +137,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
             mNanoAppBinary = nanoAppBinary;
             mLoadAtInit = true;
             mSendStartMessage = true;
+            mSendQueryResultMessage = false;
         }
 
         /**
@@ -149,6 +154,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
             mNanoAppBinary = nanoAppBinary;
             mLoadAtInit = loadAtInit;
             mSendStartMessage = true;
+            mSendQueryResultMessage = false;
         }
 
         /**
@@ -158,14 +164,16 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
          * @param testName         The specific test to be run by the nanoapp.
          * @param loadAtInit       If true, the nanoapp is loaded during test initialization.
          * @param sendStartMessage If true, a start message is sent to the nanoapp upon loading.
+         * @param sendQueryResultMessage If true, a query message is sent to the nanoapp.
          */
         public GeneralTestNanoApp(NanoAppBinary nanoAppBinary,
                 ContextHubTestConstants.TestNames testName,
-                boolean loadAtInit, boolean sendStartMessage) {
+                boolean loadAtInit, boolean sendStartMessage, boolean sendQueryResultMessage) {
             mTestName = testName;
             mNanoAppBinary = nanoAppBinary;
             mLoadAtInit = loadAtInit;
             mSendStartMessage = sendStartMessage;
+            mSendQueryResultMessage = false;
         }
 
         /**
@@ -177,15 +185,17 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
          * @param loadAtInit       If true, the test assumes the nanoapp is ready at initialization.
          * (Note: the actual binary load step is skipped for static apps).
          * @param sendStartMessage If true, a start message is sent to the nanoapp to trigger it.
+         * @param sendQueryResultMessage If true, a query message is sent to the nanoapp.
          */
         public GeneralTestNanoApp(Long nanoAppId,
                 ContextHubTestConstants.TestNames testName,
-                boolean loadAtInit, boolean sendStartMessage) {
+                boolean loadAtInit, boolean sendStartMessage, boolean sendQueryResultMessage) {
             mTestName = testName;
             mNanoAppBinary = null;
             mNanoAppId = nanoAppId;
             mLoadAtInit = loadAtInit;
             mSendStartMessage = sendStartMessage;
+            mSendQueryResultMessage = sendQueryResultMessage;
         }
 
         /**
@@ -199,7 +209,9 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
                 ContextHubTestConstants.TestNames testName) {
             this(nanoAppId, testName,
                     true /* loadAtInit */,
-                    true /* sendStartMessage */);
+                    true /* sendStartMessage */,
+                    false /* sendQueryResultMessage */);
+
         }
 
         /**
@@ -238,6 +250,10 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
 
         public boolean isStatic() {
             return mNanoAppBinary == null;
+        }
+
+        public boolean sendQueryResultMessage() {
+            return mSendQueryResultMessage;
         }
     }
 
@@ -361,6 +377,9 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
             if (test.loadAtInit() && test.sendStartMessage()) {
                 sendMessageToNanoAppOrFail(test.getNanoAppId(),
                         test.getTestName().asInt(), new byte[0] /* data */);
+            } else if (test.sendQueryResultMessage()) {
+                sendMessageToNanoAppOrFail(test.getNanoAppId(),
+                        ContextHubTestConstants.MessageType.QUERY_RESULT.asInt(), new byte[0]);
             }
         }
 
