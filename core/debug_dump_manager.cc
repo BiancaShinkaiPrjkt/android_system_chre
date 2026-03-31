@@ -92,6 +92,7 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
   eventLoopManager->getBleRequestManager().logStateToBuffer(mDebugDump);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
   eventLoopManager->getSettingManager().logStateToBuffer(mDebugDump);
+  eventLoopManager->getWakeupStatsManager().logStateToBuffer(mDebugDump);
   logStateToBuffer(mDebugDump);
 
   appendCapabilities();

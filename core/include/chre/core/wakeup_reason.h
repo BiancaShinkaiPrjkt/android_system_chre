@@ -27,10 +27,26 @@ namespace chre {
  * These values correspond to the messages in the ChreMessage union defined in
  * system/chre/platform/shared/idl/host_messages.fbs.
  */
+
+/**
+ * Categorization of host wakeup reasons attributed to a nanoapp.
+ */
 enum class WakeupReason : uint8_t {
-  UNSPECIFIED,
+  UNSPECIFIED = 0,
   NANOAPP_MESSAGE,
   METRIC_LOG,
+  //! Must be last to track the number of reasons
+  COUNT,
+};
+
+/**
+ * Categorization of host wakeup reasons attributed to the framework.
+ */
+enum class FrameworkWakeupReason : uint8_t {
+  UNSPECIFIED = 0,
+  METRIC_LOG,
+  //! Must be last to track the number of reasons
+  COUNT,
 };
 
 }  // namespace chre

@@ -891,7 +891,7 @@ void EventLoop::setCycleWakeupBucketsTimer() {
   auto callback = [](uint16_t /*type*/, void * /*data*/, void * /*extraData*/) {
     EventLoop *eventLoop = getCurrentEventLoop();
     CHRE_ASSERT(eventLoop != nullptr);
-    eventLoop->handleNanoappWakeupBuckets();
+    eventLoop->handleWakeupBuckets();
   };
   mCycleWakeupBucketsHandle =
       EventLoopManagerSingleton::get()->setDelayedCallback(
@@ -900,11 +900,20 @@ void EventLoop::setCycleWakeupBucketsTimer() {
 #endif  // CHRE_IS_SIMULATOR_BUILD
 }
 
-void EventLoop::handleNanoappWakeupBuckets() {
+void EventLoop::handleWakeupBuckets() {
   mTimeLastWakeupBucketCycled = SystemTime::getMonotonicTime();
-  for (auto &nanoapp : mNanoapps) {
+  for (const auto &nanoapp : mNanoapps) {
     nanoapp->cycleWakeupBuckets(mTimeLastWakeupBucketCycled);
   }
+
+  // Ensure framework host wakeup stats are only cycled on the default event
+  // loop to prevent duplicate counting across multiple event loops.
+  if (this == &EventLoopManagerSingleton::get()->getEventLoop()) {
+    EventLoopManagerSingleton::get()
+        ->getWakeupStatsManager()
+        .handleCycleWakeupBuckets();
+  }
+
   mCycleWakeupBucketsHandle = CHRE_TIMER_INVALID;
   setCycleWakeupBucketsTimer();
 }

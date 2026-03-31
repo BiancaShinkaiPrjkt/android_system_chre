@@ -697,10 +697,10 @@ class EventLoop : public NonCopyable {
   /*
    * Pushes new wakeup buckets that need to be pushed to nanoapps.
    */
-  void handleNanoappWakeupBuckets();
+  void handleWakeupBuckets();
 
   /*
-   * Set up the timer used for calling handleNanoappWakeupBuckets() to cycle
+   * Set up the timer used for calling handleWakeupBuckets() to cycle
    * wakeup buckets once the wakeup bucket interval has been surpassed.
    */
   void setCycleWakeupBucketsTimer();
