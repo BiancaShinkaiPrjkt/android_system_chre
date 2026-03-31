@@ -257,7 +257,25 @@ void HostMessageHubManager::registerDataFlowSink(
       std::memcpy(dataCopy.get(), messageData->data(), messageData->size());
       registration.sessionMessage->data = std::move(dataCopy);
     }
+
+    // TODO(b/406803626): Add proper support for reliable messages and
+    // duplicate detection.
+    bool isReliable = false;
+    uint32_t sequenceNumber = 0;
+    message::SessionId sessionId = message::SESSION_ID_INVALID;
+    if (registration.sessionMessage) {
+      isReliable = (registration.sessionMessage->flags &
+                    message::Message::kFlagRequiresDeliveryStatus) != 0;
+      sequenceNumber = registration.sessionMessage->sequenceNumber;
+      sessionId = registration.sessionMessage->sessionId;
+    }
+
     hub->getMessageHub().registerDataFlowSink(std::move(registration));
+
+    if (isReliable) {
+      mCb->onMessageDeliveryStatus(registration.sourceId.messageHubId,
+                                   sessionId, sequenceNumber, CHRE_ERROR_NONE);
+    }
   } else {
     LOGE("No host hub 0x%" PRIx64 " for register data flow sink",
          registration.sourceId.messageHubId);

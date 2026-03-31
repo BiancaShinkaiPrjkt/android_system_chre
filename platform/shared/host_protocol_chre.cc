@@ -490,6 +490,8 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           sessionMessage.sessionId = msg->msg()->session_id();
           sessionMessage.messageType = msg->msg()->type();
           sessionMessage.messagePermissions = msg->msg()->permissions();
+          sessionMessage.flags = msg->msg()->flags();
+          sessionMessage.sequenceNumber = msg->msg()->sequence_number();
 
           if (msg->msg()->data()) {
             messageData = {
