@@ -65,9 +65,8 @@ PlatformNanoapp::~PlatformNanoapp() {
   closeNanoapp();
 
   if (mAppBinary != nullptr) {
-    DramVoteClientSingleton::get()->incrementDramVoteCount();
+    DramAccessGuard dramAccessGuard;
     memoryFreeDram(mAppBinaryAllocatedMemory);
-    DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
 
@@ -249,7 +248,7 @@ bool PlatformNanoappBase::reserveBuffer(uint64_t appId, uint32_t appVersion,
     return false;
   }
 
-  forceDramAccess();
+  DramAccessGuard dramAccessGuard;
 
   size_t requiredSize = roundUpToNanoappLoadAlignment(
       CHRE_NANOAPP_LOAD_ALIGNMENT - 1 + appBinaryLen);
@@ -274,7 +273,7 @@ bool PlatformNanoappBase::copyNanoappFragment(const void *buffer,
                                               size_t bufferLen) {
   CHRE_ASSERT(!isLoaded());
 
-  forceDramAccess();
+  DramAccessGuard dramAccessGuard;
 
   bool success = true;
 
@@ -354,7 +353,7 @@ bool PlatformNanoapp::openNanoapp() {
   }
 
   bool success = false;
-  DramVoteClientSingleton::get()->incrementDramVoteCount();
+  DramAccessGuard dramAccessGuard;
   if (mAppBinary != nullptr) {
     //! The true start of the binary will be after the authentication header.
     //! Use the returned value from authenticateBinary to ensure dlopenbuf has
@@ -386,19 +385,17 @@ bool PlatformNanoapp::openNanoapp() {
   if (mAppInfo != nullptr) {
     mIsTcmNanoapp = mAppInfo->isTcmNanoapp;
   }
-  DramVoteClientSingleton::get()->decrementDramVoteCount();
   return success;
 }
 
 void PlatformNanoappBase::closeNanoapp() {
   if (mDsoHandle != nullptr) {
-    DramVoteClientSingleton::get()->incrementDramVoteCount();
+    DramAccessGuard dramAccessGuard;
     mAppInfo = nullptr;
     if (dlclose(mDsoHandle) != 0) {
       LOGE("dlclose failed");
     }
     mDsoHandle = nullptr;
-    DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
 

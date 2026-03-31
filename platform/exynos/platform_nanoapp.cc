@@ -197,8 +197,10 @@ bool PlatformNanoapp::openNanoapp() {
   if (isOpen()) {
     return true;
   }
+
+  DramAccessGuard dramAccessGuard;
+
   bool success = false;
-  DramVoteClientSingleton::get()->incrementDramVoteCount();
   if (mAppBinary != nullptr) {
     if (mDsoHandle != nullptr) {
       LOGE("Trying to reopen an existing buffer");
@@ -218,19 +220,17 @@ bool PlatformNanoapp::openNanoapp() {
     mAppBinary = nullptr;
   }
 
-  DramVoteClientSingleton::get()->decrementDramVoteCount();
   return success;
 }
 
 void PlatformNanoappBase::closeNanoapp() {
   if (mDsoHandle != nullptr) {
-    DramVoteClientSingleton::get()->incrementDramVoteCount();
+    DramAccessGuard dramAccessGuard;
     mAppInfo = nullptr;
     if (dlclose(mDsoHandle) != 0) {
       LOGE("dlclose failed");
     }
     mDsoHandle = nullptr;
-    DramVoteClientSingleton::get()->decrementDramVoteCount();
   }
 }
 

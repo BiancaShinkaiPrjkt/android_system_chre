@@ -126,6 +126,23 @@ typedef Singleton<DramVoteClient> DramVoteClientSingleton;
 
 extern template class Singleton<DramVoteClient>;
 
+/**
+ * An RAII-style guard that safely manages temporary DRAM access votes.
+ *
+ * Increments the DRAM vote count upon construction, and automatically
+ * decrements it upon destruction.
+ */
+class DramAccessGuard : public NonCopyable {
+ public:
+  DramAccessGuard() {
+    DramVoteClientSingleton::get()->incrementDramVoteCount();
+  }
+
+  ~DramAccessGuard() {
+    DramVoteClientSingleton::get()->decrementDramVoteCount();
+  }
+};
+
 }  // namespace chre
 
 #endif  // CHRE_PLATFORM_SHARED_VOTE_CLIENT_H_
