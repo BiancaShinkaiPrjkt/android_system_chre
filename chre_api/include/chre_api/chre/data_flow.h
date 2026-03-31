@@ -372,7 +372,7 @@ struct chreDataFlowInvalidated {
  * requirements.
  * @see chreDataFlowCreateAsync
  */
-#define CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED UINT32_C(0)
+#define CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED UINT32_C(1)
 
 /**
  * Used to signal a data flow can grow dynamically, with CHRE setting the size.

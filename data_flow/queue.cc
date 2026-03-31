@@ -2238,4 +2238,26 @@ UntypedConsumer::UntypedConsumer(const Region &region, internal::Queue &queue,
           queue.elementConfig.get<internal::ElementConfig::Tag::fixedSize>()
               .elementAlignmentBytes) {}
 
+pw::Result<QueueInfo> getQueueInfo(const Region &region, uint32_t queueOffset,
+                                   MemoryAccess *memAccess) {
+  ScopedMemoryAccess scope(memAccess);
+  auto *queue = internal::fromOffset<internal::Queue>(region, queueOffset);
+  if (queue == nullptr) {
+    return pw::Status::InvalidArgument();
+  }
+
+  QueueInfo info;
+  auto tag = queue->elementConfig.getTag();
+  if (tag == internal::ElementConfig::Tag::fixedSize) {
+    auto &fixed =
+        queue->elementConfig.get<internal::ElementConfig::Tag::fixedSize>();
+    info.elementSize = static_cast<uint32_t>(fixed.elementSizeBytes);
+    info.alignment = static_cast<uint32_t>(fixed.elementAlignmentBytes);
+  } else {
+    info.elementSize = 0;
+    info.alignment = 1;
+  }
+  return info;
+}
+
 }  // namespace android::contexthub::data_flow

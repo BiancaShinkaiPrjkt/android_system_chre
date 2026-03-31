@@ -100,4 +100,13 @@ struct AllocatorRegion : public Region {
   pw::Allocator *allocator;
 };
 
+/** Details of the data flow extracted from a Queue's metadata. */
+struct QueueInfo {
+  uint32_t elementSize;
+  uint32_t alignment;
+
+  /** @return true iff the data flow has fixed-size elements. */
+  bool isFixedSize() const { return elementSize != 0; }
+};
+
 }  // namespace android::contexthub::data_flow
