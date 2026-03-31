@@ -215,8 +215,10 @@ bool PlatformNanoappBase::isTcmApp() const {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
+  mIsTcmNanoapp = appInfo->isTcmNanoapp;
 }
 
 bool PlatformNanoappBase::reserveBuffer(uint64_t appId, uint32_t appVersion,
@@ -322,18 +324,21 @@ void PlatformNanoappBase::sendTokenDatabaseInfo() {
 }
 
 bool PlatformNanoapp::isOpen() const {
-  return mIsStatic || (mDsoHandle != nullptr);
+  // Note: mDsoHandle and mAppBinary will always be nullptr for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
 bool PlatformNanoapp::openNanoapp() {
-  if (isOpen()) return true;
+  if (isOpen()) {
+    return true;
+  }
 
   //! Always force DRAM access when opening since nanoapps are loaded via DRAM.
   forceDramAccess();
+
   bool success = false;
-  if (mIsStatic) {
-    success = true;
-  } else if (mAppBinary != nullptr) {
+
+  if (mAppBinary != nullptr) {
     //! The true start of the binary will be after the authentication header.
     //! Use the returned value from authenticateBinary to ensure dlopenbuf has
     //! the starting address to a valid ELF.

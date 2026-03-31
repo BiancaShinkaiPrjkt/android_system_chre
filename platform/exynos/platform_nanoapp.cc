@@ -134,6 +134,7 @@ bool PlatformNanoappBase::isLoaded() const {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
 }
@@ -187,15 +188,16 @@ bool PlatformNanoappBase::verifyNanoappInfo() {
 }
 
 bool PlatformNanoapp::isOpen() const {
-  return mIsStatic || (mDsoHandle != nullptr);
+  // Note: mDsoHandle and mAppBinary will always be nullptr for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
 bool PlatformNanoapp::openNanoapp() {
-  if (isOpen()) return true;
+  if (isOpen()) {
+    return true;
+  }
   bool success = false;
-  if (mIsStatic) {
-    success = true;
-  } else if (mAppBinary != nullptr) {
+  if (mAppBinary != nullptr) {
     if (mDsoHandle != nullptr) {
       LOGE("Trying to reopen an existing buffer");
     } else {

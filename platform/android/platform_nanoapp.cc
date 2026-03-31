@@ -104,6 +104,7 @@ void PlatformNanoappBase::loadFromFile(const std::string &filename) {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
 }
@@ -113,16 +114,18 @@ bool PlatformNanoappBase::isLoaded() const {
 }
 
 bool PlatformNanoapp::isOpen() const {
-  return mIsStatic || (mDsoHandle != nullptr);
+  // Note: mDsoHandle and mFilename will always be empty for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
 bool PlatformNanoapp::openNanoapp() {
-  if (isOpen()) return true;
+  if (isOpen()) {
+    return true;
+  }
+
   bool success = false;
 
-  if (mIsStatic) {
-    success = true;
-  } else if (!mFilename.empty()) {
+  if (!mFilename.empty()) {
     success = openNanoappFromFile();
   } else {
     CHRE_ASSERT(false);
