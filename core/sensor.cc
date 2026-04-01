@@ -38,8 +38,7 @@ void Sensor::moveFrom(Sensor &other) {
   mFlushRequestTimerHandle = other.mFlushRequestTimerHandle;
   other.mFlushRequestTimerHandle = CHRE_TIMER_INVALID;
 
-  mFlushRequestPending = other.mFlushRequestPending.load();
-  other.mFlushRequestPending = false;
+  mFlushRequestPending = other.mFlushRequestPending.exchange(false);
 
   mLastEvent = other.mLastEvent;
   other.mLastEvent = nullptr;
