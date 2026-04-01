@@ -1304,14 +1304,14 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
   if (!separateMetadataRegion) {
     return completeSinkRegistration(std::move(registration), policyBuilder,
                                     foundDataFlow->allocatorRegion,
-                                    foundDataFlow);
+                                    *foundDataFlow);
   } else if (auto *existingSinkRegion =
                  findSinkMetadataRegion(Endpoint(hubId, endpointId));
              existingSinkRegion) {
     registration.sinkMetadataRegionId = existingSinkRegion->regionId;
     status =
         completeSinkRegistration(std::move(registration), policyBuilder,
-                                 existingSinkRegion->region, foundDataFlow);
+                                 existingSinkRegion->region, *foundDataFlow);
     if (status == CHRE_STATUS_OK) {
       existingSinkRegion->refCount++;
     }
@@ -1358,126 +1358,128 @@ uint32_t DataFlowManager::allocateSinkMetadataRegionAsync(
 bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
     uintptr_t cookie, pw::Status status, int32_t regionId,
     const AllocatorRegion &region) {
-  bool found = false;
   for (PendingSinkRegionAllocation &pendingAlloc :
        mPendingSinkRegionAllocations) {
     if (pendingAlloc.cookie != cookie) {
       continue;
     }
-    found = true;
     auto sinkId = pendingAlloc.registrations[0].registration.sinkId;
     SinkMetadataRegion sinkMetadataRegion{.region = region,
                                           .sinkId = sinkId,
                                           .regionId = regionId,
                                           .refCount = 0};
-    if (status.ok()) {
-      for (PendingSinkRegistration &registration : pendingAlloc.registrations) {
-        registration.registration.sinkMetadataRegionId = regionId;
-        if (completeSinkRegistration(std::move(registration.registration),
-                                     registration.policyBuilder,
-                                     region) == CHRE_STATUS_OK) {
-          sinkMetadataRegion.refCount++;
-        }
+    for (PendingSinkRegistration &registration : pendingAlloc.registrations) {
+      auto *dataFlow =
+          findNanoappDataFlow(registration.registration.dataFlowId);
+      if (!dataFlow) {
+        LOGW("Data flow for pending sink region allocation %" PRIu32
+             " not found",
+             registration.registration.dataFlowId.id);
+        continue;
+      }
+      if (!status.ok()) {
+        sendDataFlowSinkConfigureDone(
+            dataFlow->nanoappInstanceId, dataFlow->properties.dataFlowId,
+            registration.registration.sinkId, toChreStatus(status));
+        continue;
+      }
+      registration.registration.sinkMetadataRegionId = regionId;
+      if (completeSinkRegistration(std::move(registration.registration),
+                                   registration.policyBuilder, region,
+                                   *dataFlow) == CHRE_STATUS_OK) {
+        sinkMetadataRegion.refCount++;
       }
     }
     mPendingSinkRegionAllocations.erase(&pendingAlloc);
     if (sinkMetadataRegion.refCount > 0) {
+      LOGI("Sink metadata region allocated for endpoint (%" PRIx64 ", %" PRIx64
+           ") with refcount %" PRIu32,
+           sinkId.messageHubId, sinkId.endpointId, sinkMetadataRegion.refCount);
       mSinkMetadataRegions.push_back(std::move(sinkMetadataRegion));
     } else {
-      break;
+      EventLoopManagerSingleton::get()
+          ->getSharedDataRegionManager()
+          .deallocateRegion(regionId);
     }
     return true;
   }
-  if (status.ok()) {
-    EventLoopManagerSingleton::get()
-        ->getSharedDataRegionManager()
-        .deallocateRegion(regionId);
-  }
-  return found;
+  return false;
 }
 
 uint32_t DataFlowManager::completeSinkRegistration(
     message::DataFlowSinkRegistration &&registration,
     ConsumerPolicyBuilder &policyBuilder,
-    const AllocatorRegion &sinkMetadataRegion, NanoappDataFlow *dataFlow) {
-  if (!dataFlow) {
-    if (dataFlow = findNanoappDataFlow(registration.dataFlowId); !dataFlow) {
-      LOGE("Data flow %" PRIu32 " not found", registration.dataFlowId.id);
-      return CHRE_STATUS_NOT_FOUND;
-    }
-  }
-
-  RemoteEndpointId remoteId{
-      .aidlId = {
-          .hubId = static_cast<int64_t>(registration.sinkId.messageHubId),
-          .endpointId = static_cast<int64_t>(registration.sinkId.endpointId)}};
-  pw::Status consumerStatus = std::visit(
-      [&registration, &sinkMetadataRegion, &remoteId,
+    const AllocatorRegion &sinkMetadataRegion, NanoappDataFlow &dataFlow) {
+  auto returnStatus = toChreStatus(std::visit(
+      [&registration, &sinkMetadataRegion,
        &policyBuilder](auto &&producer) -> pw::Status {
         if constexpr (std::is_same_v<std::decay_t<decltype(producer)>,
                                      std::monostate>) {
-          return pw::Status::FailedPrecondition();
+          return pw::Status::Cancelled();
         } else {
+          // Initialize consumer state in shared memory, storing the offsets.
+          RemoteEndpointId remoteId = {
+              .aidlId = {.hubId = static_cast<int64_t>(
+                             registration.sinkId.messageHubId),
+                         .endpointId = static_cast<int64_t>(
+                             registration.sinkId.endpointId)}};
           registration.metadataOffset = producer.getQueueOffset();
-          auto result = producer.getConsumerManager().addConsumer(
-              remoteId, policyBuilder, &sinkMetadataRegion);
-          if (result.ok()) {
-            registration.sinkMetadataOffset = result.value();
-          } else {
-            LOGE("Failed to add consumer with hub ID 0x%" PRIx64
-                 " and endpoint ID 0x%" PRIx64 ": %s",
-                 registration.sinkId.messageHubId,
-                 registration.sinkId.endpointId, result.status().str());
-          }
-          return result.status();
-        }
-      },
-      dataFlow->producer);
-  if (!consumerStatus.ok()) {
-    LOGE("Failed to add consumer to data flow %" PRIu32 ": %s",
-         dataFlow->properties.dataFlowId, consumerStatus.str());
-    return toChreStatus(consumerStatus);
-  }
+          auto result =
+              producer.getConsumerManager()
+                  .addConsumer(remoteId, policyBuilder, &sinkMetadataRegion)
+                  .or_else([&registration](pw::Status status) {
+                    LOGE("Failed to add consumer with hub ID 0x%" PRIx64
+                         " and endpoint ID 0x%" PRIx64 ": %s",
+                         registration.sinkId.messageHubId,
+                         registration.sinkId.endpointId, status.str());
+                  });
+          PW_TRY_ASSIGN(registration.sinkMetadataOffset, result);
 
-  auto event = MakeUnique<chreDataFlowSinkConfigureInfo>();
-  if (event.isNull()) {
-    LOG_OOM();
-    return CHRE_STATUS_RESOURCE_EXHAUSTED;
-  }
-  auto returnStatus = CHRE_STATUS_OK;
-  event->dataFlowId = registration.dataFlowId.id;
-  event->hubId = registration.sinkId.messageHubId;
-  event->endpointId = registration.sinkId.endpointId;
-
-  if (!EventLoopManagerSingleton::get()
-           ->getChreMessageHubManager()
-           .getMessageHub()
-           .registerDataFlowSink(std::move(registration))) {
-    LOGE("Failed to register data flow sink with MessageRouter");
-    std::visit(
-        [&remoteId](auto &&producer) -> void {
-          if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
-                                        std::monostate>) {
-            auto result = producer.getConsumerManager().pruneConsumers(
+          // Send the registration to MessageRouter.
+          if (!EventLoopManagerSingleton::get()
+                   ->getChreMessageHubManager()
+                   .getMessageHub()
+                   .registerDataFlowSink(std::move(registration))) {
+            LOGE("Failed to register data flow sink with MessageRouter");
+            auto pruneResult = producer.getConsumerManager().pruneConsumers(
                 [&remoteId](const RemoteEndpointId &matchId) {
                   return matchId.aidlId == remoteId.aidlId;
                 });
-            if (!result.ok()) {
+            if (!pruneResult.ok()) {
               FATAL_ERROR(
                   "Failed to prune consumer during sink registration "
                   "cleanup");
             };
+            return pw::Status::Internal();
           }
-        },
-        dataFlow->producer);
-    returnStatus = CHRE_STATUS_INTERNAL;
-  }
-  event->status = returnStatus;
+          return pw::OkStatus();
+        }
+      },
+      dataFlow.producer));
 
+  // Send the configure done event to the source nanoapp.
+  sendDataFlowSinkConfigureDone(dataFlow.nanoappInstanceId,
+                                dataFlow.properties.dataFlowId,
+                                registration.sinkId, returnStatus);
+  return returnStatus;
+}
+
+void DataFlowManager::sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
+                                                    uint32_t dataFlowId,
+                                                    message::Endpoint endpoint,
+                                                    uint32_t status) {
+  auto event = MakeUnique<chreDataFlowSinkConfigureInfo>();
+  if (event.isNull()) {
+    LOG_OOM();
+    return;
+  }
+  event->dataFlowId = dataFlowId;
+  event->hubId = endpoint.messageHubId;
+  event->endpointId = endpoint.endpointId;
+  event->status = status;
   EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE, event.release(),
-      freeEventDataCallback, dataFlow->nanoappInstanceId);
-  return returnStatus;
+      freeEventDataCallback, nanoappInstanceId);
 }
 
 void DataFlowManager::removeSink(NanoappDataFlowSink &sink) {

@@ -647,7 +647,17 @@ class DataFlowManager : public NonCopyable {
       message::DataFlowSinkRegistration &&registration,
       android::contexthub::data_flow::ConsumerPolicyBuilder &policyBuilder,
       const android::contexthub::data_flow::AllocatorRegion &sinkMetadataRegion,
-      NanoappDataFlow *dataFlow = nullptr);
+      NanoappDataFlow &dataFlow);
+
+  //! Helper function to send a CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE.
+  //! @param nanoappInstanceId The instance ID of the source nanoapp.
+  //! @param dataFlowId The data flow ID.
+  //! @param endpoint The sink endpoint.
+  //! @param status The status of the sink configuration.
+  void sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
+                                     uint32_t dataFlowId,
+                                     message::Endpoint endpoint,
+                                     uint32_t status);
 
   //! Helper function to remove a sink from the list of sinks. This will also
   //! report the unregistration to MessageRouter.

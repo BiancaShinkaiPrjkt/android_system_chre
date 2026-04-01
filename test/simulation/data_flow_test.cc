@@ -15,6 +15,7 @@
  */
 
 #include "chre/util/dynamic_vector.h"
+#include "chre/util/system/message_common_types.h"
 #include "chre/util/system/message_hub_callback_v2.h"
 #include "chre/util/system/message_router_mocks.h"
 #include "chre_api/chre.h"
@@ -32,6 +33,7 @@ namespace {
 
 using ::chre::message::DataFlowId;
 using ::chre::message::DataFlowSinkRegistration;
+using ::chre::message::DataFlowSinkUnregistration;
 using ::chre::message::Endpoint;
 using ::chre::message::EndpointInfo;
 using ::chre::message::EndpointType;
@@ -127,6 +129,7 @@ CREATE_CHRE_TEST_EVENT(TEST_SINK_GET_STATE_OK, 21);
 CREATE_CHRE_TEST_EVENT(TEST_SINK_POP, 22);
 CREATE_CHRE_TEST_EVENT(TEST_SINK_PEEK_AND_RELEASE, 23);
 CREATE_CHRE_TEST_EVENT(TEST_SINK_DISABLE, 24);
+CREATE_CHRE_TEST_EVENT(TEST_REMOTE_SINK_UNREGISTERED, 25);
 
 class DataFlowTestApp : public TestNanoapp {
  public:
@@ -165,6 +168,14 @@ class DataFlowTestApp : public TestNanoapp {
         mSinkDataFlowId = info->dataFlowId;
         TestEventQueueSingleton::get()->pushEvent(
             CHRE_EVENT_DATA_FLOW_SINK_CREATED);
+        break;
+      }
+      case CHRE_EVENT_DATA_FLOW_SINK_STOPPED: {
+        auto *info = static_cast<const chreDataFlowSinkInfo *>(eventData);
+        EXPECT_EQ(info->hubId, kTestHubId);
+        EXPECT_EQ(info->endpointId, kTestEndpointId);
+        TestEventQueueSingleton::get()->pushEvent(
+            CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
         break;
       }
       case CHRE_EVENT_TEST_EVENT: {
@@ -837,10 +848,17 @@ TEST_F(DataFlowTest, SourceAddHostSinkNoMessage) {
   hostMessageHubManager.registerEndpoint(messageHubInfo.id, endpointInfo,
                                          std::move(services));
 
+  // Clear the deallocate region count so we can verify it later.
+  auto &regionManager =
+      EventLoopManagerSingleton::get()->getSharedDataRegionManager();
+  regionManager.resetNumCallsToDeallocateRegion();
+
+  // Create the data flow.
   sendEventToNanoappAndWait(appId, TEST_CREATE_DATA_FLOW_TO_HOST,
                             CHRE_EVENT_DATA_FLOW_CREATED);
   EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
 
+  // Add the sink to the data flow.
   EXPECT_CALL(mMockHostCallback, onRegisterDataFlowSink(_))
       .WillOnce(
           Invoke([&dataFlowId, appId](DataFlowSinkRegistration &&registration) {
@@ -854,6 +872,17 @@ TEST_F(DataFlowTest, SourceAddHostSinkNoMessage) {
           }));
   sendEventToNanoappAndWait(appId, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
                             CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+
+  // Send an event indicating that the sink has been removed.
+  DataFlowSinkUnregistration unregister{
+      .dataFlowId = {.hubId = ChreMessageHubManager::kChreMessageHubId,
+                     .id = dataFlowId},
+      .endpoint = Endpoint(kTestHubId, kTestEndpointId)};
+  hostMessageHubManager.unregisterDataFlowSink(unregister);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
+
+  // Verify that the sink metadata region was deallocated.
+  EXPECT_EQ(regionManager.getNumCallsToDeallocateRegion(), 1);
 }
 
 TEST_F(DataFlowTest, SourceAddSinkWithMessage) {
