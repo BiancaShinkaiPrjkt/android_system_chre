@@ -334,12 +334,15 @@ bool PlatformNanoappBase::verifyNanoappInfo() {
 
 void PlatformNanoappBase::sendTokenDatabaseInfo() {
   auto *loader = reinterpret_cast<chre::NanoappLoader *>(mDsoHandle);
-  uint32_t databaseOffset = 0;
-  size_t databaseSize = 0;
+  // For static nanoapps, mDsoHandle is null and no-op is ok.
+  if (loader != nullptr) {
+    uint32_t databaseOffset = 0;
+    size_t databaseSize = 0;
 
-  loader->getTokenDatabaseSectionInfo(&databaseOffset, &databaseSize);
-  HostLinkBase::sendNanoappTokenDatabaseInfo(mExpectedAppId, databaseOffset,
-                                             databaseSize);
+    loader->getTokenDatabaseSectionInfo(&databaseOffset, &databaseSize);
+    HostLinkBase::sendNanoappTokenDatabaseInfo(mExpectedAppId, databaseOffset,
+                                               databaseSize);
+  }
 }
 
 bool PlatformNanoapp::isOpen() const {
