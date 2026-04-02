@@ -812,68 +812,72 @@ void EventLoop::unloadNanoappAtIndex(size_t index, bool nanoappStarted) {
   }
 
   // Cleanup resources.
+  {
+    GlobalApiLockGuard apiLock;
 #ifdef CHRE_WIFI_SUPPORT_ENABLED
-  const uint32_t numDisabledWifiSubscriptions =
-      EventLoopManagerSingleton::get()
-          ->getWifiRequestManager()
-          .disableAllSubscriptions(nanoapp.get());
-  logDanglingResources("WIFI subscriptions", numDisabledWifiSubscriptions);
+    const uint32_t numDisabledWifiSubscriptions =
+        EventLoopManagerSingleton::get()
+            ->getWifiRequestManager()
+            .disableAllSubscriptions(nanoapp.get());
+    logDanglingResources("WIFI subscriptions", numDisabledWifiSubscriptions);
 #endif  // CHRE_WIFI_SUPPORT_ENABLED
 
 #ifdef CHRE_GNSS_SUPPORT_ENABLED
-  const uint32_t numDisabledGnssSubscriptions =
-      EventLoopManagerSingleton::get()
-          ->getGnssManager()
-          .disableAllSubscriptions(nanoapp.get());
-  logDanglingResources("GNSS subscriptions", numDisabledGnssSubscriptions);
+    const uint32_t numDisabledGnssSubscriptions =
+        EventLoopManagerSingleton::get()
+            ->getGnssManager()
+            .disableAllSubscriptions(nanoapp.get());
+    logDanglingResources("GNSS subscriptions", numDisabledGnssSubscriptions);
 #endif  // CHRE_GNSS_SUPPORT_ENABLED
 
 #ifdef CHRE_SENSORS_SUPPORT_ENABLED
-  const uint32_t numDisabledSensorSubscriptions =
-      EventLoopManagerSingleton::get()
-          ->getSensorRequestManager()
-          .disableAllSubscriptions(nanoapp.get());
-  logDanglingResources("Sensor subscriptions", numDisabledSensorSubscriptions);
+    const uint32_t numDisabledSensorSubscriptions =
+        EventLoopManagerSingleton::get()
+            ->getSensorRequestManager()
+            .disableAllSubscriptions(nanoapp.get());
+    logDanglingResources("Sensor subscriptions",
+                         numDisabledSensorSubscriptions);
 #endif  // CHRE_SENSORS_SUPPORT_ENABLED
 
 #ifdef CHRE_AUDIO_SUPPORT_ENABLED
-  const uint32_t numDisabledAudioRequests =
-      EventLoopManagerSingleton::get()
-          ->getAudioRequestManager()
-          .disableAllAudioRequests(nanoapp.get());
-  logDanglingResources("Audio requests", numDisabledAudioRequests);
+    const uint32_t numDisabledAudioRequests =
+        EventLoopManagerSingleton::get()
+            ->getAudioRequestManager()
+            .disableAllAudioRequests(nanoapp.get());
+    logDanglingResources("Audio requests", numDisabledAudioRequests);
 #endif  // CHRE_AUDIO_SUPPORT_ENABLED
 
 #ifdef CHRE_BLE_SUPPORT_ENABLED
-  const uint32_t numDisabledBleScans = EventLoopManagerSingleton::get()
-                                           ->getBleRequestManager()
-                                           .disableActiveScan(nanoapp.get());
-  logDanglingResources("BLE scan", numDisabledBleScans);
+    const uint32_t numDisabledBleScans = EventLoopManagerSingleton::get()
+                                             ->getBleRequestManager()
+                                             .disableActiveScan(nanoapp.get());
+    logDanglingResources("BLE scan", numDisabledBleScans);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
 
 #ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
-  uint32_t numSocketsClosed =
-      EventLoopManagerSingleton::get()
-          ->getBleSocketManager()
-          .closeSocketsOnNanoappUnload(nanoapp.get()->getInstanceId());
-  logDanglingResources("BLE socket", numSocketsClosed);
+    uint32_t numSocketsClosed =
+        EventLoopManagerSingleton::get()
+            ->getBleSocketManager()
+            .closeSocketsOnNanoappUnload(nanoapp.get()->getInstanceId());
+    logDanglingResources("BLE socket", numSocketsClosed);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
-  EventLoopManagerSingleton::get()
-      ->getChreMessageHubManager()
-      .unregisterEndpoint(nanoapp->getAppId());
+    EventLoopManagerSingleton::get()
+        ->getChreMessageHubManager()
+        .unregisterEndpoint(nanoapp->getAppId());
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
-  const uint32_t numCancelledTimers =
-      EventLoopManagerSingleton::get()->getTimerPool().cancelAllNanoappTimers(
-          nanoapp.get());
-  logDanglingResources("timers", numCancelledTimers);
+    const uint32_t numCancelledTimers =
+        EventLoopManagerSingleton::get()->getTimerPool().cancelAllNanoappTimers(
+            nanoapp.get());
+    logDanglingResources("timers", numCancelledTimers);
 
-  const uint32_t numFreedBlocks =
-      EventLoopManagerSingleton::get()->getMemoryManager().nanoappFreeAll(
-          nanoapp.get());
-  logDanglingResources("heap blocks", numFreedBlocks);
+    const uint32_t numFreedBlocks =
+        EventLoopManagerSingleton::get()->getMemoryManager().nanoappFreeAll(
+            nanoapp.get());
+    logDanglingResources("heap blocks", numFreedBlocks);
+  }
 
   // Destroy the Nanoapp instance
   mNanoapps.erase(index);
