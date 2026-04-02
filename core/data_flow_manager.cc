@@ -900,6 +900,22 @@ void DataFlowManager::onDataFlowSinkUnregistered(
     return;
   }
 
+  std::visit(
+      [&endpoint = unregistration.endpoint](auto &&producer) {
+        if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
+                                      std::monostate>) {
+          producer.getConsumerManager().pruneConsumers(
+              [&endpoint](const android::contexthub::data_flow::RemoteEndpointId
+                              &matchId) {
+                return matchId.aidlId.hubId ==
+                           static_cast<int64_t>(endpoint.messageHubId) &&
+                       matchId.aidlId.endpointId ==
+                           static_cast<int64_t>(endpoint.endpointId);
+              });
+        }
+      },
+      nanoappDataFlow->producer);
+
   decrementSinkMetadataRegionRefCount(unregistration.endpoint);
 
   UniquePtr<chreDataFlowSinkInfo> event = MakeUnique<chreDataFlowSinkInfo>();
