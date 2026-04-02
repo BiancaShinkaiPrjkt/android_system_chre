@@ -483,7 +483,7 @@ uint32_t DataFlowManager::sinkEnable(Nanoapp *nanoapp, uint64_t hubId,
         consumer = createConsumer(*sink, nanoapp);
     if (!consumer.ok() ||
         std::holds_alternative<std::monostate>(consumer.value())) {
-      removeSink(*sink);
+      removeSink(*sink, nanoapp->getAppId());
       return toChreStatus(consumer.status());
     }
 
@@ -500,7 +500,7 @@ uint32_t DataFlowManager::sinkDisable(Nanoapp *nanoapp, uint64_t hubId,
   if (sink == nullptr || !sink->isActive) {
     return CHRE_STATUS_NOT_FOUND;
   }
-  removeSink(*sink);
+  removeSink(*sink, nanoapp->getAppId());
   return CHRE_STATUS_OK;
 }
 
@@ -1498,13 +1498,14 @@ void DataFlowManager::sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
       freeEventDataCallback, nanoappInstanceId);
 }
 
-void DataFlowManager::removeSink(NanoappDataFlowSink &sink) {
+void DataFlowManager::removeSink(NanoappDataFlowSink &sink, uint64_t appId) {
   EventLoopManagerSingleton::get()
       ->getChreMessageHubManager()
       .getMessageHub()
       .reportDataFlowSinkUnregistered(
           {.dataFlowId = {.hubId = sink.sourceHubId, .id = sink.dataFlowId},
-           .endpoint = Endpoint(sink.sourceHubId, sink.sourceEndpointId)});
+           .endpoint =
+               Endpoint(ChreMessageHubManager::kChreMessageHubId, appId)});
   mSinks.erase(&sink);
 }
 

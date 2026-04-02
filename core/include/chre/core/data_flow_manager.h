@@ -662,7 +662,8 @@ class DataFlowManager : public NonCopyable {
   //! Helper function to remove a sink from the list of sinks. This will also
   //! report the unregistration to MessageRouter.
   //! @param sink The sink to remove.
-  void removeSink(NanoappDataFlowSink &sink);
+  //! @param appId The app ID of the nanoapp that is the sink.
+  void removeSink(NanoappDataFlowSink &sink, uint64_t appId);
 
   //! Helper to lookup the NanoappDataFlow for a given data flow ID.
   NanoappDataFlow *findNanoappDataFlow(message::DataFlowId dataFlowId);
