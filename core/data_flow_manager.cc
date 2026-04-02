@@ -134,49 +134,7 @@ uint32_t DataFlowManager::destroyDataFlow(Nanoapp *nanoapp,
     return status;
   }
 
-  DynamicVector<Endpoint> sinkEndpoints;
-  std::visit(
-      [&sinkEndpoints](auto &&producer) -> void {
-        if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
-                                      std::monostate>) {
-          producer.stop();
-          sinkEndpoints.reserve(
-              producer.getConsumerManager().getNumConsumers());
-          producer.getConsumerManager().pruneConsumers(
-              [&sinkEndpoints](const RemoteEndpointId &endpointId) -> bool {
-                sinkEndpoints.emplace_back(endpointId.aidlId.hubId,
-                                           endpointId.aidlId.endpointId);
-                // Return false to not prune the consumer. It will be cleaned up
-                // automatically either when it marks itself removed in shared
-                // memory (since stop() was called) or when the data flow is
-                // destroyed.
-                return false;
-              });
-        }
-      },
-      dataFlow->producer);
-
-  // Report data flow stopped event to the sinks
-  DataFlowStopped stopped;
-  stopped.dataFlowId.hubId = ChreMessageHubManager::kChreMessageHubId;
-  stopped.dataFlowId.id = dataFlowId;
-  stopped.destinationEndpoints = sinkEndpoints;
-  EventLoopManagerSingleton::get()
-      ->getChreMessageHubManager()
-      .getMessageHub()
-      .reportDataFlowStopped(stopped);
-
-  // Clean up the data flow and deallocate regions as appropriate.
-  int32_t regionId = dataFlow->regionId;
-  auto sinksWithMetadataRegions =
-      std::move(dataFlow->sinkIdsWithMetadataRegions);
-  mDataFlows.erase(dataFlow);
-  EventLoopManagerSingleton::get()
-      ->getSharedDataRegionManager()
-      .handleDataFlowStopped(regionId);
-  for (auto &sink : sinksWithMetadataRegions) {
-    decrementSinkMetadataRegionRefCount(sink);
-  }
+  destroyDataFlowInternal(dataFlow);
   return CHRE_STATUS_OK;
 }
 
@@ -1507,6 +1465,52 @@ void DataFlowManager::removeSink(NanoappDataFlowSink &sink, uint64_t appId) {
            .endpoint =
                Endpoint(ChreMessageHubManager::kChreMessageHubId, appId)});
   mSinks.erase(&sink);
+}
+
+void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
+  DynamicVector<Endpoint> sinkEndpoints;
+  std::visit(
+      [&sinkEndpoints](auto &&producer) -> void {
+        if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
+                                      std::monostate>) {
+          producer.stop();
+          sinkEndpoints.reserve(
+              producer.getConsumerManager().getNumConsumers());
+          producer.getConsumerManager().pruneConsumers(
+              [&sinkEndpoints](const RemoteEndpointId &endpointId) -> bool {
+                sinkEndpoints.emplace_back(endpointId.aidlId.hubId,
+                                           endpointId.aidlId.endpointId);
+                // Return false to not prune the consumer. It will be cleaned up
+                // automatically either when it marks itself removed in shared
+                // memory (since stop() was called) or when the data flow is
+                // destroyed.
+                return false;
+              });
+        }
+      },
+      dataFlow->producer);
+
+  // Report data flow stopped event to the sinks
+  DataFlowStopped stopped;
+  stopped.dataFlowId.hubId = ChreMessageHubManager::kChreMessageHubId;
+  stopped.dataFlowId.id = dataFlow->properties.dataFlowId;
+  stopped.destinationEndpoints = sinkEndpoints;
+  EventLoopManagerSingleton::get()
+      ->getChreMessageHubManager()
+      .getMessageHub()
+      .reportDataFlowStopped(stopped);
+
+  // Clean up the data flow and deallocate regions as appropriate.
+  int32_t regionId = dataFlow->regionId;
+  auto sinksWithMetadataRegions =
+      std::move(dataFlow->sinkIdsWithMetadataRegions);
+  mDataFlows.erase(dataFlow);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .handleDataFlowStopped(regionId);
+  for (auto &sink : sinksWithMetadataRegions) {
+    decrementSinkMetadataRegionRefCount(sink);
+  }
 }
 
 DataFlowManager::NanoappDataFlow *DataFlowManager::findNanoappDataFlow(

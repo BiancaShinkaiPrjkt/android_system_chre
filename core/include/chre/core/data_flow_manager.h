@@ -665,6 +665,11 @@ class DataFlowManager : public NonCopyable {
   //! @param appId The app ID of the nanoapp that is the sink.
   void removeSink(NanoappDataFlowSink &sink, uint64_t appId);
 
+  //! Helper function to destroy a data flow and its associated resources.
+  //! @param dataFlow Pointer to the data flow to destroy. Must be an element of
+  //! mDataFlows.
+  void destroyDataFlowInternal(NanoappDataFlow *dataFlow);
+
   //! Helper to lookup the NanoappDataFlow for a given data flow ID.
   NanoappDataFlow *findNanoappDataFlow(message::DataFlowId dataFlowId);
 
