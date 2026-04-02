@@ -576,22 +576,14 @@ class DataFlowManager : public NonCopyable {
   //! @return pw::OkStatus() on success.
   pw::Status createProducer(NanoappDataFlow &dataFlow);
 
-  //! Creates the consumer for the given sink registration.
-  //! @param registration The sink registration to create a consumer for.
+  //! Creates the consumer for the given data flow sink.
+  //! @param sink The data flow sink for which to create a consumer.
   //! @param nanoapp The nanoapp that is the sink.
-  //! @param primaryRegionGuard The region guard for the primary region.
-  //! @param sinkMetadataRegionGuard The region guard for the sink metadata
-  //! region.
-  //! @param elementSize The size of each element in the data flow.
-  //! @param alignment The alignment of each element in the data flow.
-  //! @return The consumer for the given sink registration.
-  std::variant<std::monostate, android::contexthub::data_flow::UntypedConsumer,
-               android::contexthub::data_flow::VariableDataConsumer>
-  createConsumer(const chre::message::DataFlowSinkRegistration &registration,
-                 const Nanoapp *nanoapp,
-                 SharedDataRegionManager::RegionGuard &primaryRegionGuard,
-                 SharedDataRegionManager::RegionGuard &sinkMetadataRegionGuard,
-                 uint32_t &elementSize, uint32_t &alignment);
+  //! @return The consumer for the given data flow sink.
+  pw::Result<std::variant<std::monostate,
+                          android::contexthub::data_flow::UntypedConsumer,
+                          android::contexthub::data_flow::VariableDataConsumer>>
+  createConsumer(NanoappDataFlowSink &sink, const Nanoapp *nanoapp);
 
   //! Helper function to find a data flow and check if the given nanoapp owns
   //! it.
@@ -655,7 +647,17 @@ class DataFlowManager : public NonCopyable {
       message::DataFlowSinkRegistration &&registration,
       android::contexthub::data_flow::ConsumerPolicyBuilder &policyBuilder,
       const android::contexthub::data_flow::AllocatorRegion &sinkMetadataRegion,
-      NanoappDataFlow *dataFlow = nullptr);
+      NanoappDataFlow &dataFlow);
+
+  //! Helper function to send a CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE.
+  //! @param nanoappInstanceId The instance ID of the source nanoapp.
+  //! @param dataFlowId The data flow ID.
+  //! @param endpoint The sink endpoint.
+  //! @param status The status of the sink configuration.
+  void sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
+                                     uint32_t dataFlowId,
+                                     message::Endpoint endpoint,
+                                     uint32_t status);
 
   //! Helper function to remove a sink from the list of sinks. This will also
   //! report the unregistration to MessageRouter.

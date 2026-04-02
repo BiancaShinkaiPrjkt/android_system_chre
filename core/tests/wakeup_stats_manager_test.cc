@@ -19,6 +19,7 @@
 #include "chre/core/nanoapp.h"
 #include "chre/core/wakeup_stats_manager.h"
 
+using chre::FrameworkWakeupReason;
 using chre::Nanoapp;
 using chre::WakeupReason;
 using chre::WakeupStatsManager;
@@ -30,93 +31,131 @@ constexpr uint16_t kNanoappInstanceId = 0x1234;
 TEST(WakeupStatsManager, InitialState) {
   WakeupStatsManager manager;
   EXPECT_FALSE(manager.isHostWakeupBlamed());
+  EXPECT_EQ(manager.getCurrentBucketIndex(), 0u);
+
+  const auto *buckets = manager.getBuckets();
+  for (size_t b = 0; b < WakeupStatsManager::kNumBuckets; ++b) {
+    for (size_t r = 0; r < WakeupStatsManager::kNumReasons; ++r) {
+      EXPECT_EQ(buckets[b].counts[r], 0u);
+    }
+  }
+
+  for (size_t r = 0; r < WakeupStatsManager::kNumReasons; ++r) {
+    EXPECT_EQ(
+        manager.getWakeupCountSinceBoot(static_cast<FrameworkWakeupReason>(r)),
+        0u);
+  }
 }
 
-TEST(WakeupStatsManager, BlameWakeupWithNanoapp) {
+TEST(WakeupStatsManager, BlameNanoappAttribution) {
   WakeupStatsManager manager;
   Nanoapp nanoapp(kNanoappInstanceId);
-
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 0u);
 
   manager.blameWakeup(&nanoapp, WakeupReason::NANOAPP_MESSAGE);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
+
   EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 1u);
+
+  // Framework buckets should remain empty when a nanoapp is blamed
+  const auto *buckets = manager.getBuckets();
+  for (size_t r = 0; r < WakeupStatsManager::kNumReasons; ++r) {
+    EXPECT_EQ(buckets[0].counts[r], 0u);
+  }
 }
 
-TEST(WakeupStatsManager, BlameOnlyOncePerCycle) {
+TEST(WakeupStatsManager, BlameFrameworkAttribution) {
   WakeupStatsManager manager;
-  Nanoapp nanoapp1(kNanoappInstanceId);
-  Nanoapp nanoapp2(kNanoappInstanceId + 1);
+  FrameworkWakeupReason reason = FrameworkWakeupReason::METRIC_LOG;
 
-  manager.blameWakeup(&nanoapp1, WakeupReason::NANOAPP_MESSAGE);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  EXPECT_EQ(nanoapp1.getWakeupCountSinceBoot(), 1u);
+  manager.blameWakeup(reason);
 
-  // Second blame should be ignored
-  manager.blameWakeup(&nanoapp2, WakeupReason::NANOAPP_MESSAGE);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  EXPECT_EQ(nanoapp2.getWakeupCountSinceBoot(), 0u);
+  const auto *buckets = manager.getBuckets();
+  size_t idx = static_cast<size_t>(reason);
+  EXPECT_EQ(buckets[0].counts[idx], 1u);
+  EXPECT_EQ(manager.getWakeupCountSinceBoot(reason), 1u);
 }
 
-TEST(WakeupStatsManager, ResetBlameClearsFlag) {
+TEST(WakeupStatsManager, BlameLatchPreventsDuplicateAttributionNanoappFirst) {
   WakeupStatsManager manager;
   Nanoapp nanoapp(kNanoappInstanceId);
-  manager.blameWakeup(&nanoapp, WakeupReason::METRIC_LOG);
+
+  // First blame wins
+  manager.blameWakeup(&nanoapp, WakeupReason::NANOAPP_MESSAGE);
+
+  // Second blame (framework reason) should be ignored
+  manager.blameWakeup(FrameworkWakeupReason::METRIC_LOG);
+
+  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 1u);
+  EXPECT_EQ(manager.getWakeupCountSinceBoot(FrameworkWakeupReason::METRIC_LOG),
+            0u);
+}
+
+TEST(WakeupStatsManager, BlameLatchPreventsDuplicateAttributionFrameworkFirst) {
+  WakeupStatsManager manager;
+  Nanoapp nanoapp(kNanoappInstanceId);
+
+  // First blame wins
+  manager.blameWakeup(FrameworkWakeupReason::METRIC_LOG);
+
+  // Second blame (nanoapp) should be ignored
+  manager.blameWakeup(&nanoapp, WakeupReason::NANOAPP_MESSAGE);
+
+  EXPECT_EQ(manager.getWakeupCountSinceBoot(FrameworkWakeupReason::METRIC_LOG),
+            1u);
+  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 0u);
+}
+
+TEST(WakeupStatsManager, ResetBlameClearsLatch) {
+  WakeupStatsManager manager;
+  manager.blameWakeup(FrameworkWakeupReason::METRIC_LOG);
   EXPECT_TRUE(manager.isHostWakeupBlamed());
 
   manager.resetBlameForHostWakeup();
   EXPECT_FALSE(manager.isHostWakeupBlamed());
+
+  manager.blameWakeup(FrameworkWakeupReason::METRIC_LOG);
+  EXPECT_EQ(manager.getWakeupCountSinceBoot(FrameworkWakeupReason::METRIC_LOG),
+            2u);
 }
 
-TEST(WakeupStatsManager, MultipleCycles) {
+TEST(WakeupStatsManager, HandleCycleWakeupBuckets) {
   WakeupStatsManager manager;
-  Nanoapp nanoapp(kNanoappInstanceId);
+  FrameworkWakeupReason reason = FrameworkWakeupReason::METRIC_LOG;
 
-  // Cycle 1
-  manager.blameWakeup(&nanoapp, WakeupReason::NANOAPP_MESSAGE);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 1u);
+  manager.blameWakeup(reason);
 
-  // Reset for Cycle 2
+  manager.handleCycleWakeupBuckets();
+  EXPECT_EQ(manager.getCurrentBucketIndex(), 1u);
+
+  // New bucket should be empty
+  const auto *buckets = manager.getBuckets();
+  EXPECT_EQ(buckets[1].counts[static_cast<size_t>(reason)], 0u);
+
+  // Old bucket data preserved
+  EXPECT_EQ(buckets[0].counts[static_cast<size_t>(reason)], 1u);
+}
+
+TEST(WakeupStatsManager, WakeupCountSinceBootPersistence) {
+  WakeupStatsManager manager;
+  FrameworkWakeupReason reason = FrameworkWakeupReason::METRIC_LOG;
+
+  manager.blameWakeup(reason);
+  manager.handleCycleWakeupBuckets();
   manager.resetBlameForHostWakeup();
-  EXPECT_FALSE(manager.isHostWakeupBlamed());
+  manager.blameWakeup(reason);
 
-  // Cycle 2
-  manager.blameWakeup(&nanoapp, WakeupReason::NANOAPP_MESSAGE);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 2u);
+  EXPECT_EQ(manager.getWakeupCountSinceBoot(reason), 2u);
 }
 
-TEST(WakeupStatsManager, BlameWakeupWithMetricLog) {
+TEST(WakeupStatsManager, CounterOverflowProtection) {
   WakeupStatsManager manager;
-  Nanoapp nanoapp(kNanoappInstanceId);
+  FrameworkWakeupReason reason = FrameworkWakeupReason::METRIC_LOG;
 
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 0u);
+  for (uint32_t i = 0; i < 70000; ++i) {
+    manager.resetBlameForHostWakeup();
+    manager.blameWakeup(reason);
+  }
 
-  // Test METRIC_LOG wakeup
-  manager.blameWakeup(&nanoapp, WakeupReason::METRIC_LOG);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 1u);
-
-  // Reset for next cycle
-  manager.resetBlameForHostWakeup();
-  EXPECT_FALSE(manager.isHostWakeupBlamed());
-
-  // Test both NANOAPP_MESSAGE and METRIC_LOG contributing to total
-  manager.blameWakeup(&nanoapp, WakeupReason::NANOAPP_MESSAGE);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 2u);
-}
-
-TEST(WakeupStatsManager, BlameWakeupWithUnspecified) {
-  WakeupStatsManager manager;
-  Nanoapp nanoapp(kNanoappInstanceId);
-  nanoapp.cycleWakeupBuckets(chre::Nanoseconds(100));
-
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 0u);
-
-  manager.blameWakeup(&nanoapp, WakeupReason::UNSPECIFIED);
-  EXPECT_TRUE(manager.isHostWakeupBlamed());
-  // UNSPECIFIED should not increment any nanoapp wakeup counters for now
-  EXPECT_EQ(nanoapp.getWakeupCountSinceBoot(), 0u);
+  const auto *buckets = manager.getBuckets();
+  EXPECT_EQ(buckets[0].counts[static_cast<size_t>(reason)], UINT16_MAX);
+  EXPECT_EQ(manager.getWakeupCountSinceBoot(reason), 70000u);
 }

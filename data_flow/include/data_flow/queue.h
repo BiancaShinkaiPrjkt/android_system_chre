@@ -964,4 +964,16 @@ inline pw::allocator::Layout queueLayout() {
   return pw::allocator::Layout::Of<internal::QueuePrivate>();
 }
 
+/**
+ * Extracts queue information from the queue metadata.
+ *
+ * @param region The shared memory region containing the queue.
+ * @param queueOffset The offset of the queue metadata in shared memory.
+ * @param memAccess [optional] MemoryAccess implementation for accessing
+ * shared memory.
+ * @return Details of the data flow on success.
+ */
+pw::Result<QueueInfo> getQueueInfo(const Region &region, uint32_t queueOffset,
+                                   MemoryAccess *memAccess = nullptr);
+
 }  // namespace android::contexthub::data_flow

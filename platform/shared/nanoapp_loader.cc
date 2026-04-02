@@ -446,14 +446,7 @@ bool NanoappLoader::open() {
   } else if (!resolveGot()) {
     LOGE("Failed to resolve GOT");
   } else {
-    // Wipe caches before calling init array to ensure initializers are not in
-    // the data cache.
-    mMapping.wipeCache();
-    if (!callInitArray()) {
-      LOGE("Failed to perform static init");
-    } else {
-      return true;
-    }
+    return true;
   }
   freeAllocatedData();
   return false;
@@ -469,7 +462,17 @@ void NanoappLoader::close() {
   freeAllocatedData();
 }
 
+void NanoappLoader::clearBinaryPointers() {
+  mBinary = nullptr;
+  mDynamicStringTablePtr = nullptr;
+  mDynamicSymbolTablePtr = nullptr;
+}
+
 void *NanoappLoader::findSymbolByName(const char *name) {
+  if (mDynamicSymbolTablePtr == nullptr) {
+    return nullptr;
+  }
+
   for (size_t offset = 0; offset < mDynamicSymbolTableSize;
        offset += sizeof(ElfSym)) {
     ElfSym *currSym =
@@ -491,6 +494,10 @@ void NanoappLoader::registerAtexitFunction(struct AtExitCallback &cb) {
 }
 
 bool NanoappLoader::callInitArray() {
+  // Wipe caches before calling init array to ensure initializers are not in
+  // the data cache.
+  mMapping.wipeCache();
+
   bool success = true;
   // Sets global variable used by atexit in case it's invoked as part of
   // initializing static data.
@@ -715,7 +722,10 @@ NanoappLoader::ElfSym *NanoappLoader::getDynamicSymbol(
 }
 
 const char *NanoappLoader::getDataName(const ElfSym *symbol) {
-  return symbol == nullptr ? nullptr : &mDynamicStringTablePtr[symbol->st_name];
+  if (mDynamicStringTablePtr == nullptr || symbol == nullptr) {
+    return nullptr;
+  }
+  return &mDynamicStringTablePtr[symbol->st_name];
 }
 
 void *NanoappLoader::getSymbolTarget(const ElfSym *symbol) {

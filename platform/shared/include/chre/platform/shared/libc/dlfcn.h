@@ -62,6 +62,24 @@ void *dlsym(void *handle, const char *symbol);
  */
 int dlclose(void *handle);
 
+/**
+ * Executes the static initializers (.init_array) of the loaded ELF file.
+ * Must be called after dlopenbuf() and before the nanoapp's entry points.
+ *
+ * @param handle The handle returned by dlopenbuf.
+ * @return 0 on success, non-zero on failure.
+ */
+int dlinit(void *handle);
+
+/**
+ * Clears the internal pointers to the original ELF buffer.
+ * Must be called before freeing the buffer passed to dlopenbuf().
+ * dlsym() will no longer function for this handle after this call.
+ *
+ * @param handle The handle returned by dlopenbuf.
+ */
+void dlclosebinary(void *handle);
+
 #ifdef __cplusplus
 }
 #endif

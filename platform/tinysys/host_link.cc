@@ -636,8 +636,7 @@ DRAM_REGION_FUNCTION void HostLinkBase::receive(HostLinkBase *instance,
                                                 void *message,
                                                 size_t messageLen) {
   LOGV("%s: message len %zu", __func__, messageLen);
-  if (!instance->mInitialized) {
-    instance->mInitialized = true;
+  if (!instance->mInitialized.exchange(true)) {
     instance->mInitCv.notify_one();
   }
 

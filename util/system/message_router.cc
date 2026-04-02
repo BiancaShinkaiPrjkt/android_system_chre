@@ -749,7 +749,7 @@ void MessageRouter::reportDataFlowSinkUnregistered(
   {
     LockGuard<Mutex> lock(mMutex);
     callback = getCallbackFromMessageHubIdLocked<MessageHubCallbackV2>(
-        unregistration.endpoint.messageHubId, /* minVersion= */ 2);
+        unregistration.dataFlowId.hubId, /* minVersion= */ 2);
   }
 
   if (callback != nullptr) {

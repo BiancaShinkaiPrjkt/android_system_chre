@@ -89,8 +89,3 @@
     (!CHRE_ATOMIC_UINT8_ENABLED || !CHRE_PLATFORM_EVENT_LOOP_ENABLED)
 #error "Multi-threading requires atomic uint8 and platform event loop"
 #endif
-// Temporary flag to disable PlatformNanoapp::openNanoapp as a platform
-// interface until all platforms implement it
-#ifndef CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-#define CHRE_PLATFORM_OPEN_NANOAPP_ENABLED 0
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED

@@ -56,6 +56,24 @@ int dlclose(void *handle) {
   return rv;
 }
 
+int dlinit(void *handle) {
+  int rv = -1;
+  if (handle != nullptr) {
+    auto *loader = reinterpret_cast<chre::NanoappLoader *>(handle);
+    if (loader->callInitArray()) {
+      rv = 0;
+    }
+  }
+  return rv;
+}
+
+void dlclosebinary(void *handle) {
+  if (handle != nullptr) {
+    auto *loader = reinterpret_cast<chre::NanoappLoader *>(handle);
+    loader->clearBinaryPointers();
+  }
+}
+
 const char *dlerror() {
   return "Shared library load failed";
 }

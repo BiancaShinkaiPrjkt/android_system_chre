@@ -23,7 +23,6 @@ namespace chre {
 
 PlatformNanoapp::~PlatformNanoapp() {}
 
-#if CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 // This platform does not support dynamic loading.
 bool PlatformNanoapp::isOpen() const {
   return true;
@@ -32,13 +31,16 @@ bool PlatformNanoapp::isOpen() const {
 bool PlatformNanoapp::openNanoapp() {
   return true;
 }
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
+
+bool PlatformNanoappBase::initNanoapp() {
+  return true;
+}
 
 bool PlatformNanoapp::start() {
   bool success = false;
 
   if (mAppInfo != nullptr) {
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   }
 
   return success;

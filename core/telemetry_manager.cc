@@ -64,7 +64,14 @@ void sendMetricToHost(uint32_t atomId, const pb_field_t fields[],
       } else {
         HostCommsManager &manager =
             EventLoopManagerSingleton::get()->getHostCommsManager();
-        if (!manager.sendMetricLog(atomId, bytes, size)) {
+        WakeupStatsManager &wakeupManager =
+            EventLoopManagerSingleton::get()->getWakeupStatsManager();
+        bool wokeHost = wakeupManager.willWakeupHost();
+        if (manager.sendMetricLog(atomId, bytes, size)) {
+          if (wokeHost) {
+            wakeupManager.blameWakeup(FrameworkWakeupReason::METRIC_LOG);
+          }
+        } else {
           LOGE("Failed to send metric message");
         }
       }
