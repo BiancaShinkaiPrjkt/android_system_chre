@@ -36,8 +36,6 @@
 
 namespace chre {
 
-// TODO(b/457453613): Handle nanoapp unload -> cleanup state
-
 /**
  * Manager class for data flow support in CHRE. All public APIs must be
  * executed on a CHRE event loop and hold the global API lock.
@@ -380,6 +378,14 @@ class DataFlowManager : public NonCopyable {
    */
   void onDataFlowAlert(const message::DataFlowAlert &alert);
 
+  /**
+   * Handles any cleanup for a nanoapp that is being unloaded.
+   *
+   * @param instanceId The instance ID of the nanoapp being unloaded.
+   * @param appId The app ID of the nanoapp being unloaded.
+   */
+  void onNanoappUnload(uint16_t instanceId, uint64_t appId);
+
  private:
   //! The configuration for the block size and count for a data flow.
   struct BlockConfig {
@@ -452,6 +458,7 @@ class DataFlowManager : public NonCopyable {
   struct PendingSinkRegionAllocation {
     DynamicVector<PendingSinkRegistration> registrations;
     uintptr_t cookie;
+    uint16_t sourceNanoappInstanceId;
   };
 
   //! A data flow sink registered by a nanoapp.

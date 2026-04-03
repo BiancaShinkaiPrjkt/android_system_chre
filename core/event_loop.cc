@@ -868,6 +868,11 @@ void EventLoop::unloadNanoappAtIndex(size_t index, bool nanoappStarted) {
         .unregisterEndpoint(nanoapp->getAppId());
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+    EventLoopManagerSingleton::get()->getDataFlowManager().onNanoappUnload(
+        nanoapp->getInstanceId(), nanoapp->getAppId());
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+
     const uint32_t numCancelledTimers =
         EventLoopManagerSingleton::get()->getTimerPool().cancelAllNanoappTimers(
             nanoapp.get());

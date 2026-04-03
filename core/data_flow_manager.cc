@@ -941,6 +941,47 @@ void DataFlowManager::onDataFlowAlert(const DataFlowAlert &alert) {
   }
 }
 
+void DataFlowManager::onNanoappUnload(uint16_t instanceId, uint64_t appId) {
+  for (size_t i = 0; i < mDataFlows.size();) {
+    if (mDataFlows[i].nanoappInstanceId == instanceId) {
+      destroyDataFlowInternal(&mDataFlows[i]);
+    } else {
+      ++i;
+    }
+  }
+
+  for (size_t i = 0; i < mSinks.size();) {
+    if (mSinks[i].nanoappInstanceId == instanceId) {
+      removeSink(mSinks[i], appId);
+    } else {
+      ++i;
+    }
+  }
+
+  for (size_t i = 0; i < mPendingSinkRegionAllocations.size();) {
+    auto &alloc = mPendingSinkRegionAllocations[i];
+    if (alloc.sourceNanoappInstanceId == instanceId) {
+      mPendingSinkRegionAllocations.erase(&alloc);
+    } else {
+      for (size_t j = 0; j < alloc.registrations.size();) {
+        if (alloc.registrations[j].registration.sinkId.messageHubId ==
+                ChreMessageHubManager::kChreMessageHubId &&
+            alloc.registrations[j].registration.sinkId.endpointId == appId) {
+          alloc.registrations.erase(j);
+        } else {
+          ++j;
+        }
+      }
+
+      if (alloc.registrations.empty()) {
+        mPendingSinkRegionAllocations.erase(&alloc);
+      } else {
+        ++i;
+      }
+    }
+  }
+}
+
 uint32_t DataFlowManager::buildConsumerPolicy(
     const struct chreDataFlowSinkPolicy *sinkPolicy,
     ConsumerPolicyBuilder *policyBuilderOut) {
@@ -1320,7 +1361,10 @@ uint32_t DataFlowManager::allocateSinkMetadataRegionAsync(
                ? CHRE_STATUS_INVALID_ARGUMENT
                : CHRE_STATUS_RESOURCE_EXHAUSTED;
   }
-  PendingSinkRegionAllocation pendingAlloc{.cookie = maybeCookie.value()};
+  PendingSinkRegionAllocation pendingAlloc{
+      .cookie = maybeCookie.value(),
+      .sourceNanoappInstanceId = dataFlow->nanoappInstanceId,
+  };
   if (!pendingAlloc.registrations.emplace_back(std::move(pendingReg))) {
     LOG_OOM();
     return CHRE_STATUS_RESOURCE_EXHAUSTED;
