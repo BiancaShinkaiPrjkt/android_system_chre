@@ -31,15 +31,23 @@
 namespace chre {
 namespace {
 
+using ::chre::message::DataFlowAlert;
 using ::chre::message::DataFlowId;
 using ::chre::message::DataFlowSinkRegistration;
 using ::chre::message::DataFlowSinkUnregistration;
 using ::chre::message::DataFlowStopped;
 using ::chre::message::Endpoint;
+using ::chre::message::EndpointId;
 using ::chre::message::EndpointInfo;
 using ::chre::message::EndpointType;
+using ::chre::message::MessageHubId;
 using ::chre::message::MessageHubInfo;
+using ::chre::message::MessageRouter;
+using ::chre::message::MessageRouterSingleton;
 using ::chre::message::MockMessageHubCallbackV2;
+using ::chre::message::Reason;
+using ::chre::message::ServiceInfo;
+using ::chre::message::Session;
 using ::chre::message::SESSION_ID_INVALID;
 using ::chre::message::SessionId;
 using ::testing::_;
@@ -57,44 +65,33 @@ pw::span<std::byte> gRegionSpan(gRegionBuffer, gRegionBuffer + kRegionSize);
 class MockHostCallback : public HostMessageHubManager::HostCallback {
  public:
   MOCK_METHOD(void, onReset, (), (override));
-  MOCK_METHOD(void, onHubRegistered, (const message::MessageHubInfo &),
-              (override));
-  MOCK_METHOD(void, onHubUnregistered, (message::MessageHubId), (override));
-  MOCK_METHOD(void, onEndpointRegistered,
-              (message::MessageHubId, const message::EndpointInfo &),
+  MOCK_METHOD(void, onHubRegistered, (const MessageHubInfo &), (override));
+  MOCK_METHOD(void, onHubUnregistered, (MessageHubId), (override));
+  MOCK_METHOD(void, onEndpointRegistered, (MessageHubId, const EndpointInfo &),
               (override));
   MOCK_METHOD(void, onEndpointService,
-              (message::MessageHubId, message::EndpointId,
-               const message::ServiceInfo &),
+              (MessageHubId, EndpointId, const ServiceInfo &), (override));
+  MOCK_METHOD(void, onEndpointReady, (MessageHubId, EndpointId), (override));
+  MOCK_METHOD(void, onEndpointUnregistered, (MessageHubId, EndpointId),
               (override));
-  MOCK_METHOD(void, onEndpointReady,
-              (message::MessageHubId, message::EndpointId), (override));
-  MOCK_METHOD(void, onEndpointUnregistered,
-              (message::MessageHubId, message::EndpointId), (override));
   MOCK_METHOD(bool, onMessageReceived,
-              (message::MessageHubId, message::SessionId,
-               pw::UniquePtr<std::byte[]> &&, uint32_t, uint32_t),
+              (MessageHubId, SessionId, pw::UniquePtr<std::byte[]> &&, uint32_t,
+               uint32_t),
               (override));
   MOCK_METHOD(bool, onMessageDeliveryStatus,
-              (message::MessageHubId, message::SessionId, uint32_t, uint8_t),
-              (override));
-  MOCK_METHOD(void, onSessionOpenRequest, (const message::Session &),
-              (override));
-  MOCK_METHOD(void, onSessionOpened,
-              (message::MessageHubId, message::SessionId), (override));
-  MOCK_METHOD(void, onSessionClosed,
-              (message::MessageHubId, message::SessionId, message::Reason),
+              (MessageHubId, SessionId, uint32_t, uint8_t), (override));
+  MOCK_METHOD(void, onSessionOpenRequest, (const Session &), (override));
+  MOCK_METHOD(void, onSessionOpened, (MessageHubId, SessionId), (override));
+  MOCK_METHOD(void, onSessionClosed, (MessageHubId, SessionId, Reason),
               (override));
 
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
-  MOCK_METHOD(void, onRegisterDataFlowSink,
-              (message::DataFlowSinkRegistration &&), (override));
+  MOCK_METHOD(void, onRegisterDataFlowSink, (DataFlowSinkRegistration &&),
+              (override));
   MOCK_METHOD(void, onDataFlowSinkUnregistered,
-              (const message::DataFlowSinkUnregistration &), (override));
-  MOCK_METHOD(void, onDataFlowStopped, (const message::DataFlowStopped &),
-              (override));
-  MOCK_METHOD(void, onDataFlowAlert, (const message::DataFlowAlert &),
-              (override));
+              (const DataFlowSinkUnregistration &), (override));
+  MOCK_METHOD(void, onDataFlowStopped, (const DataFlowStopped &), (override));
+  MOCK_METHOD(void, onDataFlowAlert, (const DataFlowAlert &), (override));
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 };
 
@@ -532,7 +529,7 @@ class DataFlowTest : public SingleThreadTestBase {
   testing::NiceMock<MockHostCallback> mMockHostCallback;
   pw::IntrusivePtr<testing::NiceMock<MockMessageHubCallbackV2>> mHubCallback;
 
-  std::optional<message::MessageRouter::MessageHub> mMessageHub;
+  std::optional<MessageRouter::MessageHub> mMessageHub;
   android::contexthub::data_flow::DataNotifier mDataNotifier;
   std::optional<android::contexthub::data_flow::UntypedProducer> mProducer;
 
@@ -551,7 +548,7 @@ class DataFlowTest : public SingleThreadTestBase {
     EXPECT_CALL(*mHubCallback, getEndpointInfo(kTestEndpointId))
         .WillRepeatedly(Return(endpointInfo));
 
-    mMessageHub = message::MessageRouterSingleton::get()->registerMessageHubV2(
+    mMessageHub = MessageRouterSingleton::get()->registerMessageHubV2(
         {.id = kTestHubId,
          .name = "HOST_HUB",
          .sharedDataCapabilities = {.dataFlowsSupported = true}},
@@ -560,7 +557,7 @@ class DataFlowTest : public SingleThreadTestBase {
 
     // 2. Create a producer.
     struct {
-      message::MessageRouter::MessageHub *hub;
+      MessageRouter::MessageHub *hub;
       uint32_t dataFlowId;
     } notifyState = {&*mMessageHub, dataFlowId};
     android::contexthub::data_flow::RemoteNotifyArgs notifyArgs{
@@ -851,7 +848,7 @@ TEST_F(DataFlowTest, SourceAddHostSinkNoMessage) {
   hostMessageHubManager.registerHub(messageHubInfo);
   EndpointInfo endpointInfo(kTestEndpointId, "test_endpoint", 1,
                             EndpointType::HOST_NATIVE, 0);
-  DynamicVector<message::ServiceInfo> services;
+  DynamicVector<ServiceInfo> services;
   hostMessageHubManager.registerEndpoint(messageHubInfo.id, endpointInfo,
                                          std::move(services));
 
@@ -936,14 +933,14 @@ TEST_F(DataFlowTest, SourceAddSinkWithMessage) {
       .id = kTestHubId,
       .name = "TEST_HUB",
       .sharedDataCapabilities = {.dataFlowsSupported = true}};
-  std::optional<message::MessageRouter::MessageHub> messageHub =
-      message::MessageRouterSingleton::get()->registerMessageHubV2(
-          messageHubInfo, callback);
+  std::optional<MessageRouter::MessageHub> messageHub =
+      MessageRouterSingleton::get()->registerMessageHubV2(messageHubInfo,
+                                                          callback);
   ASSERT_TRUE(messageHub.has_value());
 
   // TODO: We may not need this
   EXPECT_CALL(*callback, onSessionOpenRequest(_))
-      .WillRepeatedly(Invoke([&messageHub](const message::Session &session) {
+      .WillRepeatedly(Invoke([&messageHub](const Session &session) {
         if (messageHub.has_value()) {
           messageHub->onSessionOpenComplete(session.sessionId);
         }
@@ -954,8 +951,8 @@ TEST_F(DataFlowTest, SourceAddSinkWithMessage) {
   bool sessionOpened = false;
 
   EXPECT_CALL(*callback, onSessionOpened(_))
-      .WillRepeatedly(Invoke([&sessionMutex, &sessionCondVar, &sessionOpened](
-                                 const message::Session & /*session*/) {
+      .WillRepeatedly(Invoke([&sessionMutex, &sessionCondVar,
+                              &sessionOpened](const Session & /*session*/) {
         std::lock_guard<std::mutex> lock(sessionMutex);
         sessionOpened = true;
         sessionCondVar.notify_one();
@@ -996,9 +993,9 @@ TEST_F(DataFlowTest, SourceConfigureSink) {
       .id = kTestHubId,
       .name = "TEST_HUB",
       .sharedDataCapabilities = {.dataFlowsSupported = true}};
-  std::optional<message::MessageRouter::MessageHub> messageHub =
-      message::MessageRouterSingleton::get()->registerMessageHubV2(
-          messageHubInfo, callback);
+  std::optional<MessageRouter::MessageHub> messageHub =
+      MessageRouterSingleton::get()->registerMessageHubV2(messageHubInfo,
+                                                          callback);
   ASSERT_TRUE(messageHub.has_value());
 
   sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
@@ -1059,9 +1056,9 @@ TEST_F(DataFlowTest, SourceReserveAndCommit) {
       .id = kTestHubId,
       .name = "TEST_HUB",
       .sharedDataCapabilities = {.dataFlowsSupported = true}};
-  std::optional<message::MessageRouter::MessageHub> messageHub =
-      message::MessageRouterSingleton::get()->registerMessageHubV2(
-          messageHubInfo, callback);
+  std::optional<MessageRouter::MessageHub> messageHub =
+      MessageRouterSingleton::get()->registerMessageHubV2(messageHubInfo,
+                                                          callback);
   ASSERT_TRUE(messageHub.has_value());
 
   sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
@@ -1130,9 +1127,9 @@ TEST_F(DataFlowTest, SourcePush) {
       .id = kTestHubId,
       .name = "TEST_HUB",
       .sharedDataCapabilities = {.dataFlowsSupported = true}};
-  std::optional<message::MessageRouter::MessageHub> messageHub =
-      message::MessageRouterSingleton::get()->registerMessageHubV2(
-          messageHubInfo, callback);
+  std::optional<MessageRouter::MessageHub> messageHub =
+      MessageRouterSingleton::get()->registerMessageHubV2(messageHubInfo,
+                                                          callback);
   ASSERT_TRUE(messageHub.has_value());
 
   sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
@@ -1174,9 +1171,9 @@ TEST_F(DataFlowTest, SourceGetSizeAndCapacity) {
       .id = kTestHubId,
       .name = "TEST_HUB",
       .sharedDataCapabilities = {.dataFlowsSupported = true}};
-  std::optional<message::MessageRouter::MessageHub> messageHub =
-      message::MessageRouterSingleton::get()->registerMessageHubV2(
-          messageHubInfo, callback);
+  std::optional<MessageRouter::MessageHub> messageHub =
+      MessageRouterSingleton::get()->registerMessageHubV2(messageHubInfo,
+                                                          callback);
   ASSERT_TRUE(messageHub.has_value());
 
   sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
@@ -1282,14 +1279,14 @@ TEST_F(DataFlowTest, NanoappUnloadCleansUpDataFlows) {
   bool stoppedReceived = false;
 
   EXPECT_CALL(*mHubCallback, onRegisterDataFlowSink(_))
-      .WillOnce(Invoke([&](message::DataFlowSinkRegistration &&) {
+      .WillOnce(Invoke([&](DataFlowSinkRegistration &&) {
         std::lock_guard<std::mutex> lock(mutex);
         sinkRegistered = true;
         cv.notify_all();
       }));
 
   EXPECT_CALL(*mHubCallback, onDataFlowStopped(_))
-      .WillOnce(Invoke([&](const message::DataFlowStopped &stopped) {
+      .WillOnce(Invoke([&](const DataFlowStopped &stopped) {
         EXPECT_EQ(stopped.dataFlowId.id, dataFlowId);
         std::lock_guard<std::mutex> lock(mutex);
         stoppedReceived = true;
@@ -1300,7 +1297,7 @@ TEST_F(DataFlowTest, NanoappUnloadCleansUpDataFlows) {
       .id = kTestHubId,
       .name = "TEST_HUB",
       .sharedDataCapabilities = {.dataFlowsSupported = true}};
-  mMessageHub = message::MessageRouterSingleton::get()->registerMessageHubV2(
+  mMessageHub = MessageRouterSingleton::get()->registerMessageHubV2(
       messageHubInfo, mHubCallback);
   ASSERT_TRUE(mMessageHub.has_value());
 
@@ -1338,7 +1335,7 @@ TEST_F(DataFlowTest, NanoappUnloadCleansUpSinks) {
   bool unregisteredReceived = false;
 
   EXPECT_CALL(*mHubCallback, onDataFlowSinkUnregistered(_))
-      .WillOnce(Invoke([&](const message::DataFlowSinkUnregistration &unreg) {
+      .WillOnce(Invoke([&](const DataFlowSinkUnregistration &unreg) {
         EXPECT_EQ(unreg.dataFlowId.id, hostDataFlowId);
         EXPECT_EQ(unreg.endpoint.messageHubId,
                   ChreMessageHubManager::kChreMessageHubId);

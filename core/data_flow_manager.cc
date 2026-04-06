@@ -53,10 +53,13 @@ using ::android::contexthub::data_flow::internal::ElementConfig;
 using ::android::contexthub::data_flow::internal::fromOffset;
 using ::android::contexthub::data_flow::internal::Queue;
 using message::DataFlowAlert;
+using message::DataFlowId;
 using message::DataFlowSinkRegistration;
 using message::DataFlowSinkUnregistration;
 using message::DataFlowStopped;
 using message::Endpoint;
+using message::Message;
+using message::MessageRouterSingleton;
 
 void DataFlowManager::init() {}
 
@@ -848,7 +851,7 @@ void DataFlowManager::onRegisterDataFlowSink(
 }
 
 void DataFlowManager::onDataFlowSinkUnregistered(
-    const chre::message::DataFlowSinkUnregistration &unregistration) {
+    const DataFlowSinkUnregistration &unregistration) {
   auto *nanoappDataFlow = findNanoappDataFlow(unregistration.dataFlowId);
   if (!nanoappDataFlow) {
     LOGE(
@@ -890,8 +893,7 @@ void DataFlowManager::onDataFlowSinkUnregistered(
       nanoappDataFlow->nanoappInstanceId);
 }
 
-void DataFlowManager::onDataFlowStopped(
-    const chre::message::DataFlowStopped &stopped) {
+void DataFlowManager::onDataFlowStopped(const DataFlowStopped &stopped) {
   for (auto it = mSinks.begin(); it != mSinks.end();) {
     if (it->sourceHubId == stopped.dataFlowId.hubId &&
         it->dataFlowId == stopped.dataFlowId.id) {
@@ -1251,7 +1253,7 @@ uint32_t DataFlowManager::validateAndGetSinkRequest(
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
 
-  if (!chre::message::MessageRouterSingleton::get()
+  if (!MessageRouterSingleton::get()
            ->getEndpointInfo(hubId, endpointId)
            .has_value()) {
     return CHRE_STATUS_INVALID_ARGUMENT;
@@ -1285,7 +1287,7 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
     return status;
   }
 
-  std::optional<message::Message> sessionMessage = std::nullopt;
+  std::optional<Message> sessionMessage = std::nullopt;
   if (hasMessage) {
     sessionMessage =
         EventLoopManagerSingleton::get()
@@ -1302,7 +1304,7 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
   // required or already exists for the sink endpoint, complete the
   // registration. Otherwise, wait for a pending allocation to complete or start
   // a new one.
-  chre::message::DataFlowSinkRegistration registration{
+  DataFlowSinkRegistration registration{
       .dataFlowId = {.hubId = ChreMessageHubManager::kChreMessageHubId,
                      .id = dataFlowId},
       .sourceId = Endpoint(ChreMessageHubManager::kChreMessageHubId,
@@ -1425,7 +1427,7 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
 }
 
 uint32_t DataFlowManager::completeSinkRegistration(
-    message::DataFlowSinkRegistration &&registration,
+    DataFlowSinkRegistration &&registration,
     ConsumerPolicyBuilder &policyBuilder,
     const AllocatorRegion &sinkMetadataRegion, NanoappDataFlow &dataFlow) {
   auto returnStatus = toChreStatus(std::visit(
@@ -1484,7 +1486,7 @@ uint32_t DataFlowManager::completeSinkRegistration(
 
 void DataFlowManager::sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
                                                     uint32_t dataFlowId,
-                                                    message::Endpoint endpoint,
+                                                    Endpoint endpoint,
                                                     uint32_t status) {
   auto event = MakeUnique<chreDataFlowSinkConfigureInfo>();
   if (event.isNull()) {
@@ -1558,7 +1560,7 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
 }
 
 DataFlowManager::NanoappDataFlow *DataFlowManager::findNanoappDataFlow(
-    message::DataFlowId dataFlowId) {
+    DataFlowId dataFlowId) {
   if (dataFlowId.hubId != ChreMessageHubManager::kChreMessageHubId) {
     return nullptr;
   }

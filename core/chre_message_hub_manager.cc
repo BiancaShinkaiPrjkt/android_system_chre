@@ -48,6 +48,11 @@
 #include <cstring>
 #include <optional>
 
+using ::chre::message::DataFlowAlert;
+using ::chre::message::DataFlowId;
+using ::chre::message::DataFlowSinkRegistration;
+using ::chre::message::DataFlowSinkUnregistration;
+using ::chre::message::DataFlowStopped;
 using ::chre::message::Endpoint;
 using ::chre::message::ENDPOINT_ID_ANY;
 using ::chre::message::ENDPOINT_ID_INVALID;
@@ -683,8 +688,7 @@ void ChreMessageHubManager::onSessionStateChanged(
 }
 
 //! Called when a session open is requested.
-void ChreMessageHubManager::onSessionOpenComplete(
-    message::SessionId sessionId) {
+void ChreMessageHubManager::onSessionOpenComplete(SessionId sessionId) {
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::EndpointSessionRequestedEvent,
       NestedDataPtr<SessionId>(sessionId),
@@ -1033,10 +1037,9 @@ void ChreMessageHubManager::ChreMessageHubCallback::onEndpointUnregistered(
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::onRegisterDataFlowSink(
-    message::DataFlowSinkRegistration &&registration) {
+    DataFlowSinkRegistration &&registration) {
 #if CHRE_DATA_FLOW_SUPPORT_ENABLED
-  auto data =
-      MakeUnique<message::DataFlowSinkRegistration>(std::move(registration));
+  auto data = MakeUnique<DataFlowSinkRegistration>(std::move(registration));
   if (data.isNull()) {
     FATAL_ERROR_OOM();
     return;
@@ -1045,7 +1048,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::onRegisterDataFlowSink(
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::DataFlowSinkRegisteredEvent, std::move(data),
       [](SystemCallbackType /* type */,
-         UniquePtr<message::DataFlowSinkRegistration> &&data) {
+         UniquePtr<DataFlowSinkRegistration> &&data) {
         EventLoopManagerSingleton::get()
             ->getDataFlowManager()
             .onRegisterDataFlowSink(std::move(*data));
@@ -1056,9 +1059,9 @@ void ChreMessageHubManager::ChreMessageHubCallback::onRegisterDataFlowSink(
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowSinkUnregistered(
-    const message::DataFlowSinkUnregistration &unregistration) {
+    const DataFlowSinkUnregistration &unregistration) {
 #if CHRE_DATA_FLOW_SUPPORT_ENABLED
-  auto data = MakeUnique<message::DataFlowSinkUnregistration>(unregistration);
+  auto data = MakeUnique<DataFlowSinkUnregistration>(unregistration);
   if (data.isNull()) {
     FATAL_ERROR_OOM();
     return;
@@ -1067,7 +1070,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowSinkUnregistered(
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::DataFlowSinkUnregisteredEvent, std::move(data),
       [](SystemCallbackType /* type */,
-         UniquePtr<message::DataFlowSinkUnregistration> &&data) {
+         UniquePtr<DataFlowSinkUnregistration> &&data) {
         EventLoopManagerSingleton::get()
             ->getDataFlowManager()
             .onDataFlowSinkUnregistered(*data);
@@ -1078,9 +1081,9 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowSinkUnregistered(
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
-    const message::DataFlowStopped &stopped) {
+    const DataFlowStopped &stopped) {
 #if CHRE_DATA_FLOW_SUPPORT_ENABLED
-  auto data = MakeUnique<message::DataFlowStopped>(stopped);
+  auto data = MakeUnique<DataFlowStopped>(stopped);
   if (data.isNull()) {
     FATAL_ERROR_OOM();
     return;
@@ -1088,8 +1091,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
 
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::DataFlowStoppedEvent, std::move(data),
-      [](SystemCallbackType /* type */,
-         UniquePtr<message::DataFlowStopped> &&data) {
+      [](SystemCallbackType /* type */, UniquePtr<DataFlowStopped> &&data) {
         EventLoopManagerSingleton::get()
             ->getDataFlowManager()
             .onDataFlowStopped(*data);
@@ -1100,9 +1102,9 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowAlert(
-    const message::DataFlowAlert &alert) {
+    const DataFlowAlert &alert) {
 #if CHRE_DATA_FLOW_SUPPORT_ENABLED
-  auto data = MakeUnique<message::DataFlowAlert>(alert);
+  auto data = MakeUnique<DataFlowAlert>(alert);
   if (data.isNull()) {
     FATAL_ERROR_OOM();
     return;
@@ -1110,8 +1112,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowAlert(
 
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::DataFlowAlertEvent, std::move(data),
-      [](SystemCallbackType /* type */,
-         UniquePtr<message::DataFlowAlert> &&data) {
+      [](SystemCallbackType /* type */, UniquePtr<DataFlowAlert> &&data) {
         EventLoopManagerSingleton::get()->getDataFlowManager().onDataFlowAlert(
             *data);
       });
