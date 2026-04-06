@@ -71,6 +71,12 @@ public class ContextHubSendMessageToHostTestExecutor extends ContextHubGeneralTe
                 ContextHubTestConstants.TestNames.SEND_MESSAGE_TO_HOST));
     }
 
+    public ContextHubSendMessageToHostTestExecutor(ContextHubManager manager, ContextHubInfo info,
+            Long nanoAppId) {
+        super(manager, info, new GeneralTestNanoApp(nanoAppId,
+                ContextHubTestConstants.TestNames.SEND_MESSAGE_TO_HOST));
+    }
+
     @Override
     protected void handleMessageFromNanoApp(long nanoAppId,
             ContextHubTestConstants.MessageType type, byte[] data) {
