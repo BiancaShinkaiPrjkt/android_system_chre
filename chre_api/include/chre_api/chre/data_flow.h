@@ -292,6 +292,11 @@ struct chreDataFlowInvalidated {
 };
 
 /**
+ * The maximum length of a data flow name, including the null terminator.
+ */
+#define CHRE_DATA_FLOW_NAME_MAX_LEN 50
+
+/**
  * Data flow sink domains, a bitmask of uint32_t.
  *
  * @defgroup CHRE_DATA_FLOW sink domains
@@ -511,6 +516,8 @@ struct chreDataFlowInvalidated {
  * @param name A human-readable name for the data flow. This is used for
  *     debugging purposes and will not be shared with endpoints. This must not
  *     be NULL. This must have a lifetime at least as long as the nanoapp.
+ *     This must not be longer than CHRE_DATA_FLOW_NAME_MAX_LEN, including the
+ *     null terminator.
  * @param[out] dataFlowId Pointer to a uint32_t that will be set to the ID of
  *     the data flow if the data flow is successfully created. This will match
  *     the dataFlowId field in the CHRE_EVENT_DATA_FLOW_CREATED event.
