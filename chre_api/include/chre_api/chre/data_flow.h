@@ -699,10 +699,10 @@ uint32_t chreDataFlowSourceConfigureSink(uint64_t hubId,
  *
  * @param dataFlowId The ID of the data flow on which to reserve space.
  * @param numBytes The number of bytes for which to reserve space.
- * @param data A pointer to the reserved memory if successful, otherwise
+ * @param[out] data A pointer to the reserved memory if successful, otherwise
  *     NULL.
- * @param reservedBytes A pointer to an integer to store the number of bytes
- *     that were successfully reserved.
+ * @param[out] reservedBytes A pointer to an integer to store the number of
+ *     bytes that were successfully reserved.
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
@@ -755,7 +755,7 @@ uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes);
  * @param allOrNothing If true, either all or none of the bytes will be
  *     pushed. If false, any number of bytes may be pushed, depending on the
  *     available space in the data flow.
- * @param numberOfBytesPushed A pointer to an integer to store the number of
+ * @param[out] numberOfBytesPushed A pointer to an integer to store the number of
  *     bytes that were successfully pushed. This value will be less than or
  *     equal to numBytes. Cannot be NULL.
  * @return one of chreStatus:
@@ -783,8 +783,8 @@ uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
  *
  * @param dataFlowId The ID of the data flow on which to get the size.
  * @param includeReserved If true, include reserved bytes in the count.
- * @param size A pointer to an integer to store the depth of the data flow in
- *     bytes. Cannot be NULL.
+ * @param[out] size A pointer to an integer to store the depth of the data flow
+ *     in bytes. Cannot be NULL.
  *
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
@@ -806,8 +806,8 @@ uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId, bool includeReserved,
  * flow creation.
  *
  * @param dataFlowId The ID of the data flow on which to get the capacity.
- * @param capacity A pointer to an integer to store the capacity of the data
- *     flow in number of bytes. Cannot be NULL.
+ * @param[out] capacity A pointer to an integer to store the capacity of the
+ *     data flow in number of bytes. Cannot be NULL.
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
@@ -913,7 +913,7 @@ uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId);
  * @param dataFlowId The ID of the data flow on which to get the available
  *     count.
  * @param numRequestedBytes The requested number of bytes to peek.
- * @param data A pointer to a buffer to store the peeked bytes if
+ * @param[out] data A pointer to a buffer to store the peeked bytes if
  *     successful, otherwise unchanged. This pointer is only valid in the
  *     nanoapp event context in which this function is called. Cannot be NULL.
  * @param[out] numBytes A pointer to an integer to store the number of
@@ -982,7 +982,8 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow on which to pop data.
- * @param data A pointer to a buffer to store the popped bytes. Cannot be NULL.
+ * @param[out] data A pointer to a buffer to store the popped bytes. Cannot be
+ *     NULL.
  * @param[in,out] numBytes A pointer to an integer that on entry specifies the
  *     size of the buffer, and on exit stores the number of bytes that were
  *     successfully popped. Cannot be NULL.
@@ -1037,7 +1038,7 @@ uint32_t chreDataFlowSinkSeek(uint64_t hubId, uint32_t dataFlowId,
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow.
- * @param offset A pointer to an integer to store the offset in bytes.
+ * @param[out] offset A pointer to an integer to store the offset in bytes.
  *     Cannot be NULL.
  *
  * @return one of chreStatus:
