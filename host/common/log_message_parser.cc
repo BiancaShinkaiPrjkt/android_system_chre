@@ -45,8 +45,8 @@ constexpr bool kVerboseLoggingEnabled = true;
 constexpr bool kVerboseLoggingEnabled = false;
 #endif
 
-//! Offset in bytes between the address and real start of a nanoapp binary.
-constexpr size_t kImageHeaderSize = 0x1000;
+//! The header version of V2 nanoapp image format.
+constexpr uint8_t kImageHeaderVersionV2 = 2;
 //! The number of bytes in a string log entry in addition to the log payload.
 //! The value indicate the size of the null terminator.
 constexpr size_t kStringLogOverhead = 1;
@@ -327,7 +327,7 @@ void LogMessageParser::addNanoappDetokenizer(uint64_t appId,
             appId, databaseOffset, databaseSize, appBinary->size());
       } else {
         const uint8_t *tokenDatabaseBinaryStart =
-            appBinary->data() + kImageHeaderSize + databaseOffset;
+            appBinary->data() + mNanoappImageHeaderSize + databaseOffset;
 
         pw::span<const uint8_t> tokenEntries(tokenDatabaseBinaryStart,
                                              databaseSize);
@@ -385,6 +385,18 @@ void LogMessageParser::onNanoappLoadStarted(
     uint64_t appId, std::shared_ptr<const std::vector<uint8_t>> nanoappBinary) {
   std::lock_guard<std::mutex> lock(mNanoappMutex);
   mNanoappAppIdToBinary[appId] = nanoappBinary;
+  if (!mNanoappImageHeaderSizeSet) {
+    uint32_t headerVersion = 0;
+    memcpy(&headerVersion, nanoappBinary->data(), sizeof(headerVersion));
+
+    // TODO(b/444004543): Set image header size at compile time.
+    if (headerVersion == kImageHeaderVersionV2) {
+      mNanoappImageHeaderSize = 0x5000;
+    } else {
+      mNanoappImageHeaderSize = 0x1000;
+    }
+    mNanoappImageHeaderSizeSet = true;
+  }
 }
 
 void LogMessageParser::onNanoappLoadFailed(uint64_t appId) {
