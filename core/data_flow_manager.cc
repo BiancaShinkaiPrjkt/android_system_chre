@@ -87,7 +87,8 @@ uint32_t DataFlowManager::createDataFlowAsync(
   }
 
   for (const NanoappDataFlow &dataFlow : mDataFlows) {
-    if (strcmp(dataFlow.properties.name, name) == 0) {
+    if (strncmp(dataFlow.properties.name, name, CHRE_DATA_FLOW_NAME_MAX_LEN) ==
+        0) {
       return CHRE_STATUS_ALREADY_EXISTS;
     }
   }
