@@ -1355,7 +1355,7 @@ uint32_t DataFlowManager::allocateSinkMetadataRegionAsync(
       EventLoopManagerSingleton::get()
           ->getSharedDataRegionManager()
           .allocateDataFlowRegionAsync(
-              dataFlow->properties.sinkDomains, 4096,
+              dataFlow->properties.sinkDomains, kSinkMetadataRegionSize,
               CHRE_DATA_FLOW_MIN_AVERAGE_WRITE_INTERVAL_HIGH,
               CHRE_DATA_FLOW_MAX_AVERAGE_WRITE_BANDWIDTH_LOW);
   if (!maybeCookie.ok()) {

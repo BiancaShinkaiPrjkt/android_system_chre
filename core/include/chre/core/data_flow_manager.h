@@ -532,6 +532,9 @@ class DataFlowManager : public NonCopyable {
   //! The maximum number of pending sink region allocations.
   static constexpr uint32_t kMaxPendingSinkRegionAllocations = 3;
 
+  //! The size of the sink metadata region.
+  static constexpr uint32_t kSinkMetadataRegionSize = 4096;
+
   //! Builds a ConsumerPolicyBuilder from a chreDataFlowSinkPolicy.
   //! @param sinkPolicy The sink policy to build from.
   //! @param policyBuilderOut Pointer to the ConsumerPolicyBuilder to be
