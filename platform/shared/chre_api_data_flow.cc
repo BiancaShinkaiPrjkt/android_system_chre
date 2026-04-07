@@ -217,6 +217,22 @@ DLL_EXPORT uint32_t chreDataFlowSourcePush(uint32_t dataFlowId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
+DLL_EXPORT uint32_t chreDataFlowSourceTruncateCurVariableElement(
+    uint32_t dataFlowId, uint32_t size) {
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  chreDataFlowPreApiCall();
+  Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  GlobalApiLockGuard lock;
+  return EventLoopManagerSingleton::get()
+      ->getDataFlowManager()
+      .variableSourceTruncate(nanoapp, dataFlowId, size);
+#else
+  UNUSED_VAR(dataFlowId);
+  UNUSED_VAR(size);
+  return CHRE_STATUS_UNIMPLEMENTED;
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
 DLL_EXPORT uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId,
                                               bool includeReserved,
                                               uint32_t *size) {
@@ -377,22 +393,6 @@ DLL_EXPORT uint32_t chreDataFlowSinkGetOffset(uint64_t hubId,
   UNUSED_VAR(hubId);
   UNUSED_VAR(dataFlowId);
   UNUSED_VAR(offset);
-  return CHRE_STATUS_UNIMPLEMENTED;
-#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
-}
-
-DLL_EXPORT uint32_t chreDataFlowSourceTruncateCurVariableElement(
-    uint32_t dataFlowId, uint32_t size) {
-#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
-  chreDataFlowPreApiCall();
-  Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
-  GlobalApiLockGuard lock;
-  return EventLoopManagerSingleton::get()
-      ->getDataFlowManager()
-      .variableSourceTruncate(nanoapp, dataFlowId, size);
-#else
-  UNUSED_VAR(dataFlowId);
-  UNUSED_VAR(size);
   return CHRE_STATUS_UNIMPLEMENTED;
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }

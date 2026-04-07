@@ -807,6 +807,14 @@ uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
 }
 
 WEAK_SYMBOL
+uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
+                                                      uint32_t size) {
+  auto *fptr =
+      CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceTruncateCurVariableElement);
+  return fptr != nullptr ? fptr(dataFlowId, size) : CHRE_STATUS_UNIMPLEMENTED;
+}
+
+WEAK_SYMBOL
 uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId, bool includeReserved,
                                    uint32_t *size) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetSize);
@@ -880,14 +888,6 @@ uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetOffset);
   return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
                          : CHRE_STATUS_UNIMPLEMENTED;
-}
-
-WEAK_SYMBOL
-uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
-                                                      uint32_t size) {
-  auto *fptr =
-      CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceTruncateCurVariableElement);
-  return fptr != nullptr ? fptr(dataFlowId, size) : CHRE_STATUS_UNIMPLEMENTED;
 }
 
 WEAK_SYMBOL

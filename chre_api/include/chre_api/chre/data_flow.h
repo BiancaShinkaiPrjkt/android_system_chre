@@ -762,8 +762,8 @@ uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes);
  * @param allOrNothing If true, either all or none of the bytes will be
  *     pushed. If false, any number of bytes may be pushed, depending on the
  *     available space in the data flow.
- * @param[out] numberOfBytesPushed A pointer to an integer to store the number of
- *     bytes that were successfully pushed. This value will be less than or
+ * @param[out] numberOfBytesPushed A pointer to an integer to store the number
+ *     of bytes that were successfully pushed. This value will be less than or
  *     equal to numBytes. Cannot be NULL.
  * @return one of chreStatus:
  *  - CHRE_STATUS_OK on success.
@@ -781,6 +781,33 @@ uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes);
 uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
                                 uint32_t numBytes, bool allOrNothing,
                                 uint32_t *numberOfBytesPushed);
+
+/**
+ * Truncates the currently reserved element in the data flow to the given size.
+ *
+ * This method is only valid for data flows with variable-size elements.
+ *
+ * This is only valid if there is an active reservation. If size is 0, the
+ * reservation is effectively released (i.e. chreDataFlowSourcePush() may be
+ * called).
+ *
+ * @param dataFlowId The ID of the data flow.
+ * @param size The size to truncate the current element reservation to. Must be
+ *     less than or equal to the current size of the reservation.
+ * @return One of chreStatus:
+ *  - CHRE_STATUS_OK on success.
+ *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+ *    nanoapp.
+ *  - CHRE_STATUS_INVALID_ARGUMENT if size is greater than the current size of
+ *    the reservation.
+ *  - CHRE_STATUS_FAILED_PRECONDITION if there is no active reservation, if the
+ *    data flow is not active, or if the data flow does not have variable-size
+ *    elements.
+ *
+ * @since v1.12
+ */
+uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
+                                                      uint32_t size);
 
 /**
  * Returns the current depth of the data flow in bytes with respect to the
@@ -1059,33 +1086,6 @@ uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
                                    uint32_t *offset);
 
 /**
- * Truncates the currently reserved element in the data flow to the given size.
- *
- * This method is only valid for data flows with variable-size elements.
- *
- * This is only valid if there is an active reservation. If size is 0, the
- * reservation is effectively released (i.e. chreDataFlowSourcePush() may be
- * called).
- *
- * @param dataFlowId The ID of the data flow.
- * @param size The size to truncate the current element reservation to. Must be
- *     less than or equal to the current size of the reservation.
- * @return One of chreStatus:
- *  - CHRE_STATUS_OK on success.
- *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
- *    nanoapp.
- *  - CHRE_STATUS_INVALID_ARGUMENT if size is greater than the current size of
- *    the reservation.
- *  - CHRE_STATUS_FAILED_PRECONDITION if there is no active reservation, if the
- *    data flow is not active, or if the data flow does not have variable-size
- *    elements.
- *
- * @since v1.12
- */
-uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
-                                                      uint32_t size);
-
-/**
  * Returns the size of the next available element in the data flow.
  *
  * This is only applicable to data flows with variable-size elements.
@@ -1095,21 +1095,22 @@ uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow.
- * @param[out] size A pointer to an integer to store the size of the next element.
- *     Cannot be NULL.
+ * @param[out] size A pointer to an integer to store the size of the next
+ *     element. Cannot be NULL.
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read.
- *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL or the data flow does not have
- *    variable-size elements.
+ *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL or the data flow does not
+ *    have variable-size elements.
  *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow does not contain
  *    variable-size elements.
  *
  * @since v1.12
  */
-uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId, uint32_t dataFlowId,
-                                             uint32_t *size);
+uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId,
+                                                    uint32_t dataFlowId,
+                                                    uint32_t *size);
 
 #ifdef __cplusplus
 }
