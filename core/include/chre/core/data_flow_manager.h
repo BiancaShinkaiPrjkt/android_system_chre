@@ -448,7 +448,6 @@ class DataFlowManager : public NonCopyable {
     android::contexthub::data_flow::AllocatorRegion region;
     chre::message::Endpoint sinkId;
     int32_t regionId;
-    uint32_t refCount;
   };
 
   //! A pending sink registration with its consumer policy builder.

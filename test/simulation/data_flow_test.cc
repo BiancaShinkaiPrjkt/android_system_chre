@@ -132,8 +132,26 @@ CREATE_CHRE_TEST_EVENT(TEST_REMOTE_SINK_UNREGISTERED, 25);
 class DataFlowTestApp : public TestNanoapp {
  public:
   DataFlowTestApp(uint32_t &dataFlowId, const TestNanoappInfo &info,
-                  SessionId *sessionId = nullptr)
-      : TestNanoapp(info), mDataFlowId(dataFlowId), mSessionId(sessionId) {}
+                  SessionId *sessionId = nullptr,
+                  uint32_t *expectedDataFlowStoppedId = nullptr)
+      : TestNanoapp(info),
+        mDataFlowId(dataFlowId),
+        mSessionId(sessionId),
+        mExpectedDataFlowStoppedId(expectedDataFlowStoppedId) {}
+
+  void setTargetSink(uint64_t hubId, uint64_t endpointId) {
+    mTargetHubId = hubId;
+    mTargetEndpointId = endpointId;
+  }
+
+  void setExpectedSource(uint64_t hubId, uint64_t endpointId) {
+    mExpectedSourceHubId = hubId;
+    mExpectedSourceEndpointId = endpointId;
+  }
+
+  void setValidateSourceOnSinkEvents(bool validate) {
+    mValidateSourceOnSinkEvents = validate;
+  }
 
   void handleEvent(uint32_t, uint16_t eventType,
                    const void *eventData) override {
@@ -148,20 +166,30 @@ class DataFlowTestApp : public TestNanoapp {
         triggerWait(CHRE_EVENT_DATA_FLOW_CREATED);
         break;
       }
+      case CHRE_EVENT_DATA_FLOW_STOPPED: {
+        auto *info = static_cast<const chreDataFlowStoppedInfo *>(eventData);
+        if (mExpectedDataFlowStoppedId != nullptr) {
+          EXPECT_EQ(info->dataFlowId, *mExpectedDataFlowStoppedId);
+        }
+        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_DATA_FLOW_STOPPED);
+        break;
+      }
       case CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE: {
         auto *info =
             static_cast<const chreDataFlowSinkConfigureInfo *>(eventData);
         EXPECT_EQ(info->status, CHRE_STATUS_OK);
         EXPECT_EQ(info->dataFlowId, mDataFlowId);
-        EXPECT_EQ(info->hubId, kTestHubId);
-        EXPECT_EQ(info->endpointId, kTestEndpointId);
+        EXPECT_EQ(info->hubId, mTargetHubId);
+        EXPECT_EQ(info->endpointId, mTargetEndpointId);
         triggerWait(CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
         break;
       }
       case CHRE_EVENT_DATA_FLOW_SINK_CREATED: {
         auto *info = static_cast<const chreDataFlowSinkInfo *>(eventData);
-        EXPECT_EQ(info->hubId, kTestHubId);
-        EXPECT_EQ(info->endpointId, kTestEndpointId);
+        if (mValidateSourceOnSinkEvents) {
+          EXPECT_EQ(info->hubId, mExpectedSourceHubId);
+          EXPECT_EQ(info->endpointId, mExpectedSourceEndpointId);
+        }
         mSinkHubId = info->hubId;
         mSinkDataFlowId = info->dataFlowId;
         TestEventQueueSingleton::get()->pushEvent(
@@ -170,8 +198,10 @@ class DataFlowTestApp : public TestNanoapp {
       }
       case CHRE_EVENT_DATA_FLOW_SINK_STOPPED: {
         auto *info = static_cast<const chreDataFlowSinkInfo *>(eventData);
-        EXPECT_EQ(info->hubId, kTestHubId);
-        EXPECT_EQ(info->endpointId, kTestEndpointId);
+        if (mValidateSourceOnSinkEvents) {
+          EXPECT_EQ(info->hubId, mExpectedSourceHubId);
+          EXPECT_EQ(info->endpointId, mExpectedSourceEndpointId);
+        }
         TestEventQueueSingleton::get()->pushEvent(
             CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
         break;
@@ -301,7 +331,7 @@ class DataFlowTestApp : public TestNanoapp {
                 CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_NEVER;
 
             uint32_t status = chreDataFlowSourceAddSinkAsync(
-                /*hubId=*/kTestHubId, /*endpointId=*/kTestEndpointId,
+                /*hubId=*/mTargetHubId, /*endpointId=*/mTargetEndpointId,
                 /*dataFlowId=*/mDataFlowId, &policy);
             EXPECT_EQ(status, CHRE_STATUS_OK);
             break;
@@ -514,6 +544,14 @@ class DataFlowTestApp : public TestNanoapp {
 
   uint64_t mSinkHubId = 0;
   uint32_t mSinkDataFlowId = 0;
+
+  uint64_t mTargetHubId = kTestHubId;
+  uint64_t mTargetEndpointId = kTestEndpointId;
+
+  uint64_t mExpectedSourceHubId = kTestHubId;
+  uint64_t mExpectedSourceEndpointId = kTestEndpointId;
+  bool mValidateSourceOnSinkEvents = true;
+  uint32_t *mExpectedDataFlowStoppedId = nullptr;
 };
 
 class DataFlowTestApp2 : public DataFlowTestApp {
@@ -533,9 +571,11 @@ class DataFlowTest : public SingleThreadTestBase {
   android::contexthub::data_flow::DataNotifier mDataNotifier;
   std::optional<android::contexthub::data_flow::UntypedProducer> mProducer;
 
-  void setupNanoappSink(uint32_t dataFlowId, uint64_t &appId) {
+  void setupNanoappSink(uint32_t dataFlowId, uint64_t &appId,
+                        uint32_t *expectedDataFlowStoppedId = nullptr) {
     TestNanoappInfo info = {.name = "SinkTest", .id = 0x5678};
-    appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+    appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info, nullptr,
+                                                    expectedDataFlowStoppedId));
     ASSERT_NE(getNanoappByAppId(appId), nullptr);
 
     // 1. Create a MessageHub for the host.
@@ -772,6 +812,101 @@ TEST_F(DataFlowTest, RegionIsDeallocatedWhenAllDataFlowsAreDestroyed) {
   manager->resetNumCallsToDeallocateRegion();
 }
 
+TEST_F(DataFlowTest, SinkMetadataRegionRefCount) {
+  uint32_t dataFlowId1 = CHRE_DATA_FLOW_ID_INVALID;
+  uint32_t dataFlowId2 = CHRE_DATA_FLOW_ID_INVALID;
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(true);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(true);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .resetNumCallsToAllocateRegion();
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .resetNumCallsToDeallocateRegion();
+
+  // Load Sink Nanoapp S (local endpoint).
+  uint32_t currentExpectedId = CHRE_DATA_FLOW_ID_INVALID;
+  uint32_t dummyDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+  TestNanoappInfo infoS = {.name = "SinkS", .id = 0x1236};
+  auto appS = MakeUnique<DataFlowTestApp>(dummyDataFlowId, infoS, nullptr,
+                                          &currentExpectedId);
+  // Sink nanoapp receives multiple SINK_CREATED events; don't validate source
+  // in handleEvent to avoid expectation failures.
+  appS->setValidateSourceOnSinkEvents(false);
+  uint64_t appIdS = loadNanoapp(std::move(appS));
+  ASSERT_NE(getNanoappByAppId(appIdS), nullptr);
+
+  // Load Source Nanoapp A and setup target sink S.
+  TestNanoappInfo infoA = {.name = "SourceA", .id = 0x1234};
+  auto appA = MakeUnique<DataFlowTestApp>(dataFlowId1, infoA);
+  appA->setTargetSink(ChreMessageHubManager::kChreMessageHubId, appIdS);
+  uint64_t appIdA = loadNanoapp(std::move(appA));
+  ASSERT_NE(getNanoappByAppId(appIdA), nullptr);
+
+  // Load Source Nanoapp B and setup target sink S.
+  TestNanoappInfo infoB = {.name = "SourceB", .id = 0x1235};
+  auto appB = MakeUnique<DataFlowTestApp>(dataFlowId2, infoB);
+  appB->setTargetSink(ChreMessageHubManager::kChreMessageHubId, appIdS);
+  uint64_t appIdB = loadNanoapp(std::move(appB));
+  ASSERT_NE(getNanoappByAppId(appIdB), nullptr);
+
+  // Source A creates DataFlow A.
+  sendEventToNanoappAndWait(appIdA, TEST_CREATE_FIXED_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId1, CHRE_DATA_FLOW_ID_INVALID);
+
+  // Source B creates DataFlow B.
+  sendEventToNanoappAndWait(appIdB, TEST_CREATE_FIXED_DATA_FLOW_2,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId2, CHRE_DATA_FLOW_ID_INVALID);
+
+  // Source A adds Sink S to DataFlow A.
+  sendEventToNanoappAndWait(appIdA, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_CREATED);
+  sendEventToNanoappAndWait(appIdS, TEST_SINK_ENABLE, TEST_SINK_ENABLE);
+
+  // Source B adds Sink S to DataFlow B.
+  sendEventToNanoappAndWait(appIdB, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_CREATED);
+  sendEventToNanoappAndWait(appIdS, TEST_SINK_ENABLE, TEST_SINK_ENABLE);
+
+  // Source A destroys DataFlow A.
+  // The sink nanoapp should receive a CHRE_EVENT_DATA_FLOW_STOPPED event.
+  currentExpectedId = dataFlowId1;
+  sendEventToNanoappAndWait(appIdA, TEST_DESTROY_DATA_FLOW,
+                            TEST_DESTROY_DATA_FLOW);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_STOPPED);
+
+  // Source B destroys DataFlow B.
+  // The sink nanoapp should receive a CHRE_EVENT_DATA_FLOW_STOPPED event.
+  currentExpectedId = dataFlowId2;
+  sendEventToNanoappAndWait(appIdB, TEST_DESTROY_DATA_FLOW,
+                            TEST_DESTROY_DATA_FLOW);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_STOPPED);
+
+  // We should deallocate the same number of regions as we allocated.
+  EXPECT_EQ(EventLoopManagerSingleton::get()
+                ->getSharedDataRegionManager()
+                .getNumCallsToAllocateRegion(),
+            EventLoopManagerSingleton::get()
+                ->getSharedDataRegionManager()
+                .getNumCallsToDeallocateRegion());
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(false);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(false);
+}
+
 TEST_F(DataFlowTest, CreateWithDuplicateNameReturnsAlreadyExists) {
   uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
 
@@ -833,6 +968,13 @@ TEST_F(DataFlowTest, SourceAddSinkNoMessage) {
 TEST_F(DataFlowTest, SourceAddHostSinkNoMessage) {
   uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
 
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(true);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(true);
+
   TestNanoappInfo info = {.name = "DataFlowTest", .id = 0x1234};
   uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
   ASSERT_NE(getNanoappByAppId(appId), nullptr);
@@ -887,6 +1029,13 @@ TEST_F(DataFlowTest, SourceAddHostSinkNoMessage) {
 
   // Verify that the sink metadata region was deallocated.
   EXPECT_EQ(regionManager.getNumCallsToDeallocateRegion(), 1);
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(false);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(false);
 }
 
 TEST_F(DataFlowTest, SourceAddSinkWithMessage) {
@@ -1356,12 +1505,14 @@ TEST_F(DataFlowTest, NanoappUnloadCleansUpSinks) {
   }
 }
 
+// TODO(b/457453613): Test two data flows with same name fails.
 // TODO(b/457453613): Test destroy sends the appropriate events to registered
 // sinks - nanoapp or not.
 // TODO(b/457453613): Test adding a nanoapp sink with and without a message.
 // TODO(b/457453613): Test reserve/commit/push/size/capacity with a variable
 // data flow.
 // TODO(b/457453613): Test invalid message data when creating a sink.
+// TODO(b/457453613): Test nanoapp -> nanoapp data flows.
 
 }  // namespace
 }  // namespace chre

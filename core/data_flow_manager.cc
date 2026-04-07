@@ -855,7 +855,7 @@ void DataFlowManager::onDataFlowSinkUnregistered(
     const DataFlowSinkUnregistration &unregistration) {
   auto *nanoappDataFlow = findNanoappDataFlow(unregistration.dataFlowId);
   if (!nanoappDataFlow) {
-    LOGE(
+    LOGW(
         "Received data flow sink unregistration for unknown data flow: "
         "%" PRIu32,
         unregistration.dataFlowId.id);
@@ -1334,7 +1334,11 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
         completeSinkRegistration(std::move(registration), policyBuilder,
                                  existingSinkRegion->region, *foundDataFlow);
     if (status == CHRE_STATUS_OK) {
-      existingSinkRegion->refCount++;
+      EventLoopManagerSingleton::get()
+          ->getSharedDataRegionManager()
+          .incrementAllocatedRegionRefCount(existingSinkRegion->regionId);
+      foundDataFlow->sinkIdsWithMetadataRegions.push_back(
+          Endpoint(hubId, endpointId));
     }
     return status;
   }
@@ -1388,10 +1392,9 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       continue;
     }
     auto sinkId = pendingAlloc.registrations[0].registration.sinkId;
-    SinkMetadataRegion sinkMetadataRegion{.region = region,
-                                          .sinkId = sinkId,
-                                          .regionId = regionId,
-                                          .refCount = 0};
+    bool successfulRegistration = false;
+    SinkMetadataRegion sinkMetadataRegion{
+        .region = region, .sinkId = sinkId, .regionId = regionId};
     for (PendingSinkRegistration &registration : pendingAlloc.registrations) {
       auto *dataFlow =
           findNanoappDataFlow(registration.registration.dataFlowId);
@@ -1411,20 +1414,26 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       if (completeSinkRegistration(std::move(registration.registration),
                                    registration.policyBuilder, region,
                                    *dataFlow) == CHRE_STATUS_OK) {
-        sinkMetadataRegion.refCount++;
+        EventLoopManagerSingleton::get()
+            ->getSharedDataRegionManager()
+            .incrementAllocatedRegionRefCount(regionId);
+        dataFlow->sinkIdsWithMetadataRegions.push_back(sinkId);
+        successfulRegistration = true;
       }
     }
     mPendingSinkRegionAllocations.erase(&pendingAlloc);
-    if (sinkMetadataRegion.refCount > 0) {
+    if (successfulRegistration) {
       LOGI("Sink metadata region allocated for endpoint (%" PRIx64 ", %" PRIx64
-           ") with refcount %" PRIu32,
-           sinkId.messageHubId, sinkId.endpointId, sinkMetadataRegion.refCount);
+           ")",
+           sinkId.messageHubId, sinkId.endpointId);
       mSinkMetadataRegions.push_back(std::move(sinkMetadataRegion));
-    } else {
-      EventLoopManagerSingleton::get()
-          ->getSharedDataRegionManager()
-          .deallocateRegion(regionId);
     }
+
+    // Decrement once here as allocate will always increment ref count even if
+    // registration fails.
+    EventLoopManagerSingleton::get()
+        ->getSharedDataRegionManager()
+        .decrementAllocatedRegionRefCount(regionId);
     return true;
   }
   return false;
@@ -1557,7 +1566,7 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
   mDataFlows.erase(dataFlow);
   EventLoopManagerSingleton::get()
       ->getSharedDataRegionManager()
-      .handleDataFlowStopped(regionId);
+      .decrementAllocatedRegionRefCount(regionId);
   for (auto &sink : sinksWithMetadataRegions) {
     decrementSinkMetadataRegionRefCount(sink);
   }
@@ -1611,10 +1620,10 @@ DataFlowManager::findPendingSinkRegionAllocation(Endpoint endpoint) {
 
 void DataFlowManager::decrementSinkMetadataRegionRefCount(Endpoint sinkId) {
   if (auto *region = findSinkMetadataRegion(sinkId); region) {
-    if (--region->refCount == 0) {
-      EventLoopManagerSingleton::get()
-          ->getSharedDataRegionManager()
-          .deallocateRegion(region->regionId);
+    if (EventLoopManagerSingleton::get()
+            ->getSharedDataRegionManager()
+            .decrementAllocatedRegionRefCount(region->regionId)) {
+      // Only erase the region if the region was deallocated.
       mSinkMetadataRegions.erase(region);
     }
   }
