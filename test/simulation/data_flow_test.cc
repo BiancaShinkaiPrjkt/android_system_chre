@@ -34,6 +34,7 @@ namespace {
 using ::chre::message::DataFlowId;
 using ::chre::message::DataFlowSinkRegistration;
 using ::chre::message::DataFlowSinkUnregistration;
+using ::chre::message::DataFlowStopped;
 using ::chre::message::Endpoint;
 using ::chre::message::EndpointInfo;
 using ::chre::message::EndpointType;
@@ -529,6 +530,7 @@ class DataFlowTest : public SingleThreadTestBase {
  protected:
   // Callback registered with HostMessageHubManager. Must outlive it.
   testing::NiceMock<MockHostCallback> mMockHostCallback;
+  pw::IntrusivePtr<testing::NiceMock<MockMessageHubCallbackV2>> mHubCallback;
 
   std::optional<message::MessageRouter::MessageHub> mMessageHub;
   android::contexthub::data_flow::DataNotifier mDataNotifier;
@@ -540,15 +542,20 @@ class DataFlowTest : public SingleThreadTestBase {
     ASSERT_NE(getNanoappByAppId(appId), nullptr);
 
     // 1. Create a MessageHub for the host.
-    auto callback =
-        pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+    if (mHubCallback == nullptr) {
+      mHubCallback =
+          pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+    }
     std::optional<EndpointInfo> endpointInfo = EndpointInfo(
         kTestEndpointId, "test_endpoint", 1, EndpointType::HOST_NATIVE, 0);
-    EXPECT_CALL(*callback, getEndpointInfo(kTestEndpointId))
+    EXPECT_CALL(*mHubCallback, getEndpointInfo(kTestEndpointId))
         .WillRepeatedly(Return(endpointInfo));
 
     mMessageHub = message::MessageRouterSingleton::get()->registerMessageHubV2(
-        {.id = kTestHubId, .name = "HOST_HUB"}, callback);
+        {.id = kTestHubId,
+         .name = "HOST_HUB",
+         .sharedDataCapabilities = {.dataFlowsSupported = true}},
+        mHubCallback);
     ASSERT_TRUE(mMessageHub.has_value());
 
     // 2. Create a producer.
@@ -1247,6 +1254,109 @@ TEST_F(DataFlowTest, SinkPeekAndRelease) {
   EventLoopManagerSingleton::get()
       ->getSharedDataRegionManager()
       .clearAllocatorRegion();
+}
+
+TEST_F(DataFlowTest, NanoappUnloadCleansUpDataFlows) {
+  uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  TestNanoappInfo info = {.name = "DataSourceTest", .id = 0x1234};
+  uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+  ASSERT_NE(getNanoappByAppId(appId), nullptr);
+
+  // 1. Nanoapp creates a data flow.
+  sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+
+  // 2. Register the host hub and mock the callback.
+  mHubCallback =
+      pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+  std::optional<EndpointInfo> endpointInfo = EndpointInfo(
+      kTestEndpointId, "test_endpoint", 1, EndpointType::HOST_NATIVE, 0);
+  EXPECT_CALL(*mHubCallback, getEndpointInfo(kTestEndpointId))
+      .WillRepeatedly(Return(endpointInfo));
+
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool sinkRegistered = false;
+  bool stoppedReceived = false;
+
+  EXPECT_CALL(*mHubCallback, onRegisterDataFlowSink(_))
+      .WillOnce(Invoke([&](message::DataFlowSinkRegistration &&) {
+        std::lock_guard<std::mutex> lock(mutex);
+        sinkRegistered = true;
+        cv.notify_all();
+      }));
+
+  EXPECT_CALL(*mHubCallback, onDataFlowStopped(_))
+      .WillOnce(Invoke([&](const message::DataFlowStopped &stopped) {
+        EXPECT_EQ(stopped.dataFlowId.id, dataFlowId);
+        std::lock_guard<std::mutex> lock(mutex);
+        stoppedReceived = true;
+        cv.notify_all();
+      }));
+
+  MessageHubInfo messageHubInfo = {
+      .id = kTestHubId,
+      .name = "TEST_HUB",
+      .sharedDataCapabilities = {.dataFlowsSupported = true}};
+  mMessageHub = message::MessageRouterSingleton::get()->registerMessageHubV2(
+      messageHubInfo, mHubCallback);
+  ASSERT_TRUE(mMessageHub.has_value());
+
+  // 3. Nanoapp adds the host endpoint as a sink for its data flow.
+  sendEventToNanoappAndWait(appId, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+
+  // Ensure the sink registration was received by the host.
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    cv.wait(lock, [&] { return sinkRegistered; });
+    ASSERT_TRUE(sinkRegistered);
+  }
+
+  // 4. Unload the nanoapp.
+  unloadNanoapp(appId);
+
+  // 5. Verify that the host received onDataFlowStopped.
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    cv.wait(lock, [&] { return stoppedReceived; });
+    EXPECT_TRUE(stoppedReceived);
+  }
+}
+
+TEST_F(DataFlowTest, NanoappUnloadCleansUpSinks) {
+  uint32_t hostDataFlowId = 0xabcd;
+  uint64_t appId;
+
+  mHubCallback =
+      pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool unregisteredReceived = false;
+
+  EXPECT_CALL(*mHubCallback, onDataFlowSinkUnregistered(_))
+      .WillOnce(Invoke([&](const message::DataFlowSinkUnregistration &unreg) {
+        EXPECT_EQ(unreg.dataFlowId.id, hostDataFlowId);
+        EXPECT_EQ(unreg.endpoint.messageHubId,
+                  ChreMessageHubManager::kChreMessageHubId);
+        EXPECT_EQ(unreg.endpoint.endpointId, appId);
+        std::lock_guard<std::mutex> lock(mutex);
+        unregisteredReceived = true;
+        cv.notify_all();
+      }));
+
+  setupNanoappSink(hostDataFlowId, appId);
+
+  unloadNanoapp(appId);
+
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    cv.wait(lock, [&] { return unregisteredReceived; });
+    EXPECT_TRUE(unregisteredReceived);
+  }
 }
 
 // TODO(b/457453613): Test destroy sends the appropriate events to registered

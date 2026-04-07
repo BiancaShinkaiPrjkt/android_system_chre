@@ -428,6 +428,10 @@ public class ContextHubHostTestUtil {
      * Returns true if the test should bypass dynamic loading and run in static nanoapp mode.
      */
     public static boolean isStaticNanoappsMode() {
+        if (!isChdts()) {
+            Log.w(TAG, "Not running in CHDTS mode. Ignoring static_nanoapps flag.");
+            return false;
+        }
         Bundle extras = InstrumentationRegistry.getArguments();
         if (extras == null || !extras.containsKey("static_nanoapps")) {
             return false;

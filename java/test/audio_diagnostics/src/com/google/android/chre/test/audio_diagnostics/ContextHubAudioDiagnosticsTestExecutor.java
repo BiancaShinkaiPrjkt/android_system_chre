@@ -45,7 +45,7 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
     // Amount of time in a single audio data packet
     private static final long AUDIO_DATA_TIMEOUT_NS = 2_000_000_000L; // 2s
     // Amount of audio data timeout buffer to account for system latency
-    private static final long AUDIO_DATA_TIMEOUT_BUFFER_NS = 10_000_000L; // 10ms
+    private static final long AUDIO_DATA_TIMEOUT_BUFFER_NS = 500_000_000L; // 500ms
     private static final int GATHER_SINGLE_AUDIO_EVENT = 1;
     private static final int CHRE_MIC_HANDLE = 0;
     private static final int DC_OFFSET_LIMIT = 15;
@@ -89,7 +89,7 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                     getRpcClient(),
                     CHRE_EVENT_AUDIO_DATA,
                     GATHER_SINGLE_AUDIO_EVENT,
-                    AUDIO_DATA_TIMEOUT_NS);
+                    AUDIO_DATA_TIMEOUT_NS + AUDIO_DATA_TIMEOUT_BUFFER_NS);
         Assert.assertNotNull(audioEvent);
         Assert.assertEquals(audioEvent.getStatus(), true);
 
@@ -128,7 +128,7 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                     getRpcClient(),
                     CHRE_EVENT_AUDIO_DATA,
                     GATHER_SINGLE_AUDIO_EVENT,
-                    AUDIO_DATA_TIMEOUT_NS);
+                    AUDIO_DATA_TIMEOUT_NS + AUDIO_DATA_TIMEOUT_BUFFER_NS);
         Assert.assertNotNull(audioEvent);
         Assert.assertEquals(audioEvent.getStatus(), true);
 

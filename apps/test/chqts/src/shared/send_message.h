@@ -93,6 +93,16 @@ enum class MessageType : uint32_t {
   kContinue = 0x0405,
 
   /**
+   * Explicit command to query a cached test result from a nanoapp.
+   *
+   * Used primarily for static nanoapps that perform their workload during
+   * boot and cache the result for the Host to query later.
+   *
+   * This type should only be sent by the Host code.
+   */
+  kQueryResult = 0x0407,
+
+  /**
    * Explicit command to tear down a statically loaded test nanoapp.
    *
    * Sent by the Host during test de-initialization so the static nanoapp

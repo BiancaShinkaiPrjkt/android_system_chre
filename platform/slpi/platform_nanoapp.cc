@@ -44,7 +44,7 @@ PlatformNanoapp::~PlatformNanoapp() {
 }
 
 bool PlatformNanoappBase::initNanoapp() {
-  return dlinit(mDsoHandle) == 0;
+  return mIsStatic || dlinit(mDsoHandle) == 0;
 }
 
 bool PlatformNanoapp::start() {

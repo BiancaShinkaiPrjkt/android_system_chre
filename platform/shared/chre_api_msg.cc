@@ -15,6 +15,8 @@
  */
 
 #include "chre/core/event_loop_manager.h"
+#include "chre/core/wakeup_reason.h"
+#include "chre/core/wakeup_stats_manager.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/util/macros.h"
 #include "chre_api/chre/common.h"
@@ -32,6 +34,8 @@ using ::chre::forceDramAccess;
 using ::chre::GlobalApiLockGuard;
 using ::chre::MultiThreadingApiMutex;
 using ::chre::Nanoapp;
+using ::chre::WakeupReason;
+using ::chre::WakeupStatsManager;
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 namespace {
@@ -180,11 +184,32 @@ DLL_EXPORT bool chreMsgSend(void *message, size_t messageSize,
     // the lock when freeCallback is invoked.
     Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
     GlobalApiLockGuard lock;
-    success =
-        EventLoopManagerSingleton::get()
-            ->getChreMessageHubManager()
-            .sendMessage(message, messageSize, messageType, sessionId,
-                         messagePermissions, freeCallback, nanoapp->getAppId());
+    WakeupStatsManager &wakeupStatsManager =
+        EventLoopManagerSingleton::get()->getWakeupStatsManager();
+    bool wokeHost = false;
+
+    struct chreMsgSessionInfo sessionInfo;
+    struct chreMsgEndpointInfo endpointInfo;
+    auto &messageHubManager =
+        EventLoopManagerSingleton::get()->getChreMessageHubManager();
+    if (messageHubManager.getSessionInfo(nanoapp->getAppId(), sessionId,
+                                         sessionInfo) &&
+        messageHubManager.getEndpointInfo(
+            sessionInfo.hubId, sessionInfo.endpointId, endpointInfo)) {
+      if (endpointInfo.type == CHRE_MSG_ENDPOINT_TYPE_HOST_FRAMEWORK ||
+          endpointInfo.type == CHRE_MSG_ENDPOINT_TYPE_HOST_APP ||
+          endpointInfo.type == CHRE_MSG_ENDPOINT_TYPE_HOST_NATIVE) {
+        wokeHost = wakeupStatsManager.willWakeupHost();
+      }
+    }
+
+    success = messageHubManager.sendMessage(message, messageSize, messageType,
+                                            sessionId, messagePermissions,
+                                            freeCallback, nanoapp->getAppId());
+
+    if (success && wokeHost) {
+      wakeupStatsManager.blameWakeup(nanoapp, WakeupReason::NANOAPP_MESSAGE);
+    }
   }
   if (!success && freeCallback != nullptr) {
     freeCallback(message, messageSize);

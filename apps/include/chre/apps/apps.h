@@ -40,6 +40,12 @@ UniquePtr<Nanoapp> initializeStaticNanoappWwanWorld();
 
 // Test nanoapps
 UniquePtr<Nanoapp> initializeStaticNanoappDoNothing();
+UniquePtr<Nanoapp> initializeStaticNanoappBusyStartup();
+UniquePtr<Nanoapp> initializeStaticNanoappEchoMessage();
+UniquePtr<Nanoapp> initializeStaticNanoappFailStartup();
+UniquePtr<Nanoapp> initializeStaticNanoappGeneralTest1();
+UniquePtr<Nanoapp> initializeStaticNanoappGeneralTest2();
+UniquePtr<Nanoapp> initializeStaticNanoappWhoAmI();
 
 }  // namespace chre
 

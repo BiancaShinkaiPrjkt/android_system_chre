@@ -38,4 +38,16 @@ include apps/timer_world/timer_world.mk
 include apps/unload_tester/unload_tester.mk
 
 # Test static nanoapps
+ifeq ($(CHRE_LOAD_STATIC_TEST_NANOAPPS), true)
 include apps/test/chqts/build/do_nothing/do_nothing.mk
+include apps/test/chqts/build/busy_startup/busy_startup.mk
+include apps/test/chqts/build/echo_message/echo_message.mk
+include apps/test/chqts/build/fail_startup/fail_startup.mk
+include apps/test/chqts/build/who_am_i/who_am_i.mk
+include apps/test/chqts/build/general_test/general_test.mk
+include apps/test/chqts/build/general_test2/general_test2.mk
+
+# Makefile Includes #######################################################
+include apps/test/chqts/build/shared_include.mk
+TARGET_VARIANT_HP_SRCS += $(STATIC_TEST_NANOAPP_SRCS)
+endif

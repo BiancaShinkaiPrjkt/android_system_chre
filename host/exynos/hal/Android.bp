@@ -34,7 +34,9 @@ cc_binary {
         "exynos_context_hub.cc",
         "service.cc",
     ],
-    cflags: ["-DCHRE_ST_LPMA_HANDLER_AIDL"],
+    cflags: ["-DCHRE_ST_LPMA_HANDLER_AIDL",
+             "-DCHRE_HOST_DEFAULT_FRAGMENT_SIZE=0x1000",
+    ],
     shared_libs: [
         "android.hardware.soundtrigger3-V1-ndk",
         "android.media.soundtrigger.types-V1-ndk",

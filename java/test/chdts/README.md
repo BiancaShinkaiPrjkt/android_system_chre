@@ -62,12 +62,18 @@ To reduce iteration time and help troubleshoot flaky tests, we provide a "No-Reb
     chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-test-only --primary-abi-only
     ```
 
+    > **⚠️ IMPORTANT:** When using *No-Reboot mode*, the module name is **`chdts-test-only`**.
+    > This differs from the standard execution mode which uses **`chdts-tradefed-tests`**.
+    > Be sure to replace `chdts-tradefed-tests` with **`chdts-test-only`** in the examples below when using `--module` or `--module-arg` flags.
+
 Note that some test files are not cleaned up after the test, and you need to re-run the setup phase again if you switch to a newer version of CHDTS package.
 
 ## Using external nanoapps
 
 You can also use external nanoapps not bundled into the test APK. This allows
 partners to debug tests.
+
+> **Note:** For No-Reboot mode, replace `chdts-tradefed-tests` with **`chdts-test-only`** in the `--module` and `--module-arg` parameters.
 
 ```
 chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-tradefed-tests --primary-abi-only --test com.android.chre.chdts.ChdtsHostTestCases#testContextHubBusyStartupNanoAppTest --module-arg chdts-tradefed-tests:set-option:com.android.chre.chdts.ChdtsHostTestCases:externalNanoAppPath:/vendor/etc/chre/chdts
@@ -78,6 +84,8 @@ chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.co
 The stress test is by default disabled, and the stress test returns ASSUMPTION_FAILURE status.
 To enable the stress test, `stressTestDurationSeconds` parameter requires a positive number.
 You could tune this parameter to run the stress test longer.
+
+> **Note:** For No-Reboot mode, replace `chdts-tradefed-tests` with **`chdts-test-only`** in the `--module` and `--module-arg` parameters.
 
 ```
 chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-tradefed-tests --primary-abi-only --test com.android.chre.chdts.ChdtsHostTestCases#testContextHubStress --module-arg chdts-tradefed-tests:set-option:com.android.chre.chdts.ChdtsHostTestCases:stressTestDurationSeconds:30
