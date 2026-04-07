@@ -69,24 +69,40 @@ SharedDataRegionManager::RegionGuard::operator=(RegionGuard &&other) {
   return *this;
 }
 
-void SharedDataRegionManager::handleDataFlowStopped(int32_t regionId) {
+void SharedDataRegionManager::incrementAllocatedRegionRefCount(
+    int32_t regionId) {
   LockGuard lock(mMutex);
-  for (RegionRefCounter &regionRef: mRegions) {
+  for (RegionRefCounter &regionRef : mRegions) {
     if (regionRef.regionId == regionId) {
-      if (regionRef.refCount <= 1) {
-        pw::Status status = deallocateRegion(regionId);
-        if (!status.ok()) {
-          LOGE("Cannot dealloate region with ID: %" PRId32 " and status: %s",
-               regionId, status.str());
-        }
-        mRegions.erase(&regionRef);
-      } else {
-        --regionRef.refCount;
-      }
+      ++regionRef.refCount;
       return;
     }
   }
-  LOGW("handleDataFlowStopped called on an invalid region with ID: %" PRId32, regionId);
+  LOGE("incrementAllocatedRegionRefCount called on unknown region: %" PRId32,
+       regionId);
+}
+
+bool SharedDataRegionManager::decrementAllocatedRegionRefCount(
+    int32_t regionId) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      if (regionRef.refCount <= 1) {
+        CHRE_ASSERT(regionRef.refCount == 1);  // ref count cannot be zero
+        if (pw::Status status = deallocateRegion(regionId); !status.ok()) {
+          LOGE("Cannot deallocate region with ID: %" PRId32 " and status: %s",
+               regionId, status.str());
+        }
+        mRegions.erase(&regionRef);
+        return true;
+      }
+      --regionRef.refCount;
+      return false;
+    }
+  }
+  LOGE("decrementAllocatedRegionRefCount called on unknown region: %" PRId32,
+       regionId);
+  return false;
 }
 
 void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
