@@ -894,16 +894,18 @@ void DataFlowManager::onDataFlowSinkUnregistered(
       nanoappDataFlow->nanoappInstanceId);
 }
 
-void DataFlowManager::onDataFlowStopped(const DataFlowStopped &stopped) {
+void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
   for (auto it = mSinks.begin(); it != mSinks.end();) {
-    if (it->sourceHubId == stopped.dataFlowId.hubId &&
-        it->dataFlowId == stopped.dataFlowId.id) {
+    if (it->sourceHubId == dataFlowId.hubId &&
+        it->dataFlowId == dataFlowId.id) {
       auto event = MakeUnique<chreDataFlowStoppedInfo>();
       if (event == nullptr) {
         LOG_OOM();
         continue;
       }
-      *event = {.hubId = it->sourceHubId, .dataFlowId = it->dataFlowId};
+
+      event->hubId = it->sourceHubId;
+      event->dataFlowId = it->dataFlowId;
       EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
           CHRE_EVENT_DATA_FLOW_STOPPED, event.release(), freeEventDataCallback,
           it->nanoappInstanceId);
@@ -914,19 +916,20 @@ void DataFlowManager::onDataFlowStopped(const DataFlowStopped &stopped) {
   }
 }
 
-void DataFlowManager::onDataFlowAlert(const DataFlowAlert &alert) {
-  for (const Endpoint &endpoint : alert.receiverEndpoints) {
+void DataFlowManager::onDataFlowAlert(
+    const DataFlowId &dataFlowId,
+    const DynamicVector<Endpoint> &receiverEndpoints) {
+  for (const Endpoint &endpoint : receiverEndpoints) {
     uint16_t instanceId;
-    if (auto *source = findNanoappDataFlow(alert.dataFlowId); source) {
+    if (auto *source = findNanoappDataFlow(dataFlowId); source) {
       instanceId = source->nanoappInstanceId;
-    } else if (auto *sink =
-                   findNanoappSink(alert.dataFlowId.hubId, alert.dataFlowId.id);
+    } else if (auto *sink = findNanoappSink(dataFlowId.hubId, dataFlowId.id);
                sink) {
       instanceId = sink->nanoappInstanceId;
     } else {
-      LOGE("Received data flow alert for unknown source or sink: 0x%" PRIx64
+      LOGW("Received data flow alert for unknown source or sink: 0x%" PRIx64
            " : 0x%" PRIx64 " : on data flow: %" PRIu32,
-           endpoint.messageHubId, endpoint.endpointId, alert.dataFlowId.id);
+           endpoint.messageHubId, endpoint.endpointId, dataFlowId.id);
       continue;
     }
 
@@ -935,8 +938,8 @@ void DataFlowManager::onDataFlowAlert(const DataFlowAlert &alert) {
       LOG_OOM();
       continue;
     }
-    event->hubId = alert.dataFlowId.hubId;
-    event->dataFlowId = alert.dataFlowId.id;
+    event->hubId = dataFlowId.hubId;
+    event->dataFlowId = dataFlowId.id;
 
     EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
         CHRE_EVENT_DATA_FLOW_ALERT, event.release(), freeEventDataCallback,

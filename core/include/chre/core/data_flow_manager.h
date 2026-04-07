@@ -367,16 +367,19 @@ class DataFlowManager : public NonCopyable {
   /**
    * Handles a data flow stopped event where the nanoapp is a sink.
    *
-   * @param stopped The stopped event to handle.
+   * @param dataFlowId The data flow ID of the stopped data flow.
    */
-  void onDataFlowStopped(const message::DataFlowStopped &stopped);
+  void onDataFlowStopped(const message::DataFlowId &dataFlowId);
 
   /**
    * Handles a data flow alert event where the nanoapp is a sink.
    *
-   * @param alert The alert event to handle.
+   * @param dataFlowId The data flow ID of the alert.
+   * @param receiverEndpoints The endpoints that received the alert.
    */
-  void onDataFlowAlert(const message::DataFlowAlert &alert);
+  void onDataFlowAlert(
+      const message::DataFlowId &dataFlowId,
+      const DynamicVector<message::Endpoint> &receiverEndpoints);
 
   /**
    * Handles any cleanup for a nanoapp that is being unloaded.

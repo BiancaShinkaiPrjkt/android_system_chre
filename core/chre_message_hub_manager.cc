@@ -1083,7 +1083,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowSinkUnregistered(
 void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
     const DataFlowStopped &stopped) {
 #if CHRE_DATA_FLOW_SUPPORT_ENABLED
-  auto data = MakeUnique<DataFlowStopped>(stopped);
+  auto data = MakeUnique<DataFlowId>(stopped.dataFlowId);
   if (data.isNull()) {
     FATAL_ERROR_OOM();
     return;
@@ -1091,7 +1091,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
 
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::DataFlowStoppedEvent, std::move(data),
-      [](SystemCallbackType /* type */, UniquePtr<DataFlowStopped> &&data) {
+      [](SystemCallbackType /* type */, UniquePtr<DataFlowId> &&data) {
         EventLoopManagerSingleton::get()
             ->getDataFlowManager()
             .onDataFlowStopped(*data);
@@ -1104,17 +1104,27 @@ void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
 void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowAlert(
     const DataFlowAlert &alert) {
 #if CHRE_DATA_FLOW_SUPPORT_ENABLED
-  auto data = MakeUnique<DataFlowAlert>(alert);
+  struct ChreDataFlowAlert {
+    DataFlowId dataFlowId;
+    DynamicVector<Endpoint> receiverEndpoints;
+  };
+
+  UniquePtr<ChreDataFlowAlert> data = MakeUnique<ChreDataFlowAlert>();
   if (data.isNull()) {
     FATAL_ERROR_OOM();
     return;
   }
 
+  data->dataFlowId = alert.dataFlowId;
+  for (const Endpoint &endpoint : alert.receiverEndpoints) {
+    data->receiverEndpoints.push_back(endpoint);
+  }
+
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::DataFlowAlertEvent, std::move(data),
-      [](SystemCallbackType /* type */, UniquePtr<DataFlowAlert> &&data) {
+      [](SystemCallbackType /* type */, UniquePtr<ChreDataFlowAlert> &&data) {
         EventLoopManagerSingleton::get()->getDataFlowManager().onDataFlowAlert(
-            *data);
+            data->dataFlowId, data->receiverEndpoints);
       });
 #else
   UNUSED_VAR(alert);
