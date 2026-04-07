@@ -63,10 +63,10 @@
  *  - Alternatively may at any time use the sink API to poll the data flow
  *  - Processes the data and releases the elements
  *
- * - Either nanoapp:
- *  - Can disable the sink
- *  - Both nanoaps receive a CHRE_EVENT_DATA_FLOW_SINK_STOPPED event, indicating
- *    a state change in the underlying data flow (sink is gone)
+ * - Sink nanoapp:
+ *  - Can disable itself
+ *  - The source nanoapp will receive a CHRE_EVENT_DATA_FLOW_SINK_STOPPED event,
+ *    indicating the sink has been disabled.
  *
  * - Source nanoapp:
  *  - Destroys the data flow explicitly or on unload
