@@ -1559,8 +1559,13 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
         if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
                                       std::monostate>) {
           producer.stop();
-          sinkEndpoints.reserve(
-              producer.getConsumerManager().getNumConsumers());
+          if (!sinkEndpoints.reserve(
+                  producer.getConsumerManager().getNumConsumers())) {
+            // Fatally exit here since we will not be able to properly report
+            // data flow stopped events to all the sinks, violating the API
+            // contract.
+            FATAL_ERROR_OOM();
+          }
           producer.getConsumerManager().pruneConsumers(
               [&sinkEndpoints](const RemoteEndpointId &endpointId) -> bool {
                 sinkEndpoints.emplace_back(endpointId.aidlId.hubId,
