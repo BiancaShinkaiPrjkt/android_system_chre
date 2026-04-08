@@ -193,12 +193,14 @@ uint32_t DataFlowManager::sourceConfigureSink(
       foundDataFlow->producer);
 
   if (updateStatus.IsNotFound()) {
-    LOGE("Failed to find consumer to update for data flow %" PRIu32,
-         dataFlowId);
+    LOGE("Failed to find consumer to update for hub ID 0x%" PRIx64
+         " and data flow ID %" PRIu32,
+         hubId, dataFlowId);
     return CHRE_STATUS_NOT_FOUND;
   } else if (!updateStatus.ok()) {
-    LOGE("Failed to update consumer policy for data flow %" PRIu32 ": %s",
-         dataFlowId, updateStatus.str());
+    LOGE("Failed to update consumer policy for hub ID 0x%" PRIx64
+         " and data flow ID %" PRIu32 ": %s",
+         hubId, dataFlowId, updateStatus.str());
     return toChreStatus(updateStatus);
   }
 
@@ -775,8 +777,10 @@ void DataFlowManager::onRegisterDataFlowSink(
       primaryRegionGuard.getRegion(), registration.metadataOffset,
       primaryRegionGuard.getMemoryAccess());
   if (!queueInfo.ok()) {
-    LOGE("Failed to get queue info for data flow with ID: %" PRIu32 ": %s",
-         registration.dataFlowId.id, queueInfo.status().str());
+    LOGE("Failed to get queue info for hub ID 0x%" PRIx64
+         " and data flow ID: %" PRIu32 ": %s",
+         registration.dataFlowId.hubId, registration.dataFlowId.id,
+         queueInfo.status().str());
     return;
   }
 
@@ -855,10 +859,9 @@ void DataFlowManager::onDataFlowSinkUnregistered(
     const DataFlowSinkUnregistration &unregistration) {
   auto *nanoappDataFlow = findNanoappDataFlow(unregistration.dataFlowId);
   if (!nanoappDataFlow) {
-    LOGW(
-        "Received data flow sink unregistration for unknown data flow: "
-        "%" PRIu32,
-        unregistration.dataFlowId.id);
+    LOGW("Received data flow sink unregistration for unknown hub ID 0x%" PRIx64
+         " and data flow ID: %" PRIu32,
+         unregistration.dataFlowId.hubId, unregistration.dataFlowId.id);
     return;
   }
 
@@ -928,8 +931,10 @@ void DataFlowManager::onDataFlowAlert(
       instanceId = sink->nanoappInstanceId;
     } else {
       LOGW("Received data flow alert for unknown source or sink: 0x%" PRIx64
-           " : 0x%" PRIx64 " : on data flow: %" PRIu32,
-           endpoint.messageHubId, endpoint.endpointId, dataFlowId.id);
+           " : 0x%" PRIx64 " : on hub ID 0x%" PRIx64
+           " and data flow ID: %" PRIu32,
+           endpoint.messageHubId, endpoint.endpointId, dataFlowId.hubId,
+           dataFlowId.id);
       continue;
     }
 
@@ -1203,9 +1208,9 @@ DataFlowManager::createConsumer(NanoappDataFlowSink &sink,
     if (consumerResult.ok()) {
       consumer = std::move(*consumerResult);
     } else {
-      LOGE("Failed to create fixed-sized consumer for data flow ID %" PRIu32
-           ": %s",
-           sink.dataFlowId, consumerResult.status().str());
+      LOGE("Failed to create fixed-sized consumer for hub ID 0x%" PRIx64
+           " and data flow ID %" PRIu32 ": %s",
+           sink.sourceHubId, sink.dataFlowId, consumerResult.status().str());
       return consumerResult.status();
     }
   } else {
@@ -1221,9 +1226,9 @@ DataFlowManager::createConsumer(NanoappDataFlowSink &sink,
     if (consumerResult.ok()) {
       consumer = std::move(*consumerResult);
     } else {
-      LOGE("Failed to create variable-sized consumer for data flow ID %" PRIu32
-           ": %s",
-           sink.dataFlowId, consumerResult.status().str());
+      LOGE("Failed to create variable-sized consumer for hub ID 0x%" PRIx64
+           " and data flow ID %" PRIu32 ": %s",
+           sink.sourceHubId, sink.dataFlowId, consumerResult.status().str());
       return consumerResult.status();
     }
   }
@@ -1237,15 +1242,17 @@ uint32_t DataFlowManager::getNanoappDataFlow(uint32_t dataFlowId,
     if (dataFlow.properties.dataFlowId == dataFlowId) {
       if (dataFlow.nanoappInstanceId != nanoappInstanceId) {
         LOGE("Nanoapp with instance ID 0x%" PRIx16
-             " does not own data flow with ID %" PRIu32,
-             nanoappInstanceId, dataFlowId);
+             " does not own hub ID 0x%" PRIx64 " and data flow ID %" PRIu32,
+             nanoappInstanceId, ChreMessageHubManager::kChreMessageHubId,
+             dataFlowId);
         return CHRE_STATUS_PERMISSION_DENIED;
       }
       *dataFlowOut = &dataFlow;
       return CHRE_STATUS_OK;
     }
   }
-  LOGE("Data flow %" PRIu32 " not found", dataFlowId);
+  LOGE("Hub ID 0x%" PRIx64 " and data flow ID %" PRIu32 " not found",
+       ChreMessageHubManager::kChreMessageHubId, dataFlowId);
   return CHRE_STATUS_NOT_FOUND;
 }
 
@@ -1399,9 +1406,11 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       auto *dataFlow =
           findNanoappDataFlow(registration.registration.dataFlowId);
       if (!dataFlow) {
-        LOGW("Data flow for pending sink region allocation %" PRIu32
-             " not found",
-             registration.registration.dataFlowId.id);
+        LOGW(
+            "Data flow for pending sink region allocation with hub ID "
+            "0x%" PRIx64 " and data flow ID %" PRIu32 " not found",
+            registration.registration.dataFlowId.hubId,
+            registration.registration.dataFlowId.id);
         continue;
       }
       if (!status.ok()) {
