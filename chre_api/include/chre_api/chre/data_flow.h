@@ -707,7 +707,7 @@ uint32_t chreDataFlowSourceConfigureSink(uint64_t hubId,
  * @param dataFlowId The ID of the data flow on which to reserve space.
  * @param numBytes The number of bytes for which to reserve space.
  * @param[out] data A pointer to the reserved memory if successful, otherwise
- *     NULL.
+ *     NULL if *reservedBytes is 0.
  * @param[out] reservedBytes A pointer to an integer to store the number of
  *     bytes that were successfully reserved.
  * @return One of chreStatus:
@@ -961,6 +961,7 @@ uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId);
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_UNAVAILABLE if the available data in the data flow is less
  *    than numRequestedBytes.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -996,6 +997,7 @@ uint32_t chreDataFlowSinkPeek(uint64_t hubId, uint32_t dataFlowId,
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_INVALID_ARGUMENT for fixed-size elements if numBytes is not a
  *    multiple of the element size.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -1031,6 +1033,7 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
  *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read or if
  *    the flow contains fixed-size elements and numBytes exceeds the number of
  *    available elements.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -1060,6 +1063,7 @@ uint32_t chreDataFlowSinkPop(uint64_t hubId, uint32_t dataFlowId,
  *    element size for a fixed-size data flow, or if the offset is greater
  *    than the current size of the data flow.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -1079,6 +1083,7 @@ uint32_t chreDataFlowSinkSeek(uint64_t hubId, uint32_t dataFlowId,
  *  - CHRE_STATUS_OK if the request was successful and offset was populated.
  *  - CHRE_STATUS_INVALID_ARGUMENT if offset is NULL.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -1105,6 +1110,7 @@ uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
  *    have variable-size elements.
  *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow does not contain
  *    variable-size elements.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
