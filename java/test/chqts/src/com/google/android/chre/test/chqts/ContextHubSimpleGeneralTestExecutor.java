@@ -29,6 +29,11 @@ public class ContextHubSimpleGeneralTestExecutor extends ContextHubGeneralTestEx
         super(manager, info, new GeneralTestNanoApp(binary, testName));
     }
 
+    public ContextHubSimpleGeneralTestExecutor(ContextHubManager manager, ContextHubInfo info,
+            Long nanoAppId, ContextHubTestConstants.TestNames testName) {
+        super(manager, info, new GeneralTestNanoApp(nanoAppId, testName));
+    }
+
     @Override
     protected void handleMessageFromNanoApp(long nanoAppId,
             ContextHubTestConstants.MessageType type, byte[] data) {

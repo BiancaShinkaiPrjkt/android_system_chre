@@ -272,6 +272,7 @@ const ExportedData kExportedData[] = {
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceReserve),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceCommit),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSourcePush),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceTruncateCurVariableElement),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceGetSize),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceGetCapacity),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkEnable),
@@ -282,7 +283,6 @@ const ExportedData kExportedData[] = {
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkPop),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkSeek),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkGetOffset),
-    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceTruncateCurVariableElement),
     ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkGetHeadVariableElementSize),
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
     ADD_EXPORTED_C_SYMBOL(chreSendEvent),

@@ -29,16 +29,6 @@ class PlatformSharedDataRegionManagerBase {
   PlatformSharedDataRegionManagerBase() = default;
   ~PlatformSharedDataRegionManagerBase() = default;
 
-  /** Visible for testing. */
-  size_t getNumCallsToDeallocateRegion() const {
-    return mNumCallsToDeallocateRegion;
-  }
-
-  /** Visible for testing. */
-  void resetNumCallsToDeallocateRegion() {
-    mNumCallsToDeallocateRegion = 0;
-  }
-
   /**
    * Sets the allocator region for a region with the given ID. Visible for
    * testing.
@@ -56,12 +46,69 @@ class PlatformSharedDataRegionManagerBase {
    */
   void clearAllocatorRegion();
 
+  /** Visible for testing. */
+  size_t getNumCallsToAllocateRegion() const {
+    return mNumCallsToAllocateRegion;
+  }
+
+  /** Visible for testing. */
+  void resetNumCallsToAllocateRegion() {
+    mNumCallsToAllocateRegion = 0;
+  }
+
+  /** Visible for testing. */
+  size_t getNumCallsToDeallocateRegion() const {
+    return mNumCallsToDeallocateRegion;
+  }
+
+  /** Visible for testing. */
+  void resetNumCallsToDeallocateRegion() {
+    mNumCallsToDeallocateRegion = 0;
+  }
+
+  // TODO: Test should just track that all the allocated regions are deallocated
+  // when done
+
+  /**
+   * Sets whether sink endpoints on the given hub need a separate metadata
+   * region. Visible for testing.
+   *
+   * @param sinkOnHubRequiresSeparateMetadataRegion Whether sink endpoints on
+   * the given hub need a separate metadata region.
+   */
+  void setSinkOnHubRequiresSeparateMetadataRegion(
+      bool sinkOnHubRequiresSeparateMetadataRegion) {
+    mSinkOnHubRequiresSeparateMetadataRegion =
+        sinkOnHubRequiresSeparateMetadataRegion;
+  }
+
+  /**
+   * Sets whether to use a new region each time. Visible for testing.
+   *
+   * @param useNewRegionEachTime Whether to use a new region each time.
+   */
+  void setUseNewRegionEachTime(bool useNewRegionEachTime) {
+    mUseNewRegionEachTime = useNewRegionEachTime;
+  }
+
  protected:
-  //! The number of calls to deallocateRegion.
+  //! The current cookie for async allocation requests.
+  uintptr_t mCookie = 0xDEADBEEF;
+
+  //! The number of calls to allocateDataFlowRegionAsync. Visible for testing.
+  size_t mNumCallsToAllocateRegion = 0;
+
+  //! The number of calls to deallocateRegion. Visible for testing.
   size_t mNumCallsToDeallocateRegion = 0;
 
-  //! The cookie to return for all async allocation requests.
-  uintptr_t mCookie = 0xDEADBEEF;
+  //! The next region ID to use for a region.
+  int32_t mNextRegionId = 1;
+
+  //! Whether sink endpoints on the given hub need a separate metadata region.
+  bool mSinkOnHubRequiresSeparateMetadataRegion = false;
+
+  //! Whether to use a new region each time. Visible for testing.
+  bool mUseNewRegionEachTime = false;
 };
 
 }  // namespace chre

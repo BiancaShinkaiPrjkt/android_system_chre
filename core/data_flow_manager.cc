@@ -53,10 +53,13 @@ using ::android::contexthub::data_flow::internal::ElementConfig;
 using ::android::contexthub::data_flow::internal::fromOffset;
 using ::android::contexthub::data_flow::internal::Queue;
 using message::DataFlowAlert;
+using message::DataFlowId;
 using message::DataFlowSinkRegistration;
 using message::DataFlowSinkUnregistration;
 using message::DataFlowStopped;
 using message::Endpoint;
+using message::Message;
+using message::MessageRouterSingleton;
 
 void DataFlowManager::init() {}
 
@@ -84,7 +87,8 @@ uint32_t DataFlowManager::createDataFlowAsync(
   }
 
   for (const NanoappDataFlow &dataFlow : mDataFlows) {
-    if (strcmp(dataFlow.properties.name, name) == 0) {
+    if (strncmp(dataFlow.properties.name, name, CHRE_DATA_FLOW_NAME_MAX_LEN) ==
+        0) {
       return CHRE_STATUS_ALREADY_EXISTS;
     }
   }
@@ -848,10 +852,10 @@ void DataFlowManager::onRegisterDataFlowSink(
 }
 
 void DataFlowManager::onDataFlowSinkUnregistered(
-    const chre::message::DataFlowSinkUnregistration &unregistration) {
+    const DataFlowSinkUnregistration &unregistration) {
   auto *nanoappDataFlow = findNanoappDataFlow(unregistration.dataFlowId);
   if (!nanoappDataFlow) {
-    LOGE(
+    LOGW(
         "Received data flow sink unregistration for unknown data flow: "
         "%" PRIu32,
         unregistration.dataFlowId.id);
@@ -890,17 +894,18 @@ void DataFlowManager::onDataFlowSinkUnregistered(
       nanoappDataFlow->nanoappInstanceId);
 }
 
-void DataFlowManager::onDataFlowStopped(
-    const chre::message::DataFlowStopped &stopped) {
+void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
   for (auto it = mSinks.begin(); it != mSinks.end();) {
-    if (it->sourceHubId == stopped.dataFlowId.hubId &&
-        it->dataFlowId == stopped.dataFlowId.id) {
+    if (it->sourceHubId == dataFlowId.hubId &&
+        it->dataFlowId == dataFlowId.id) {
       auto event = MakeUnique<chreDataFlowStoppedInfo>();
       if (event == nullptr) {
         LOG_OOM();
         continue;
       }
-      *event = {.hubId = it->sourceHubId, .dataFlowId = it->dataFlowId};
+
+      event->hubId = it->sourceHubId;
+      event->dataFlowId = it->dataFlowId;
       EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
           CHRE_EVENT_DATA_FLOW_STOPPED, event.release(), freeEventDataCallback,
           it->nanoappInstanceId);
@@ -911,19 +916,20 @@ void DataFlowManager::onDataFlowStopped(
   }
 }
 
-void DataFlowManager::onDataFlowAlert(const DataFlowAlert &alert) {
-  for (const Endpoint &endpoint : alert.receiverEndpoints) {
+void DataFlowManager::onDataFlowAlert(
+    const DataFlowId &dataFlowId,
+    const DynamicVector<Endpoint> &receiverEndpoints) {
+  for (const Endpoint &endpoint : receiverEndpoints) {
     uint16_t instanceId;
-    if (auto *source = findNanoappDataFlow(alert.dataFlowId); source) {
+    if (auto *source = findNanoappDataFlow(dataFlowId); source) {
       instanceId = source->nanoappInstanceId;
-    } else if (auto *sink =
-                   findNanoappSink(alert.dataFlowId.hubId, alert.dataFlowId.id);
+    } else if (auto *sink = findNanoappSink(dataFlowId.hubId, dataFlowId.id);
                sink) {
       instanceId = sink->nanoappInstanceId;
     } else {
-      LOGE("Received data flow alert for unknown source or sink: 0x%" PRIx64
+      LOGW("Received data flow alert for unknown source or sink: 0x%" PRIx64
            " : 0x%" PRIx64 " : on data flow: %" PRIu32,
-           endpoint.messageHubId, endpoint.endpointId, alert.dataFlowId.id);
+           endpoint.messageHubId, endpoint.endpointId, dataFlowId.id);
       continue;
     }
 
@@ -932,8 +938,8 @@ void DataFlowManager::onDataFlowAlert(const DataFlowAlert &alert) {
       LOG_OOM();
       continue;
     }
-    event->hubId = alert.dataFlowId.hubId;
-    event->dataFlowId = alert.dataFlowId.id;
+    event->hubId = dataFlowId.hubId;
+    event->dataFlowId = dataFlowId.id;
 
     EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
         CHRE_EVENT_DATA_FLOW_ALERT, event.release(), freeEventDataCallback,
@@ -1251,7 +1257,7 @@ uint32_t DataFlowManager::validateAndGetSinkRequest(
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
 
-  if (!chre::message::MessageRouterSingleton::get()
+  if (!MessageRouterSingleton::get()
            ->getEndpointInfo(hubId, endpointId)
            .has_value()) {
     return CHRE_STATUS_INVALID_ARGUMENT;
@@ -1285,7 +1291,7 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
     return status;
   }
 
-  std::optional<message::Message> sessionMessage = std::nullopt;
+  std::optional<Message> sessionMessage = std::nullopt;
   if (hasMessage) {
     sessionMessage =
         EventLoopManagerSingleton::get()
@@ -1302,7 +1308,7 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
   // required or already exists for the sink endpoint, complete the
   // registration. Otherwise, wait for a pending allocation to complete or start
   // a new one.
-  chre::message::DataFlowSinkRegistration registration{
+  DataFlowSinkRegistration registration{
       .dataFlowId = {.hubId = ChreMessageHubManager::kChreMessageHubId,
                      .id = dataFlowId},
       .sourceId = Endpoint(ChreMessageHubManager::kChreMessageHubId,
@@ -1328,7 +1334,11 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
         completeSinkRegistration(std::move(registration), policyBuilder,
                                  existingSinkRegion->region, *foundDataFlow);
     if (status == CHRE_STATUS_OK) {
-      existingSinkRegion->refCount++;
+      EventLoopManagerSingleton::get()
+          ->getSharedDataRegionManager()
+          .incrementAllocatedRegionRefCount(existingSinkRegion->regionId);
+      foundDataFlow->sinkIdsWithMetadataRegions.push_back(
+          Endpoint(hubId, endpointId));
     }
     return status;
   }
@@ -1353,7 +1363,7 @@ uint32_t DataFlowManager::allocateSinkMetadataRegionAsync(
       EventLoopManagerSingleton::get()
           ->getSharedDataRegionManager()
           .allocateDataFlowRegionAsync(
-              dataFlow->properties.sinkDomains, 4096,
+              dataFlow->properties.sinkDomains, kSinkMetadataRegionSize,
               CHRE_DATA_FLOW_MIN_AVERAGE_WRITE_INTERVAL_HIGH,
               CHRE_DATA_FLOW_MAX_AVERAGE_WRITE_BANDWIDTH_LOW);
   if (!maybeCookie.ok()) {
@@ -1382,10 +1392,9 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       continue;
     }
     auto sinkId = pendingAlloc.registrations[0].registration.sinkId;
-    SinkMetadataRegion sinkMetadataRegion{.region = region,
-                                          .sinkId = sinkId,
-                                          .regionId = regionId,
-                                          .refCount = 0};
+    bool successfulRegistration = false;
+    SinkMetadataRegion sinkMetadataRegion{
+        .region = region, .sinkId = sinkId, .regionId = regionId};
     for (PendingSinkRegistration &registration : pendingAlloc.registrations) {
       auto *dataFlow =
           findNanoappDataFlow(registration.registration.dataFlowId);
@@ -1405,27 +1414,33 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       if (completeSinkRegistration(std::move(registration.registration),
                                    registration.policyBuilder, region,
                                    *dataFlow) == CHRE_STATUS_OK) {
-        sinkMetadataRegion.refCount++;
+        EventLoopManagerSingleton::get()
+            ->getSharedDataRegionManager()
+            .incrementAllocatedRegionRefCount(regionId);
+        dataFlow->sinkIdsWithMetadataRegions.push_back(sinkId);
+        successfulRegistration = true;
       }
     }
     mPendingSinkRegionAllocations.erase(&pendingAlloc);
-    if (sinkMetadataRegion.refCount > 0) {
+    if (successfulRegistration) {
       LOGI("Sink metadata region allocated for endpoint (%" PRIx64 ", %" PRIx64
-           ") with refcount %" PRIu32,
-           sinkId.messageHubId, sinkId.endpointId, sinkMetadataRegion.refCount);
+           ")",
+           sinkId.messageHubId, sinkId.endpointId);
       mSinkMetadataRegions.push_back(std::move(sinkMetadataRegion));
-    } else {
-      EventLoopManagerSingleton::get()
-          ->getSharedDataRegionManager()
-          .deallocateRegion(regionId);
     }
+
+    // Decrement once here as allocate will always increment ref count even if
+    // registration fails.
+    EventLoopManagerSingleton::get()
+        ->getSharedDataRegionManager()
+        .decrementAllocatedRegionRefCount(regionId);
     return true;
   }
   return false;
 }
 
 uint32_t DataFlowManager::completeSinkRegistration(
-    message::DataFlowSinkRegistration &&registration,
+    DataFlowSinkRegistration &&registration,
     ConsumerPolicyBuilder &policyBuilder,
     const AllocatorRegion &sinkMetadataRegion, NanoappDataFlow &dataFlow) {
   auto returnStatus = toChreStatus(std::visit(
@@ -1484,7 +1499,7 @@ uint32_t DataFlowManager::completeSinkRegistration(
 
 void DataFlowManager::sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
                                                     uint32_t dataFlowId,
-                                                    message::Endpoint endpoint,
+                                                    Endpoint endpoint,
                                                     uint32_t status) {
   auto event = MakeUnique<chreDataFlowSinkConfigureInfo>();
   if (event.isNull()) {
@@ -1551,14 +1566,14 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
   mDataFlows.erase(dataFlow);
   EventLoopManagerSingleton::get()
       ->getSharedDataRegionManager()
-      .handleDataFlowStopped(regionId);
+      .decrementAllocatedRegionRefCount(regionId);
   for (auto &sink : sinksWithMetadataRegions) {
     decrementSinkMetadataRegionRefCount(sink);
   }
 }
 
 DataFlowManager::NanoappDataFlow *DataFlowManager::findNanoappDataFlow(
-    message::DataFlowId dataFlowId) {
+    DataFlowId dataFlowId) {
   if (dataFlowId.hubId != ChreMessageHubManager::kChreMessageHubId) {
     return nullptr;
   }
@@ -1605,10 +1620,10 @@ DataFlowManager::findPendingSinkRegionAllocation(Endpoint endpoint) {
 
 void DataFlowManager::decrementSinkMetadataRegionRefCount(Endpoint sinkId) {
   if (auto *region = findSinkMetadataRegion(sinkId); region) {
-    if (--region->refCount == 0) {
-      EventLoopManagerSingleton::get()
-          ->getSharedDataRegionManager()
-          .deallocateRegion(region->regionId);
+    if (EventLoopManagerSingleton::get()
+            ->getSharedDataRegionManager()
+            .decrementAllocatedRegionRefCount(region->regionId)) {
+      // Only erase the region if the region was deallocated.
       mSinkMetadataRegions.erase(region);
     }
   }

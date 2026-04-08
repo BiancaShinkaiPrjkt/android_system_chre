@@ -74,14 +74,28 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   };
 
   /**
-   * Handles when a data flow stops on a region created using this manager.
-   * This will deallocate the region if needed.
+   * Increases the reference count of a region allocated with
+   * allocateDataFlowRegionAsync() with the given ID. Regions are allocated with
+   * a reference count of 1.
+   *
+   * @param regionId The ID of the region to increase the reference count for.
    */
-  void handleDataFlowStopped(int32_t regionId);
+  void incrementAllocatedRegionRefCount(int32_t regionId);
+
+  /**
+   * Decreases the reference count of a region allocated with
+   * allocateDataFlowRegionAsync() with the given ID. This will deallocate the
+   * region if the reference count reaches zero.
+   *
+   * @param regionId The ID of the region to decrease the reference count for.
+   * @return true if the region was deallocated.
+   */
+  bool decrementAllocatedRegionRefCount(int32_t regionId);
 
   /**
    * Delivers the result of the allocation of a shared data region on behalf of
-   * a nanoapp that will be the source of a data flow in that region.
+   * a nanoapp that will be the source of a data flow in that region. This sets
+   * the reference count of the allocated region to 1.
    *
    * @param cookie The cookie returned by
    * PlatformSharedDataRegionManager::allocateDataFlowRegionAsync()

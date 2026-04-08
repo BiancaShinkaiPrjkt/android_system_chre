@@ -62,7 +62,8 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     private static final int SC = 31;  // Android 12.0
     private static final int UDC = 34; // Android 14.0
     private static final int VIC = 35; // Android 15.0
-    private static final int BAKLAVA = 36; // Android 16 (Planned)
+    private static final int BAKLAVA = 36; // Android 16
+    private static final int CINNAMON_BUN = 37; // Android 17 (Planned)
 
     private ITestDevice mDevice;
     private boolean mHasServiceFeature;
@@ -83,6 +84,7 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     private boolean mRunReliableMessageTest;
     private boolean mRunEndpointTests;
     private boolean mRunStressTests;
+    private boolean mRunDataFlowTests;
 
     @Option(name = "externalNanoAppPath",
             description = "The path to the directory which contains test nanoapps "
@@ -145,6 +147,11 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
         mRunCrossValidationWwanTest = runBaklavaTests;
 
         mRunStressTests = (mStressTestDurationSeconds != null);
+
+        boolean runCinnamonBunTests = ApiLevelUtil.isAtLeast(mDevice, CINNAMON_BUN)
+                && PropertyUtil.getFirstApiLevel(mDevice) >= CINNAMON_BUN
+                && PropertyUtil.getVendorApiLevel(mDevice) >= CINNAMON_BUN;
+        mRunDataFlowTests = runCinnamonBunTests;
 
         // Ensure Wifi is enabled for tests requiring it
         if (!getDevice().isWifiEnabled()) {
@@ -553,6 +560,11 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     @Test
     public void testContextHubEndpointEcho() throws Exception {
         if (mRunEndpointTests) runTest("GtsContextHubEndpointEchoTest");
+    }
+
+    @Test
+    public void testContextHubEndpointDataFlow() throws Exception {
+        if (mRunDataFlowTests) runTest("GtsContextHubEndpointDataFlowTest");
     }
 
     @Test

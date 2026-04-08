@@ -47,6 +47,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.InstrumentationRegistry;
 
+import com.google.android.utils.chre.ChreTestUtil;
+
 import org.junit.Assert;
 import org.junit.Assume;
 
@@ -90,6 +92,9 @@ public class ContextHubEndpointDataFlowExecutor {
     private HubEndpoint mHubEndpoint = null;
     private final TestLifecycleCallback mLifecycleCallback = new TestLifecycleCallback();
     private final TestDataFlowCallback mDataFlowCallback = new TestDataFlowCallback();
+
+    /** Whether the echo service nanoapp is loaded */
+    private boolean mIsNanoappLoaded = false;
 
     static class TestLifecycleCallback implements HubEndpointLifecycleCallback {
         private static final int TIMEOUT_SESSION_OPEN_SECONDS = 5;
@@ -306,8 +311,7 @@ public class ContextHubEndpointDataFlowExecutor {
             assertThat(endpoint).isNotNull();
             mHubEndpoint = endpoint;
         }
-
-        // TODO(b/468415989): Add nanoapp loading when ready
+        loadEchoNanoapp();
     }
 
     /** Deinitialization code that should be called in e.g. @After. */
@@ -316,8 +320,25 @@ public class ContextHubEndpointDataFlowExecutor {
             checkApiSupport((manager) -> manager.unregisterEndpoint(mHubEndpoint));
             mHubEndpoint = null;
         }
+        unloadEchoNanoapp();
+    }
 
-        // TODO(b/468415989): Add nanoapp unloading when ready
+    /** Loads the echo service nanoapp if it is not already loaded. */
+    private void loadEchoNanoapp() {
+        if (!mIsNanoappLoaded && mContextHubInfo != null && mNanoAppBinary != null) {
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNanoAppBinary);
+            mIsNanoappLoaded = true;
+        }
+    }
+
+    /** Unloads the echo service nanoapp if it is already loaded. */
+    private void unloadEchoNanoapp() {
+        if (mIsNanoappLoaded && mContextHubInfo != null && mNanoAppBinary != null) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNanoAppBinary.getNanoAppId());
+            mIsNanoappLoaded = false;
+        }
     }
 
     /**
@@ -490,6 +511,9 @@ public class ContextHubEndpointDataFlowExecutor {
                 }
             }
         }
+
+        source.close();
+        sink.close();
 
         if (overSession) {
             assertThat(session).isNotNull();

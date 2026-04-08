@@ -69,6 +69,12 @@ public class ContextHubGetTimeTestExecutor extends ContextHubGeneralTestExecutor
                 new GeneralTestNanoApp(binary, ContextHubTestConstants.TestNames.GET_TIME));
     }
 
+    public ContextHubGetTimeTestExecutor(ContextHubManager manager, ContextHubInfo info,
+            Long nanoAppId) {
+        super(manager, info,
+                new GeneralTestNanoApp(nanoAppId, ContextHubTestConstants.TestNames.GET_TIME));
+    }
+
     @Override
     protected void handleMessageFromNanoApp(long nanoAppId,
             ContextHubTestConstants.MessageType type, byte[] data) {

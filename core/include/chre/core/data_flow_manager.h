@@ -62,8 +62,8 @@ class DataFlowManager : public NonCopyable {
    * @param minElementCount The minimum element count.
    * @param maxElementCount The maximum element count.
    * @param name The name of the data flow.
-   * @param dataFlowId Pointer to a uint32_t that will contain the ID of the
-   * data flow on success.
+   * @param[out] dataFlowId Pointer to a uint32_t that will contain the ID of
+   * the data flow on success.
    *
    * @return one of chreStatus codes.
    */
@@ -145,8 +145,8 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp reserving the space.
    * @param dataFlowId The ID of the data flow.
    * @param numBytes The number of bytes to reserve.
-   * @param data A pointer to the reserved data.
-   * @param reservedBytes The actual number of bytes reserved.
+   * @param[out] data A pointer to the reserved data.
+   * @param[out] reservedBytes The actual number of bytes reserved.
    *
    * @return one of chreStatus codes.
    */
@@ -186,7 +186,7 @@ class DataFlowManager : public NonCopyable {
    * @param data The data to push.
    * @param numBytes The number of bytes to push.
    * @param allOrNothing Whether to push all or nothing.
-   * @param numberOfBytesPushed The number of bytes actually pushed.
+   * @param[out] numberOfBytesPushed The number of bytes actually pushed.
    *
    * @return one of chreStatus codes.
    */
@@ -200,7 +200,7 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp getting the size.
    * @param dataFlowId The ID of the data flow.
    * @param includeReserved Whether to include reserved space.
-   * @param size The size of the data flow.
+   * @param[out] size The size of the data flow.
    *
    * @return one of chreStatus codes.
    */
@@ -212,7 +212,7 @@ class DataFlowManager : public NonCopyable {
    *
    * @param nanoapp The nanoapp getting the capacity.
    * @param dataFlowId The ID of the data flow.
-   * @param capacity The capacity of the data flow.
+   * @param[out] capacity The capacity of the data flow.
    *
    * @return one of chreStatus codes.
    */
@@ -259,8 +259,8 @@ class DataFlowManager : public NonCopyable {
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
    * @param numRequestedBytes The number of bytes requested.
-   * @param data A pointer to the data.
-   * @param numBytes The actual number of bytes peeked.
+   * @param[out] data A pointer to the data.
+   * @param[out] numBytes The actual number of bytes peeked.
    *
    * @return one of chreStatus codes.
    */
@@ -287,7 +287,7 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp popping the data.
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
-   * @param data A pointer to the data.
+   * @param[out] data A pointer to the data.
    * @param[in,out] numBytes The number of bytes to pop.
    *
    * @return one of chreStatus codes.
@@ -314,7 +314,7 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp getting the offset.
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
-   * @param offset The offset.
+   * @param[out] offset The offset.
    *
    * @return one of chreStatus codes.
    */
@@ -327,7 +327,7 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp getting the size.
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
-   * @param size The size of the head element.
+   * @param[out] size The size of the head element.
    *
    * @return one of chreStatus codes.
    */
@@ -367,16 +367,19 @@ class DataFlowManager : public NonCopyable {
   /**
    * Handles a data flow stopped event where the nanoapp is a sink.
    *
-   * @param stopped The stopped event to handle.
+   * @param dataFlowId The data flow ID of the stopped data flow.
    */
-  void onDataFlowStopped(const message::DataFlowStopped &stopped);
+  void onDataFlowStopped(const message::DataFlowId &dataFlowId);
 
   /**
    * Handles a data flow alert event where the nanoapp is a sink.
    *
-   * @param alert The alert event to handle.
+   * @param dataFlowId The data flow ID of the alert.
+   * @param receiverEndpoints The endpoints that received the alert.
    */
-  void onDataFlowAlert(const message::DataFlowAlert &alert);
+  void onDataFlowAlert(
+      const message::DataFlowId &dataFlowId,
+      const DynamicVector<message::Endpoint> &receiverEndpoints);
 
   /**
    * Handles any cleanup for a nanoapp that is being unloaded.
@@ -445,7 +448,6 @@ class DataFlowManager : public NonCopyable {
     android::contexthub::data_flow::AllocatorRegion region;
     chre::message::Endpoint sinkId;
     int32_t regionId;
-    uint32_t refCount;
   };
 
   //! A pending sink registration with its consumer policy builder.
@@ -532,9 +534,12 @@ class DataFlowManager : public NonCopyable {
   //! The maximum number of pending sink region allocations.
   static constexpr uint32_t kMaxPendingSinkRegionAllocations = 3;
 
+  //! The size of the sink metadata region.
+  static constexpr uint32_t kSinkMetadataRegionSize = 4096;
+
   //! Builds a ConsumerPolicyBuilder from a chreDataFlowSinkPolicy.
   //! @param sinkPolicy The sink policy to build from.
-  //! @param policyBuilderOut Pointer to the ConsumerPolicyBuilder to be
+  //! @param[out] policyBuilderOut Pointer to the ConsumerPolicyBuilder to be
   //! populated.
   //! @return CHRE_STATUS_OK if successful, otherwise an error status.
   static uint32_t buildConsumerPolicy(
@@ -552,7 +557,7 @@ class DataFlowManager : public NonCopyable {
   //!
   //! @param hubId The hub ID.
   //! @param endpointId The endpoint ID.
-  //! @param eventLoopOut Pointer to a pointer to the event loop to be
+  //! @param[out] eventLoopOut Pointer to a pointer to the event loop to be
   //! populated if it is not nullptr. Will be set to nullptr if this function
   //! returns nullptr.
   //! @return The nanoapp if the hub ID is the CHRE hub ID and the nanoapp
@@ -596,7 +601,7 @@ class DataFlowManager : public NonCopyable {
   //! it.
   //! @param dataFlowId The ID of the data flow.
   //! @param nanoappInstanceId The instance ID of the nanoapp to check.
-  //! @param dataFlowOut Pointer to a pointer to the NanoappDataFlow to be
+  //! @param[out] dataFlowOut Pointer to a pointer to the NanoappDataFlow to be
   //! populated.
   //! @return CHRE_STATUS_OK if successful, otherwise an error status.
   uint32_t getNanoappDataFlow(uint32_t dataFlowId, uint16_t nanoappInstanceId,
@@ -604,6 +609,15 @@ class DataFlowManager : public NonCopyable {
 
   //! Helper function to validate sink parameters, get the data flow, and build
   //! the consumer policy and remote endpoint ID.
+  //! @param nanoapp The nanoapp requesting the sink.
+  //! @param hubId The hub ID of the sink.
+  //! @param endpointId The endpoint ID of the sink.
+  //! @param dataFlowId The ID of the data flow.
+  //! @param sinkPolicy The policy for the sink.
+  //! @param[out] dataFlowOut Pointer to a pointer to the NanoappDataFlow to be
+  //! populated.
+  //! @param[out] policyBuilderOut Pointer to the ConsumerPolicyBuilder to be
+  //! populated.
   //! @return CHRE_STATUS_OK if successful, otherwise an error status.
   uint32_t validateAndGetSinkRequest(
       Nanoapp *nanoapp, uint64_t hubId, uint64_t endpointId,
