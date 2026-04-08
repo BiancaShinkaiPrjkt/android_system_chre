@@ -2037,8 +2037,7 @@ TEST_F(MemoryAccessTest, GetQueueInfoAcquiresAndReleasesMemoryAccess) {
       __LINE__);
 }
 
-// TODO(b/493725596): Re-enable this test once the bug is fixed.
-TEST_F(QueueTest, DISABLED_ConcurrencyStressTest) {
+TEST_F(QueueTest, ConcurrencyStressTest) {
   // Initialize this before the consumer state so that the producerState is
   // valid while the consumer instances are being destroyed, as they notify the
   // producer upon destruction.
