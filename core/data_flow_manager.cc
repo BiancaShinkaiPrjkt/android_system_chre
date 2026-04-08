@@ -718,6 +718,11 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
 void DataFlowManager::onRegisterDataFlowSink(
     DataFlowSinkRegistration &&registration) {
   if (mSinks.full()) {
+    EventLoopManagerSingleton::get()
+        ->getChreMessageHubManager()
+        .getMessageHub()
+        .reportDataFlowSinkUnregistered({.dataFlowId = registration.dataFlowId,
+                                         .endpoint = registration.sinkId});
     LOG_OOM();
     return;
   }
@@ -738,12 +743,24 @@ void DataFlowManager::onRegisterDataFlowSink(
   if (registration.sessionMessage.has_value()) {
     registrationWithMessage = MakeUnique<NanoappSinkRegistrationWithMessage>();
     if (registrationWithMessage == nullptr) {
+      EventLoopManagerSingleton::get()
+          ->getChreMessageHubManager()
+          .getMessageHub()
+          .reportDataFlowSinkUnregistered(
+              {.dataFlowId = registration.dataFlowId,
+               .endpoint = registration.sinkId});
       LOG_OOM();
       return;
     }
   } else {
     registrationInfo = MakeUnique<chreDataFlowSinkInfo>();
     if (registrationInfo == nullptr) {
+      EventLoopManagerSingleton::get()
+          ->getChreMessageHubManager()
+          .getMessageHub()
+          .reportDataFlowSinkUnregistered(
+              {.dataFlowId = registration.dataFlowId,
+               .endpoint = registration.sinkId});
       LOG_OOM();
       return;
     }
@@ -885,7 +902,7 @@ void DataFlowManager::onDataFlowSinkUnregistered(
 
   UniquePtr<chreDataFlowSinkInfo> event = MakeUnique<chreDataFlowSinkInfo>();
   if (event == nullptr) {
-    LOG_OOM();
+    FATAL_ERROR_OOM();
     return;
   }
   *event = {.hubId = unregistration.endpoint.messageHubId,
@@ -903,7 +920,7 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
         it->dataFlowId == dataFlowId.id) {
       auto event = MakeUnique<chreDataFlowStoppedInfo>();
       if (event == nullptr) {
-        LOG_OOM();
+        FATAL_ERROR_OOM();
         continue;
       }
 
@@ -940,7 +957,7 @@ void DataFlowManager::onDataFlowAlert(
 
     auto event = MakeUnique<chreDataFlowNewDataAlert>();
     if (event == nullptr) {
-      LOG_OOM();
+      FATAL_ERROR_OOM();
       continue;
     }
     event->hubId = dataFlowId.hubId;
@@ -1512,7 +1529,7 @@ void DataFlowManager::sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
                                                     uint32_t status) {
   auto event = MakeUnique<chreDataFlowSinkConfigureInfo>();
   if (event.isNull()) {
-    LOG_OOM();
+    FATAL_ERROR_OOM();
     return;
   }
   event->dataFlowId = dataFlowId;
