@@ -40,14 +40,12 @@ public class GtsContextHubSimpleHelloWorldNanoAppTest extends GtsContextHubTestB
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 5;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleHelloWorldNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.HELLO_WORLD);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

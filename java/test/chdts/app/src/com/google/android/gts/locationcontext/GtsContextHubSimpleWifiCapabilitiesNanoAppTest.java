@@ -41,14 +41,12 @@ public class GtsContextHubSimpleWifiCapabilitiesNanoAppTest extends GtsContextHu
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 5;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleWifiCapabilitiesNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.WIFI_CAPABILITIES);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

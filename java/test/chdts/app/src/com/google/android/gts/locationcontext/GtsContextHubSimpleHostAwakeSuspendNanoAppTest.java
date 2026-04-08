@@ -41,14 +41,12 @@ public class GtsContextHubSimpleHostAwakeSuspendNanoAppTest extends GtsContextHu
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 5;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleHostAwakeSuspendNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.HOST_AWAKE_SUSPEND);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

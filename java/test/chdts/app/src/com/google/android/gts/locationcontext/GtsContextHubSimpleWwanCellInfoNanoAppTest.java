@@ -41,14 +41,12 @@ public class GtsContextHubSimpleWwanCellInfoNanoAppTest extends GtsContextHubTes
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 10;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleWwanCellInfoNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.WWAN_CELL_INFO);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

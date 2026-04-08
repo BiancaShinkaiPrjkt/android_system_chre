@@ -44,14 +44,12 @@ public class GtsContextHubSendMessageToHostNanoAppTest extends GtsContextHubTest
     private final ContextHubSendMessageToHostTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 15;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSendMessageToHostNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSendMessageToHostTestExecutor(
                     getContextHubManager(),
-                    getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID);
+                    getContextHubInfo());
         } else {
             mExecutor = new ContextHubSendMessageToHostTestExecutor(
                     getContextHubManager(),

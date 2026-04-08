@@ -41,14 +41,12 @@ public class GtsContextHubSimpleSendEventStressNanoAppTest extends GtsContextHub
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 10;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleSendEventStressNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.SEND_EVENT_STRESS);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

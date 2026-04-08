@@ -41,14 +41,12 @@ public class GtsContextHubSimpleBasicBleTestNanoAppTest extends GtsContextHubTes
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 5;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleBasicBleTestNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.BASIC_BLE_TEST);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

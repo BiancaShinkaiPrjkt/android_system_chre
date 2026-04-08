@@ -47,14 +47,12 @@ public class GtsContextHubSimpleBasicProximityNanoAppTest extends GtsContextHubT
 
     private static final long TIMEOUT_SECONDS = 10;
     private static final long RESTRICT_SENSORS_WAIT_MS = 500;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleBasicProximityNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.BASIC_PROXIMITY);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

@@ -46,14 +46,12 @@ public class GtsContextHubGetTimeNanoAppTest extends GtsContextHubTestBase {
 
     private final ContextHubGetTimeTestExecutor mExecutor;
     private static final long TIMEOUT_SECONDS = 10;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubGetTimeNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubGetTimeTestExecutor(
                     getContextHubManager(),
-                    getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID);
+                    getContextHubInfo());
         } else {
             mExecutor = new ContextHubGetTimeTestExecutor(
                     getContextHubManager(),

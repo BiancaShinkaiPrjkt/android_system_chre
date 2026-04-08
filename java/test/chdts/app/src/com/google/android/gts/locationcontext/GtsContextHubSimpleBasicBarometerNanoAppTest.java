@@ -47,14 +47,12 @@ public class GtsContextHubSimpleBasicBarometerNanoAppTest extends GtsContextHubT
 
     private static final long TIMEOUT_SECONDS = 5;
     private static final long RESTRICT_SENSORS_WAIT_MS = 500;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleBasicBarometerNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.BASIC_BAROMETER);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

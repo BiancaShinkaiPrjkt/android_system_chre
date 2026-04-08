@@ -41,14 +41,12 @@ public class GtsContextHubSimpleBasicSensorFlushAsyncTestNanoAppTest extends Gts
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 5;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleBasicSensorFlushAsyncTestNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.BASIC_SENSOR_FLUSH_ASYNC_TEST);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(

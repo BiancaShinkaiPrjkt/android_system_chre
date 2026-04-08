@@ -41,14 +41,12 @@ public class GtsContextHubSimpleHeapAllocStressNanoAppTest extends GtsContextHub
     private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
     private static final long TIMEOUT_SECONDS = 5;
-    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public GtsContextHubSimpleHeapAllocStressNanoAppTest() {
         if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
                     getContextHubManager(),
                     getContextHubInfo(),
-                    GENERAL_TEST_NANOAPP_ID,
                     TestNames.HEAP_ALLOC_STRESS);
         } else {
             mExecutor = new ContextHubSimpleGeneralTestExecutor(
