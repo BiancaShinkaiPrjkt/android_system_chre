@@ -17,7 +17,6 @@
 #ifndef CHRE_PLATFORM_SLPI_HOST_LINK_BASE_H_
 #define CHRE_PLATFORM_SLPI_HOST_LINK_BASE_H_
 
-#include <cstdbool>
 #include <cstddef>
 #include <cstdint>
 
