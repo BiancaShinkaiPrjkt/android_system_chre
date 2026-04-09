@@ -34,10 +34,16 @@ import android.hardware.location.NanoAppBinary;
  */
 public class ContextHubSimpleHeapAllocTestExecutor extends ContextHubGeneralTestExecutor {
     private boolean mFirstMessage = true;
+    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public ContextHubSimpleHeapAllocTestExecutor(ContextHubManager manager, ContextHubInfo info,
             NanoAppBinary binary) {
         super(manager, info, new GeneralTestNanoApp(binary,
+                ContextHubTestConstants.TestNames.SIMPLE_HEAP_ALLOC));
+    }
+
+    public ContextHubSimpleHeapAllocTestExecutor(ContextHubManager manager, ContextHubInfo info) {
+        super(manager, info, new GeneralTestNanoApp(GENERAL_TEST_NANOAPP_ID,
                 ContextHubTestConstants.TestNames.SIMPLE_HEAP_ALLOC));
     }
 
