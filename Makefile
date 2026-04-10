@@ -124,6 +124,7 @@ include $(CHRE_PREFIX)/pal/pal.mk
 include $(CHRE_PREFIX)/platform/platform.mk
 include $(CHRE_PREFIX)/util/util.mk
 include $(CHRE_PREFIX)/variant/variant.mk
+include $(CHRE_PREFIX)/build/nanopb.mk
 
 # Supported variants includes.
 ifneq ($(CHRE_TARGET_EXTENSION),)

@@ -46,7 +46,20 @@ include apps/test/chqts/build/fail_startup/fail_startup.mk
 include apps/test/chqts/build/who_am_i/who_am_i.mk
 include apps/test/chqts/build/general_test/general_test.mk
 
+# Test static nanoapps common
+include apps/test/common/chre_audio_concurrency_test/chre_audio_concurrency_test.mk
+include apps/test/common/chre_cross_validator_sensor/chre_cross_validator_sensor.mk
+include apps/test/common/chre_cross_validator_wifi/chre_cross_validator_wifi.mk
+include apps/test/common/chre_cross_validator_wwan/chre_cross_validator_wwan.mk
+include apps/test/common/chre_reliable_message_test/chre_reliable_message_test.mk
+include apps/test/common/chre_settings_test/chre_settings_test.mk
+include apps/test/common/permission_test/permission_test.mk
+include apps/test/common/ping_test/ping_test.mk
+include apps/test/common/proto/test_common_protos.mk
+
 # Makefile Includes #######################################################
 include apps/test/chqts/build/shared_include.mk
+include apps/test/common/shared_common.mk
+
 TARGET_VARIANT_HP_SRCS += $(STATIC_TEST_NANOAPP_SRCS)
 endif

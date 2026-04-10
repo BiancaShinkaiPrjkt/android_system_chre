@@ -30,6 +30,11 @@
  * sensorType for logging.
  */
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
   if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
@@ -56,3 +61,15 @@ bool nanoappStart(void) {
 void nanoappEnd(void) {
   chre::cross_validator_sensor::ManagerSingleton::deinit();
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(ChreCrossValidatorSensor, 0x476f6f6754000002,
+                         0x00000002, chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

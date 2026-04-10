@@ -47,6 +47,16 @@ UniquePtr<Nanoapp> initializeStaticNanoappGeneralTest1();
 UniquePtr<Nanoapp> initializeStaticNanoappGeneralTest2();
 UniquePtr<Nanoapp> initializeStaticNanoappWhoAmI();
 
+// Test nanoapps common
+UniquePtr<Nanoapp> initializeStaticNanoappChreAudioConcurrencyTest();
+UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorSensor();
+UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorWifi();
+UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorWwan();
+UniquePtr<Nanoapp> initializeStaticNanoappChreReliableMessageTest();
+UniquePtr<Nanoapp> initializeStaticNanoappChreSettingsTest();
+UniquePtr<Nanoapp> initializeStaticNanoappPermissionTest();
+UniquePtr<Nanoapp> initializeStaticNanoappPingTest();
+
 }  // namespace chre
 
 #endif  // CHRE_APPS_APPS_H_

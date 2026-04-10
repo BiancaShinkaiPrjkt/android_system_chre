@@ -33,7 +33,12 @@
  * prior to accepting a nanoapp request.
  */
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
 namespace {
+#else
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
 
 constexpr chre::Nanoseconds kGnssMinInterval = chre::Seconds(1);
 
@@ -135,7 +140,9 @@ void handleMessageFromHost(uint32_t senderInstanceId,
       nullptr /* errMessage */);
 }
 
+#ifndef CHRE_NANOAPP_INTERNAL
 }  // anonymous namespace
+#endif  // CHRE_NANOAPP_INTERNAL
 
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
@@ -155,3 +162,20 @@ bool nanoappStart(void) {
 }
 
 void nanoappEnd(void) {}
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+/**
+ * This nanoapp is compiled without any permissions to verify permission
+ * enforcement. See the comment at the top of this file for more details about
+ * this test.
+ */
+CHRE_STATIC_NANOAPP_INIT(PermissionTest, 0x476f6f6754000009, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL
