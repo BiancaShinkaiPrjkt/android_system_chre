@@ -42,18 +42,34 @@ constexpr uint32_t kChreAudioDataEventMaxSampleBufferSize = 200;
 chre_rpc_GeneralEventsMessage gGeneralEventsMessage;
 
 /**
+ * Helper function to construct a CHRE BLE socket disconnection event
+ * protobuf message with a successful status for a given socket ID.
+ *
+ * @param socketId The ID of the socket that was disconnected.
+ * @return Populated chre_rpc_ChreBleSocketDisconnectionEvent message.
+ */
+chre_rpc_ChreBleSocketDisconnectionEvent getSocketDisconnectionEvent(
+    uint64_t socketId) {
+  return chre_rpc_ChreBleSocketDisconnectionEvent{
+      .status = true,
+      .socketId = socketId,
+  };
+}
+
+}  // namespace
+
+/**
  * Closes the writer and invalidates the writer.
  *
  * @param T                   the RPC message type.
  * @param writer              the RPC ServerWriter.
  */
 template <typename T>
-void finishAndCloseWriter(
+void ChreApiTestService::finishAndCloseWriter(
     Optional<ChreApiTestService::ServerWriter<T>> &writer) {
   CHRE_ASSERT(writer.has_value());
 
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   writer->Finish();
   writer.reset();
 }
@@ -67,12 +83,11 @@ void finishAndCloseWriter(
  * @param message             the message to write.
  */
 template <typename T>
-void sendFinishAndCloseWriter(
+void ChreApiTestService::sendFinishAndCloseWriter(
     Optional<ChreApiTestService::ServerWriter<T>> &writer, const T &message) {
   CHRE_ASSERT(writer.has_value());
 
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   pw::Status status = writer->Write(message);
   CHRE_ASSERT(status.ok());
   finishAndCloseWriter(writer);
@@ -86,7 +101,7 @@ void sendFinishAndCloseWriter(
  * @param writer              the RPC ServerWriter.
  */
 template <typename T>
-void sendFailureAndFinishCloseWriter(
+void ChreApiTestService::sendFailureAndFinishCloseWriter(
     Optional<ChreApiTestService::ServerWriter<T>> &writer) {
   CHRE_ASSERT(writer.has_value());
 
@@ -96,7 +111,8 @@ void sendFailureAndFinishCloseWriter(
 }
 
 template <>
-void sendFailureAndFinishCloseWriter<chre_rpc_GeneralEventsMessage>(
+void ChreApiTestService::sendFailureAndFinishCloseWriter<
+    chre_rpc_GeneralEventsMessage>(
     Optional<ChreApiTestService::ServerWriter<chre_rpc_GeneralEventsMessage>>
         &writer) {
   CHRE_ASSERT(writer.has_value());
@@ -106,22 +122,11 @@ void sendFailureAndFinishCloseWriter<chre_rpc_GeneralEventsMessage>(
   sendFinishAndCloseWriter(writer, gGeneralEventsMessage);
 }
 
-chre_rpc_ChreBleSocketDisconnectionEvent getSocketDisconnectionEvent(
-    uint64_t socketId) {
-  return chre_rpc_ChreBleSocketDisconnectionEvent{
-      .status = true,
-      .socketId = socketId,
-  };
-}
-
-}  // namespace
-
 // Start ChreApiTestService RPC generated functions
 
 pw::Status ChreApiTestService::ChreBleGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreBleGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -129,8 +134,7 @@ pw::Status ChreApiTestService::ChreBleGetCapabilities(
 
 pw::Status ChreApiTestService::ChreBleGetFilterCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreBleGetFilterCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -138,8 +142,7 @@ pw::Status ChreApiTestService::ChreBleGetFilterCapabilities(
 
 pw::Status ChreApiTestService::ChreWifiGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreWifiGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -147,8 +150,7 @@ pw::Status ChreApiTestService::ChreWifiGetCapabilities(
 
 pw::Status ChreApiTestService::ChreGnssGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGnssGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -157,8 +159,7 @@ pw::Status ChreApiTestService::ChreGnssGetCapabilities(
 pw::Status ChreApiTestService::ChreWifiConfigureScanMonitorAsync(
     const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreWifiConfigureScanMonitorAsync(request,
                                                                response)
              ? pw::OkStatus()
@@ -167,8 +168,7 @@ pw::Status ChreApiTestService::ChreWifiConfigureScanMonitorAsync(
 
 pw::Status ChreApiTestService::ChreWwanGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreWwanGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -177,8 +177,7 @@ pw::Status ChreApiTestService::ChreWwanGetCapabilities(
 pw::Status ChreApiTestService::ChreSensorFindDefault(
     const chre_rpc_ChreSensorFindDefaultInput &request,
     chre_rpc_ChreSensorFindDefaultOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreSensorFindDefault(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -187,8 +186,7 @@ pw::Status ChreApiTestService::ChreSensorFindDefault(
 pw::Status ChreApiTestService::ChreGetSensorInfo(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreGetSensorInfoOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGetSensorInfo(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -197,8 +195,7 @@ pw::Status ChreApiTestService::ChreGetSensorInfo(
 pw::Status ChreApiTestService::ChreGetSensorSamplingStatus(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreGetSensorSamplingStatusOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGetSensorSamplingStatus(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -207,8 +204,7 @@ pw::Status ChreApiTestService::ChreGetSensorSamplingStatus(
 pw::Status ChreApiTestService::ChreSensorConfigure(
     const chre_rpc_ChreSensorConfigureInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreSensorConfigure(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -217,8 +213,7 @@ pw::Status ChreApiTestService::ChreSensorConfigure(
 pw::Status ChreApiTestService::ChreSensorConfigureModeOnly(
     const chre_rpc_ChreSensorConfigureModeOnlyInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreSensorConfigureModeOnly(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -227,8 +222,7 @@ pw::Status ChreApiTestService::ChreSensorConfigureModeOnly(
 pw::Status ChreApiTestService::ChreAudioGetSource(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreAudioGetSourceOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreAudioGetSource(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -237,8 +231,7 @@ pw::Status ChreApiTestService::ChreAudioGetSource(
 pw::Status ChreApiTestService::ChreAudioConfigureSource(
     const chre_rpc_ChreAudioConfigureSourceInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreAudioConfigureSource(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -247,8 +240,7 @@ pw::Status ChreApiTestService::ChreAudioConfigureSource(
 pw::Status ChreApiTestService::ChreAudioGetStatus(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreAudioGetStatusOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreAudioGetStatus(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -257,8 +249,7 @@ pw::Status ChreApiTestService::ChreAudioGetStatus(
 pw::Status ChreApiTestService::ChreConfigureHostEndpointNotifications(
     const chre_rpc_ChreConfigureHostEndpointNotificationsInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreConfigureHostEndpointNotifications(request,
                                                                     response)
              ? pw::OkStatus()
@@ -268,8 +259,7 @@ pw::Status ChreApiTestService::ChreConfigureHostEndpointNotifications(
 pw::Status ChreApiTestService::ChreGetHostEndpointInfo(
     const chre_rpc_ChreGetHostEndpointInfoInput &request,
     chre_rpc_ChreGetHostEndpointInfoOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGetHostEndpointInfo(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -278,8 +268,7 @@ pw::Status ChreApiTestService::ChreGetHostEndpointInfo(
 pw::Status ChreApiTestService::ChreBleSocketSend(
     const chre_rpc_ChreBleSocketPacket &request,
     chre_rpc_ChreBleSocketSendStatus &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreBleSocketSend(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -293,8 +282,7 @@ void ChreApiTestService::ChreBleStartScanSync(
     const chre_rpc_ChreBleStartScanAsyncInput &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleStartScanSync: a sync message already exists");
     return;
@@ -318,8 +306,7 @@ void ChreApiTestService::ChreBleStartScanSyncV1_9(
     const chre_rpc_ChreBleStartScanAsyncInputV1_9 &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleStartScanSyncV1_9: a sync message already exists");
     return;
@@ -343,8 +330,7 @@ void ChreApiTestService::ChreBleStopScanSync(
     const google_protobuf_Empty &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleStopScanSync: a sync message already exists");
     return;
@@ -368,8 +354,7 @@ void ChreApiTestService::ChreBleStopScanSyncV1_9(
     const google_protobuf_Empty &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleStopScanSyncV1_9: a sync message already exists");
     return;
@@ -393,8 +378,7 @@ void ChreApiTestService::ChreBleReadRssiSync(
     const chre_rpc_ChreBleReadRssiRequest &request,
     ServerWriter<chre_rpc_ChreBleReadRssiEvent> &writer) {
   if (mRssiWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleReadRssiSync: a sync message already exits");
     return;
@@ -416,8 +400,7 @@ void ChreApiTestService::ChreBleSocketOpenedSync(
     const google_protobuf_Empty &,
     ServerWriter<chre_rpc_ChreBleSocketConnectionEvent> &writer) {
   if (mSocketOpenedWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleSocketOpenedSync: a sync message already exits");
     return;
@@ -436,8 +419,7 @@ void ChreApiTestService::ChreBleSocketReceiveSync(
     const google_protobuf_Empty &,
     ServerWriter<chre_rpc_ChreBleSocketPacketEvent> &writer) {
   if (mSocketReceiveWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleSocketReceiveSync: a sync message already exits");
     return;
@@ -458,8 +440,7 @@ void ChreApiTestService::ChreBleSocketClosedSync(
     const google_protobuf_Empty &,
     ServerWriter<chre_rpc_ChreBleSocketDisconnectionEvent> &writer) {
   if (mSocketClosedWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     LOGE("ChreBleSocketClosedSync: a sync message already exits");
     return;
@@ -492,16 +473,14 @@ void ChreApiTestService::GatherEvents(
     ServerWriter<chre_rpc_GeneralEventsMessage> &writer) {
   if (mEventWriter.has_value()) {
     LOGE("GatherEvents: an event gathering call already exists");
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     return;
   }
 
   if (request.eventTypes_count == 0) {
     LOGE("GatherEvents: request.eventTypes_count == 0");
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     return;
   }
@@ -510,8 +489,7 @@ void ChreApiTestService::GatherEvents(
     if (request.eventTypes[i] < std::numeric_limits<uint16_t>::min() ||
         request.eventTypes[i] > std::numeric_limits<uint16_t>::max()) {
       LOGE("GatherEvents: invalid request.eventTypes at index: %" PRIu32, i);
-      ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-          CHRE_MESSAGE_PERMISSION_NONE);
+      mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
       writer.Finish();
       return;
     }
@@ -749,8 +727,7 @@ bool ChreApiTestService::sendGeneralEventToHost(
 
 void ChreApiTestService::sendPartialGeneralEventToHost(
     const chre_rpc_GeneralEventsMessage &message) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   pw::Status status = mEventWriter->Write(message);
   CHRE_ASSERT(status.ok());
 }

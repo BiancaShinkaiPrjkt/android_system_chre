@@ -29,6 +29,8 @@
 
 using ::chre::Optional;
 
+class ChreApiTestManager;
+
 /**
  * Contains signature-generated RPC functions for the ChreApiTest service.
  */
@@ -36,6 +38,8 @@ class ChreApiTestService final
     : public chre::rpc::pw_rpc::nanopb::ChreApiTestService::Service<
           ChreApiTestService> {
  public:
+  explicit ChreApiTestService(ChreApiTestManager &manager)
+      : mManager(manager) {}
   /**
    * Returns the BLE capabilities.
    */
@@ -270,6 +274,18 @@ class ChreApiTestService final
       const chreBleSocketDisconnectionEvent *data);
 
  private:
+  template <typename T>
+  void finishAndCloseWriter(
+      Optional<ChreApiTestService::ServerWriter<T>> &writer);
+
+  template <typename T>
+  void sendFinishAndCloseWriter(
+      Optional<ChreApiTestService::ServerWriter<T>> &writer, const T &message);
+
+  template <typename T>
+  void sendFailureAndFinishCloseWriter(
+      Optional<ChreApiTestService::ServerWriter<T>> &writer);
+
   /**
    * Sets the synchronous timer for the active sync message. Sends a failure
    * message and closes the writer if unsuccessful.
@@ -524,6 +540,12 @@ class ChreApiTestService final
   uint32_t mEventTypeCount;
   uint32_t mEventExpectedCount;
   uint32_t mEventSentCount;
+
+  /**
+   * Reference to the parent manager instance. This reference must remain
+   * valid throughout the lifetime of this service object.
+   */
+  ChreApiTestManager &mManager;
 };
 
 /**
@@ -531,6 +553,12 @@ class ChreApiTestService final
  */
 class ChreApiTestManager {
  public:
+  /**
+   * Initializes the mChreApiTestService member with a reference to this
+   * manager instance, ensuring RPC callbacks interact with the correct server.
+   */
+  ChreApiTestManager() : mChreApiTestService(*this) {}
+
   /**
    * Allows the manager to do any init necessary as part of nanoappStart.
    */
@@ -566,6 +594,12 @@ class ChreApiTestManager {
   ChreApiTestService mChreApiTestService;
 };
 
-typedef chre::Singleton<ChreApiTestManager> ChreApiTestManagerSingleton;
+class ChreApiTestManagerApp1 : public ChreApiTestManager {};
+typedef chre::Singleton<ChreApiTestManagerApp1> ChreApiTestManagerSingleton;
+
+#ifdef CHRE_NANOAPP_INTERNAL
+class ChreApiTestManagerApp2 : public ChreApiTestManager {};
+typedef chre::Singleton<ChreApiTestManagerApp2> ChreApiTest2ManagerSingleton;
+#endif  // CHRE_NANOAPP_INTERNAL
 
 #endif  // CHRE_API_TEST_MANAGER_H_
