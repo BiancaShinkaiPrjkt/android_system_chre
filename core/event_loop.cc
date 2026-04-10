@@ -605,20 +605,23 @@ uint16_t EventLoop::getNextNanoappInstanceId() {
   return instanceId;
 }
 
+uint16_t EventLoop::getEventLatencyMs(const Event *event) const {
+  uint32_t now = Event::getTimeMillis();
+  static_assert(
+      std::is_same<decltype(event->receivedTimeMillis), const uint16_t>::value);
+
+  if (now < event->receivedTimeMillis) {
+    now += UINT16_MAX + 1;
+  }
+  return static_cast<uint16_t>(now - event->receivedTimeMillis);
+}
+
 void EventLoop::deliverNextEvent(const UniquePtr<Nanoapp> &app, Event *event) {
   constexpr Seconds kLatencyThreshold = Seconds(1);
   constexpr Seconds kThrottleInterval(1);
   constexpr uint16_t kThrottleCount = 10;
 
-  // Handle time rollover. If Event ever changes the type used to store the
-  // received time, this will need to be updated.
-  uint32_t now = Event::getTimeMillis();
-  static_assert(
-      std::is_same<decltype(event->receivedTimeMillis), const uint16_t>::value);
-  if (now < event->receivedTimeMillis) {
-    now += UINT16_MAX + 1;
-  }
-  Milliseconds latency(now - event->receivedTimeMillis);
+  Milliseconds latency(getEventLatencyMs(event));
 
   if (latency >= kLatencyThreshold) {
     CHRE_THROTTLE(LOGW("Delayed event 0x%" PRIx16 " from instanceId %" PRIu16
@@ -643,6 +646,11 @@ void EventLoop::distributeEvent(Event *event) {
 #endif  // CHRE_PLATFORM_EVENT_LOOP_ENABLED
 
 bool EventLoop::distributeEventCommon(Event *event) {
+  uint16_t latencyMs = getEventLatencyMs(event);
+  if (latencyMs > mMaxQueueDelayMs) {
+    mMaxQueueDelayMs = latencyMs;
+  }
+
   bool eventDelivered = false;
   if (event->targetInstanceId == kBroadcastInstanceId) {
     for (const UniquePtr<Nanoapp> &app : mNanoapps) {

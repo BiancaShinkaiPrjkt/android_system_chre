@@ -454,6 +454,10 @@ class EventLoop : public NonCopyable {
     return mNumDroppedLowPriEvents;
   }
 
+  inline uint16_t getMaxQueueDelayMs() const {
+    return mMaxQueueDelayMs;
+  }
+
   /**
    * Loads a list of static nanoapps specified by the caller.
    *
@@ -538,6 +542,9 @@ class EventLoop : public NonCopyable {
   //! The number of events dropped due to capacity limits
   uint32_t mNumDroppedLowPriEvents = 0;
 
+  //! The maximum delay experienced by an event in the queue
+  uint16_t mMaxQueueDelayMs = 0;
+
   //! The timer used to cycle nanoapp wakeup buckets.
   TimerHandle mCycleWakeupBucketsHandle = CHRE_TIMER_INVALID;
 
@@ -574,6 +581,14 @@ class EventLoop : public NonCopyable {
    * @return true if there are no space for a new high priority event.
    */
   bool hasNoSpaceForHighPriorityEvent();
+
+  /**
+   * Calculates the time elapsed since the event was created in milliseconds.
+   *
+   * @param event The event to inspect.
+   * @return The latency in milliseconds, corrected for 16-bit timer rollover.
+   */
+  uint16_t getEventLatencyMs(const Event *event) const;
 
   /**
    * Delivers the next event pending to the Nanoapp.
