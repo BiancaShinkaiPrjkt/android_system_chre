@@ -751,6 +751,38 @@ TEST_F(MessageHubManagerTest, ActiveSessionHostEndpointGone) {
   EXPECT_EQ(mHostHub->checkSessionOpen(sessionId), pw::Status::NotFound());
 }
 
+TEST_F(MessageHubManagerTest, GetSessionEmbeddedEndpoint) {
+  // Verifies that the embedded endpoint of a valid session can be retrieved.
+  setupDefaultHubs();
+  auto range = *mHostHub->reserveSessionIdRange(1);
+  uint16_t sessionId = range.first;
+
+  // Explicitly open a session with kEndpoint2_1Info so the expected result is
+  // clear.
+  ASSERT_TRUE(mHostHub
+                  ->openSession(kEndpoint1_1Info.id, kEndpoint2_1Info.id,
+                                sessionId, {}, /*hostInitiated=*/true)
+                  .ok());
+  ASSERT_TRUE(mManager->getHostHub(kHub1Id)
+                  ->ackSession(sessionId,
+                               /*hostAcked=*/false)
+                  .ok());
+
+  auto result = mHostHub->getSessionEmbeddedEndpoint(sessionId);
+  ASSERT_TRUE(result.ok());
+  EXPECT_EQ(result->id, kEndpoint2_1Info.id.id);
+  EXPECT_EQ(result->hubId, kEndpoint2_1Info.id.hubId);
+}
+
+TEST_F(MessageHubManagerTest, GetSessionEmbeddedEndpointUnknownSession) {
+  // Verifies that retrieving the embedded endpoint for an unknown session
+  // fails.
+  setupDefaultHubs();
+
+  auto result = mHostHub->getSessionEmbeddedEndpoint(12345);
+  EXPECT_EQ(result.status(), pw::Status::NotFound());
+}
+
 TEST_F(MessageHubManagerTest, HandleMessage) {
   auto sessionId = setupDefaultHubsAndSession();
 
