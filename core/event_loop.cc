@@ -370,31 +370,6 @@ bool EventLoop::distributeEventSyncInternal(Event *event,
   return success;
 }
 
-// TODO(b/435246073): Remove once migrated to new EventLoopManager APIs
-void EventLoop::postEventOrDie(uint16_t eventType, void *eventData,
-                               chreEventCompleteFunction *freeCallback,
-                               uint16_t targetInstanceId,
-                               uint16_t targetGroupMask) {
-  EventLoopManagerSingleton::get()->postEventOrDie(
-      eventType, eventData, freeCallback, targetInstanceId, targetGroupMask);
-}
-
-bool EventLoop::postSystemEvent(uint16_t eventType, void *eventData,
-                                SystemEventCallbackFunction *callback,
-                                void *extraData) {
-  return EventLoopManagerSingleton::get()->postSystemEvent(eventType, eventData,
-                                                           callback, extraData);
-}
-
-bool EventLoop::postLowPriorityEventOrFree(
-    uint16_t eventType, void *eventData,
-    chreEventCompleteFunction *freeCallback, uint16_t senderInstanceId,
-    uint16_t targetInstanceId, uint16_t targetGroupMask) {
-  return EventLoopManagerSingleton::get()->postLowPriorityEventOrFree(
-      eventType, eventData, freeCallback, senderInstanceId, targetInstanceId,
-      targetGroupMask);
-}
-
 bool EventLoop::postEvent(Event *event, bool isLowPriority) {
   if (!mRunning) {
     return false;

@@ -706,7 +706,7 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
   event->size = foundDataFlow->properties.dataFlowSize;
   event->sinkDomains = foundDataFlow->properties.sinkDomains;
   event->permissions = foundDataFlow->properties.sinkPermissions;
-  EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+  EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_DATA_FLOW_CREATED, event.release(), freeEventDataCallback,
       foundDataFlow->nanoappInstanceId);
 
@@ -866,7 +866,7 @@ void DataFlowManager::onRegisterDataFlowSink(
         },
         eventLoop);
   } else {
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         CHRE_EVENT_DATA_FLOW_SINK_CREATED, registrationInfo.release(),
         freeEventDataCallback, instanceId);
   }
@@ -909,7 +909,7 @@ void DataFlowManager::onDataFlowSinkUnregistered(
             .endpointId = unregistration.endpoint.endpointId,
             .dataFlowId = unregistration.dataFlowId.id};
 
-  EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+  EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_DATA_FLOW_SINK_STOPPED, event.release(), freeEventDataCallback,
       nanoappDataFlow->nanoappInstanceId);
 }
@@ -926,7 +926,7 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
 
       event->hubId = it->sourceHubId;
       event->dataFlowId = it->dataFlowId;
-      EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+      EventLoopManagerSingleton::get()->postEventOrDie(
           CHRE_EVENT_DATA_FLOW_STOPPED, event.release(), freeEventDataCallback,
           it->nanoappInstanceId);
       it = mSinks.erase(it);
@@ -963,7 +963,7 @@ void DataFlowManager::onDataFlowAlert(
     event->hubId = dataFlowId.hubId;
     event->dataFlowId = dataFlowId.id;
 
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         CHRE_EVENT_DATA_FLOW_ALERT, event.release(), freeEventDataCallback,
         instanceId);
   }

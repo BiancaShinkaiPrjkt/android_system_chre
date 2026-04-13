@@ -132,7 +132,7 @@ class ChreUnitTest : public ::testing::Test {
         &chre::EventLoopManagerSingleton::get()->getEventLoop());             \
     chre::EventLoopManagerSingleton::get()->getEventLoop().startNanoapp(      \
         std::move(nanoapp));                                                  \
-    chre::EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(    \
+    chre::EventLoopManagerSingleton::get()->postEventOrDie(    \
         lbs::contexthub::ChreUnitTest::kStartNanoappTestEventType, nullptr,   \
         chre::freeEventDataCallback, 1);                                      \
     chre::EventLoopManagerSingleton::get()->getEventLoop().run();             \

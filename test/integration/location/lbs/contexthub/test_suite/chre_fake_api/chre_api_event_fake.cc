@@ -197,7 +197,7 @@ bool ChreApiEventFunctionsImpl::SendEvent(
     LOGW("Rejecting event from app instance %" PRIu32 " because it's stopping",
          nanoapp->getInstanceId());
   } else {
-    success = eventLoop.postLowPriorityEventOrFree(
+    success = EventLoopManagerSingleton::get()->postLowPriorityEventOrFree(
         eventType, eventData, freeCallback, nanoapp->getInstanceId(),
         targetInstanceId);
   }
