@@ -45,7 +45,6 @@ include apps/test/chqts/build/echo_message/echo_message.mk
 include apps/test/chqts/build/fail_startup/fail_startup.mk
 include apps/test/chqts/build/who_am_i/who_am_i.mk
 include apps/test/chqts/build/general_test/general_test.mk
-include apps/test/chqts/build/general_test2/general_test2.mk
 
 # Makefile Includes #######################################################
 include apps/test/chqts/build/shared_include.mk
