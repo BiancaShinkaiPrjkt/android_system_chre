@@ -145,6 +145,15 @@ pw::Status ChreApiTestService::ChreWifiGetCapabilities(
              : pw::Status::InvalidArgument();
 }
 
+pw::Status ChreApiTestService::ChreGnssGetCapabilities(
+    const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
+  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
+      CHRE_MESSAGE_PERMISSION_NONE);
+  return validateInputAndCallChreGnssGetCapabilities(request, response)
+             ? pw::OkStatus()
+             : pw::Status::InvalidArgument();
+}
+
 pw::Status ChreApiTestService::ChreWifiConfigureScanMonitorAsync(
     const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
     chre_rpc_Status &response) {

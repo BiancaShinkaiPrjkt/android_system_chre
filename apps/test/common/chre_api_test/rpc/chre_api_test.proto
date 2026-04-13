@@ -18,6 +18,9 @@ service ChreApiTestService {
   // Returns the WiFi capabilities.
   rpc ChreWifiGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
 
+  // Returns the GNSS capabilities.
+  rpc ChreGnssGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
+
   // Returns the WWAN capabilities.
   rpc ChreWwanGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
 

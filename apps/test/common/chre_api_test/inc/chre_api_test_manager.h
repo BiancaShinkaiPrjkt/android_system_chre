@@ -55,6 +55,12 @@ class ChreApiTestService final
                                      chre_rpc_Capabilities &response);
 
   /**
+   * Returns the GNSS capabilities.
+   */
+  pw::Status ChreGnssGetCapabilities(const google_protobuf_Empty &request,
+                                     chre_rpc_Capabilities &response);
+
+  /**
    * Configures WiFi scan monitoring.
    */
   pw::Status ChreWifiConfigureScanMonitorAsync(
@@ -289,6 +295,9 @@ class ChreApiTestService final
       const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
 
   bool validateInputAndCallChreWifiGetCapabilities(
+      const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
+
+  bool validateInputAndCallChreGnssGetCapabilities(
       const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
 
   bool validateInputAndCallChreWifiConfigureScanMonitorAsync(

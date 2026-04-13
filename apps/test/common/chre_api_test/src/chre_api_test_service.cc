@@ -16,6 +16,7 @@
 
 #include "chre_api_test_manager.h"
 
+#include <chre/gnss.h>
 #include "chre/util/nanoapp/ble.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/nanoapp/string.h"
@@ -57,6 +58,15 @@ bool ChreApiTestService::validateInputAndCallChreWifiGetCapabilities(
     chre_rpc_Capabilities &response) {
   response.capabilities = chreWifiGetCapabilities();
   LOGD("ChreWifiGetCapabilities: capabilities: %" PRIu32,
+       response.capabilities);
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreGnssGetCapabilities(
+    const google_protobuf_Empty & /* request */,
+    chre_rpc_Capabilities &response) {
+  response.capabilities = chreGnssGetCapabilities();
+  LOGD("ChreGnssGetCapabilities: capabilities: %" PRIu32,
        response.capabilities);
   return true;
 }
