@@ -286,6 +286,14 @@ bool PlatformSensorManager::configureSensor(Sensor &sensor,
   return success;
 }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+bool PlatformSensorManager::configureSensorAsync(
+    Sensor & /* sensor */, const SensorRequest & /* request */,
+    uint32_t * /* configureRequestId */) {
+  return false;
+}
+#endif
+
 bool PlatformSensorManager::configureBiasEvents(const Sensor & /*sensor*/,
                                                 bool /*enable*/,
                                                 uint64_t /*latencyNs*/) {
@@ -325,6 +333,10 @@ void PlatformSensorManager::releaseSensorDataEvent(void *data) {
 
 void PlatformSensorManager::releaseBiasEvent(void *data) {
   chre::memoryFree(data);
+}
+
+uint32_t PlatformSensorManager::getCapabilities() {
+  return CHRE_SENSOR_CAPABILITIES_NONE;
 }
 
 void PlatformSensorManagerBase::fillAccelerometerEvent(

@@ -99,6 +99,7 @@ enum class SystemCallbackType : uint16_t {
   DataFlowAlertEvent,
   DataFlowSinkRegisteredWithMessageEvent,
   SharedDataRegionInvalidated,
+  SensorConfigureComplete,
 };
 
 //! Deferred/delayed callbacks use the event subsystem but are invariably sent

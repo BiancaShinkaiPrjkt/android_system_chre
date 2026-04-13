@@ -598,6 +598,25 @@ bool chreSensorFlushAsync(uint32_t sensorHandle, const void *cookie) {
 }
 #endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+WEAK_SYMBOL
+bool chreSensorConfigureAsync(uint32_t sensorHandle,
+                              enum chreSensorConfigureMode mode,
+                              uint64_t interval, uint64_t latency,
+                              const void *cookie) {
+  // TODO(b/515104406): Use chreSendEvent to perform fallback.
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorConfigureAsync);
+  return (fptr != nullptr) ? fptr(sensorHandle, mode, interval, latency, cookie)
+                           : false;
+}
+
+WEAK_SYMBOL
+uint32_t chreSensorGetCapabilities() {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorGetCapabilities);
+  return (fptr != nullptr) ? fptr() : CHRE_SENSOR_CAPABILITIES_NONE;
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+
 #if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 WEAK_SYMBOL
 void chreConfigureDebugDumpEvent(bool enable) {

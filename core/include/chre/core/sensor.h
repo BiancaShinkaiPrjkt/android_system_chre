@@ -22,9 +22,29 @@
 #include "chre/core/timer_pool.h"
 #include "chre/platform/atomic.h"
 #include "chre/platform/platform_sensor.h"
+#include "chre/util/dynamic_vector.h"
 #include "chre/util/optional.h"
 
 namespace chre {
+
+/**
+ * Specifies the intent of a sensor request modification.
+ */
+enum class SensorRequestAction : uint8_t {
+  Add = 0,
+  Update,
+  Remove,
+};
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+/**
+ * Specifies the processing state of an asynchronous sensor request.
+ */
+enum class SensorAsyncRequestState : uint8_t {
+  Pending = 0,
+  InFlight,
+};
+#endif
 
 /**
  * Represents a sensor in the system that is exposed to nanoapps in CHRE.
@@ -240,6 +260,94 @@ class Sensor : public PlatformSensor {
     mLastSampleTimestamp = timestamp;
   }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  /**
+   * A wrapper for a SensorRequest that also contains a cookie, state, and
+   * intent.
+   */
+  struct SensorRequestWithCookie {
+    SensorRequestWithCookie(SensorRequest requestInput, const void *cookieInput)
+        : request(requestInput),
+          cookie(cookieInput),
+          state(SensorAsyncRequestState::Pending),
+          action(SensorRequestAction::Add) {}
+
+    //! The requested parameters for this modification.
+    SensorRequest request;
+    //! An opaque cookie provided by the nanoapp.
+    const void *cookie;
+    //! The processing state of this request.
+    SensorAsyncRequestState state;
+    //! The sensor's previous aggregated maximal request before this
+    //! modification.
+    Optional<SensorRequest> prevSensorMaximalRequest;
+    //! The nanoapp's previous request before this modification (used for update
+    //! rollbacks).
+    Optional<SensorRequest> prevNanoappRequest;
+    //! The intent of this modification.
+    SensorRequestAction action;
+  };
+
+  /**
+   * Marks the front pending request as in-flight.
+   *
+   * @param prevRequest The previous sensor request to roll back if needed.
+   * @param action The action intent of this request.
+   * @param prevNanoappRequest The previous nanoapp request if this is an
+   * update.
+   */
+  void markNextRequestInFlight(
+      const SensorRequest &prevRequest, SensorRequestAction action,
+      const Optional<SensorRequest> &prevNanoappRequest =
+          Optional<SensorRequest>());
+
+  /**
+   * @return A pointer to the in-flight request, or nullptr if there is none.
+   */
+  const SensorRequestWithCookie *getInFlightRequest() const {
+    return (!mPendingSensorRequests.empty() &&
+            mPendingSensorRequests.front().state ==
+                SensorAsyncRequestState::InFlight)
+               ? &mPendingSensorRequests.front()
+               : nullptr;
+  }
+
+  /**
+   * @return true if there is an in-flight asynchronous configuration request.
+   */
+  bool isRequestInFlight() const {
+    return !mPendingSensorRequests.empty() &&
+           mPendingSensorRequests.front().state ==
+               SensorAsyncRequestState::InFlight;
+  }
+
+  bool addSensorRequest(SensorRequest request, const void *cookie) {
+    if (!mPendingSensorRequests.emplace_back(std::move(request), cookie)) {
+      LOG_OOM();
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * @return true if there are pending asynchronous sensor requests in the
+   * queue.
+   */
+  bool hasPendingRequests() const {
+    return !mPendingSensorRequests.empty();
+  }
+
+  /**
+   * @return The next pending request.
+   */
+  SensorRequestWithCookie getNextPendingRequest();
+
+  /**
+   * Pops the next pending request from the queue.
+   */
+  void popNextPendingRequest();
+#endif
+
  private:
   size_t getLastEventSize() {
     return SensorTypeHelpers::getLastEventSize(getSensorType());
@@ -275,6 +383,11 @@ class Sensor : public PlatformSensor {
 
   //! The timestamp of the last sample received.
   uint64_t mLastSampleTimestamp = 0;
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  //! A queue of sensor requests that are awaiting to be applied asynchronously.
+  DynamicVector<SensorRequestWithCookie> mPendingSensorRequests;
+#endif
 };
 
 }  // namespace chre

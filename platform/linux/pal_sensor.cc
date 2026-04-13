@@ -228,6 +228,25 @@ void chrePalSensorApiReleaseBiasEvent(void *bias) {
   chre::memoryFree(bias);
 }
 
+bool chrePalSensorApiConfigureSensorAsync(uint32_t sensorInfoIndex,
+                                          enum chreSensorConfigureMode mode,
+                                          uint64_t intervalNs,
+                                          uint64_t latencyNs,
+                                          uint32_t *configureRequestId) {
+  UNUSED_VAR(sensorInfoIndex);
+  UNUSED_VAR(mode);
+  UNUSED_VAR(intervalNs);
+  UNUSED_VAR(latencyNs);
+  if (configureRequestId != nullptr) {
+    *configureRequestId = CHRE_PAL_SENSOR_CONFIGURE_UNSUPPORTED_REQUEST_ID;
+  }
+  return false;
+}
+
+uint32_t chrePalSensorApiGetCapabilities() {
+  return CHRE_SENSOR_CAPABILITIES_NONE;
+}
+
 }  // namespace
 
 bool chrePalSensorIsEnabled(uint32_t sensorHandle) {
@@ -258,6 +277,8 @@ const chrePalSensorApi *chrePalSensorGetApi(uint32_t requestedApiVersion) {
       .releaseSensorDataEvent = chrePalSensorApiReleaseSensorDataEvent,
       .releaseSamplingStatusEvent = chrePalSensorApiReleaseSamplingStatusEvent,
       .releaseBiasEvent = chrePalSensorApiReleaseBiasEvent,
+      .configureSensorAsync = chrePalSensorApiConfigureSensorAsync,
+      .getCapabilities = chrePalSensorApiGetCapabilities,
 
   };
 

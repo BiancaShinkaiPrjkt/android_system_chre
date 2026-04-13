@@ -131,4 +131,28 @@ void Sensor::setSamplingStatus(const struct chreSensorSamplingStatus &status) {
   mSamplingStatus = status;
 }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+void Sensor::markNextRequestInFlight(
+    const SensorRequest &prevRequest, SensorRequestAction action,
+    const Optional<SensorRequest> &prevNanoappRequest) {
+  CHRE_ASSERT(!mPendingSensorRequests.empty());
+  CHRE_ASSERT(mPendingSensorRequests.front().state ==
+              SensorAsyncRequestState::Pending);
+  mPendingSensorRequests.front().state = SensorAsyncRequestState::InFlight;
+  mPendingSensorRequests.front().prevSensorMaximalRequest = prevRequest;
+  mPendingSensorRequests.front().action = action;
+  mPendingSensorRequests.front().prevNanoappRequest = prevNanoappRequest;
+}
+
+Sensor::SensorRequestWithCookie Sensor::getNextPendingRequest() {
+  CHRE_ASSERT(!mPendingSensorRequests.empty());
+  return mPendingSensorRequests.front();
+}
+
+void Sensor::popNextPendingRequest() {
+  CHRE_ASSERT(!mPendingSensorRequests.empty());
+  mPendingSensorRequests.erase(0);
+}
+#endif
+
 }  // namespace chre

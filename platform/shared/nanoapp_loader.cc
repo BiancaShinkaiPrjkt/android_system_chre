@@ -296,6 +296,8 @@ const ExportedData kExportedData[] = {
     ADD_EXPORTED_C_SYMBOL(chreSensorFindDefault),
     ADD_EXPORTED_C_SYMBOL(chreSensorFlushAsync),
     ADD_EXPORTED_C_SYMBOL(chreSensorGetThreeAxisBias),
+    ADD_EXPORTED_C_SYMBOL(chreSensorConfigureAsync),
+    ADD_EXPORTED_C_SYMBOL(chreSensorGetCapabilities),
     ADD_EXPORTED_C_SYMBOL(chreTimerCancel),
     ADD_EXPORTED_C_SYMBOL(chreTimerSet),
     ADD_EXPORTED_C_SYMBOL(chreUserSettingConfigureEvents),
