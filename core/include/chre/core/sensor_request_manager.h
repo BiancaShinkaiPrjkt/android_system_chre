@@ -584,6 +584,26 @@ class SensorRequestManager : public NonCopyable {
                                const SensorRequest &prevSensorRequest);
 
   /**
+   * Handles the successful removal of a sensor request for a nanoapp.
+   *
+   * @param nanoapp The nanoapp whose request was removed.
+   * @param sensor The sensor from which the request was removed.
+   * @param sensorHandle The handle of the sensor.
+   */
+  void onSensorRequestRemoveSuccess(Nanoapp *nanoapp, Sensor &sensor,
+                                    uint32_t sensorHandle);
+
+  /**
+   * Handles the successful addition of a sensor request for a nanoapp.
+   *
+   * @param nanoapp The nanoapp that added the request.
+   * @param sensor The sensor to which the request was added.
+   * @param request The sensor request that was added.
+   */
+  void onSensorRequestAddSuccess(Nanoapp *nanoapp, Sensor &sensor,
+                                 const SensorRequest &request);
+
+  /**
    * @param nanoappInstanceId The instance ID of the nanoapp to check.
    * @param sensorType The sensor type.
    *

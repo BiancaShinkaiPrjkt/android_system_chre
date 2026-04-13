@@ -181,6 +181,52 @@ bool SensorRequestManager::getSensorHandle(uint8_t sensorType,
   return sensorHandleIsValid;
 }
 
+void SensorRequestManager::onSensorRequestRemoveSuccess(Nanoapp *nanoapp,
+                                                        Sensor &sensor,
+                                                        uint32_t sensorHandle) {
+  cancelFlushRequests(sensorHandle, nanoapp->getInstanceId());
+
+  // Only unregister if nanoapp no longer has an outstanding request
+  // for a sensor + target group mask.
+  uint8_t sensorType = sensor.getSensorType();
+  uint16_t activeMask =
+      getActiveTargetGroupMask(nanoapp->getInstanceId(), sensorType);
+  uint16_t inactiveMask = sensor.getTargetGroupMask() & ~activeMask;
+  if (inactiveMask != 0) {
+    uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
+    nanoapp->unregisterForBroadcastEvent(eventType, inactiveMask);
+
+    uint16_t biasEventType;
+    if (sensor.getBiasEventType(&biasEventType)) {
+      // Per API requirements, turn off bias reporting when
+      // unsubscribing from the sensor.
+      nanoapp->unregisterForBroadcastEvent(biasEventType, inactiveMask);
+    }
+  }
+}
+
+void SensorRequestManager::onSensorRequestAddSuccess(
+    Nanoapp *nanoapp, Sensor &sensor, const SensorRequest &request) {
+  uint8_t sensorType = sensor.getSensorType();
+  uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
+  nanoapp->registerForBroadcastEvent(eventType, sensor.getTargetGroupMask());
+
+  if (request.getBiasUpdatesRequested()) {
+    uint16_t biasEventType;
+    if (sensor.getBiasEventType(&biasEventType)) {
+      nanoapp->registerForBroadcastEvent(biasEventType,
+                                         sensor.getTargetGroupMask());
+    }
+  }
+
+  // Deliver last valid event to new clients of on-change sensors
+  if (sensor.getLastEvent() != nullptr) {
+    EventLoopManagerSingleton::get()->postEventOrDie(
+        eventType, sensor.getLastEvent(), nullptr /* freeCallback */,
+        nanoapp->getInstanceId());
+  }
+}
+
 bool SensorRequestManager::setSensorRequest(
     Nanoapp *nanoapp, uint32_t sensorHandle,
     const SensorRequest &sensorRequest) {
@@ -203,9 +249,6 @@ bool SensorRequestManager::setSensorRequest(
       }
 
       size_t requestIndex;
-      uint8_t sensorType = sensor.getSensorType();
-      uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
-
       bool nanoappHasRequest =
           sensor.getRequestMultiplexer().findRequest(nanoapp->getInstanceId(),
                                                      &requestIndex) != nullptr;
@@ -218,24 +261,7 @@ bool SensorRequestManager::setSensorRequest(
           // was successful.
           success = removeRequest(sensor, requestIndex, &requestChanged);
           if (success) {
-            cancelFlushRequests(sensorHandle, nanoapp->getInstanceId());
-
-            // Only unregister if nanoapp no longer has an outstanding request
-            // for a sensor + target group mask.
-            uint16_t activeMask =
-                getActiveTargetGroupMask(nanoapp->getInstanceId(), sensorType);
-            uint16_t inactiveMask = sensor.getTargetGroupMask() & ~activeMask;
-            if (inactiveMask != 0) {
-              nanoapp->unregisterForBroadcastEvent(eventType, inactiveMask);
-
-              uint16_t biasEventType;
-              if (sensor.getBiasEventType(&biasEventType)) {
-                // Per API requirements, turn off bias reporting when
-                // unsubscribing from the sensor.
-                nanoapp->unregisterForBroadcastEvent(biasEventType,
-                                                     inactiveMask);
-              }
-            }
+            onSensorRequestRemoveSuccess(nanoapp, sensor, sensorHandle);
           }
         } else {
           // The sensor is being configured to Off, but is already Off (there is
@@ -257,20 +283,7 @@ bool SensorRequestManager::setSensorRequest(
 
         success = addRequest(sensor, request, &requestChanged);
         if (success) {
-          nanoapp->registerForBroadcastEvent(eventType,
-                                             sensor.getTargetGroupMask());
-
-          if (request.getBiasUpdatesRequested()) {
-            nanoapp->registerForBroadcastEvent(biasEventType,
-                                               sensor.getTargetGroupMask());
-          }
-
-          // Deliver last valid event to new clients of on-change sensors
-          if (sensor.getLastEvent() != nullptr) {
-            EventLoopManagerSingleton::get()->postEventOrDie(
-                eventType, sensor.getLastEvent(), nullptr /* freeCallback */,
-                nanoapp->getInstanceId());
-          }
+          onSensorRequestAddSuccess(nanoapp, sensor, request);
         }
       } else {
         // Ensure bias events stay requested if they were previously enabled.
