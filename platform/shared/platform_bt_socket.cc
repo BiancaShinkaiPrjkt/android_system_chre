@@ -128,6 +128,23 @@ PlatformBtSocketBase::PlatformBtSocketBase(
     return;
   }
   mRfcommChannel.emplace(std::move(result.value()));
+  // CHRE expects the socket has not allocated Rx credits to the remote device
+  // prior to being offloaded to CHRE. If CHRE receives a socket open request
+  // with the Rx credits value populated, it assumes these have already been
+  // allocated to the remote device.
+  if (socketData.rxConfig.credits > 0) {
+    LOGW("Assuming host allocated %" PRIu16
+         " Rx credits to remote device prior to offloading the socket to CHRE",
+         socketData.rxConfig.credits);
+    rxCredits -= socketData.rxConfig.credits;
+  }
+  if (rxCredits > 0) {
+    pw::Status status = mRfcommChannel->SendAdditionalRxCredits(rxCredits);
+    if (!status.ok()) {
+      LOGE("SendAdditionalRxCredits failed: %s", status.str());
+      mRfcommChannel.reset();
+    }
+  }
 }
 #endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 

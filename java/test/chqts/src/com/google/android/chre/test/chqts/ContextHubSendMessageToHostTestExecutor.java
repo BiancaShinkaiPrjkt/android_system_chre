@@ -53,6 +53,7 @@ import java.nio.ByteOrder;
  * Nanoapp: kSuccess
  */
 public class ContextHubSendMessageToHostTestExecutor extends ContextHubGeneralTestExecutor {
+    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
     private static final int SMALL_DATA_LENGTH = 3;
     private static final byte RAW_DATA_BYTE = (byte) 0xFE;
 
@@ -71,9 +72,8 @@ public class ContextHubSendMessageToHostTestExecutor extends ContextHubGeneralTe
                 ContextHubTestConstants.TestNames.SEND_MESSAGE_TO_HOST));
     }
 
-    public ContextHubSendMessageToHostTestExecutor(ContextHubManager manager, ContextHubInfo info,
-            Long nanoAppId) {
-        super(manager, info, new GeneralTestNanoApp(nanoAppId,
+    public ContextHubSendMessageToHostTestExecutor(ContextHubManager manager, ContextHubInfo info) {
+        super(manager, info, new GeneralTestNanoApp(GENERAL_TEST_NANOAPP_ID,
                 ContextHubTestConstants.TestNames.SEND_MESSAGE_TO_HOST));
     }
 

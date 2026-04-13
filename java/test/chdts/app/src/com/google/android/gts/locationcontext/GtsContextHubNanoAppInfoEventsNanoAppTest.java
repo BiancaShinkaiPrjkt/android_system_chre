@@ -19,8 +19,10 @@ import androidx.test.runner.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.runner.RunWith;
 
@@ -57,6 +59,14 @@ public class GtsContextHubNanoAppInfoEventsNanoAppTest
             TestNames.NANO_APP_INFO_EVENTS_PERFORMER;
 
     private ExecutorService mExecutorService = Executors.newCachedThreadPool();
+
+    // TODO(b/501152383) It's not possible to convert GtsContextHubNanoAppInfoEventsNanoAppTest
+    // to work in static mode the way it's written. We may consider modifing the test
+    // so it not only works in dynamic mode but also in static mode.
+    public GtsContextHubNanoAppInfoEventsNanoAppTest() {
+        Assume.assumeFalse("Skipping concurrent NanoAppInfoEvents test in static mode",
+                ContextHubHostTestUtil.isStaticNanoappsMode());
+    }
 
     private class MessageHandler implements Runnable {
         private TestNames mTestName;

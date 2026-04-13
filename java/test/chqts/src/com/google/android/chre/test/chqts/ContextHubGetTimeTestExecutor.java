@@ -60,6 +60,7 @@ public class ContextHubGetTimeTestExecutor extends ContextHubGeneralTestExecutor
 
     private int mContinueCount = 0;
     private long mFirstTimestamp;
+    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     private Timer mTimer = new Timer();
 
@@ -69,10 +70,10 @@ public class ContextHubGetTimeTestExecutor extends ContextHubGeneralTestExecutor
                 new GeneralTestNanoApp(binary, ContextHubTestConstants.TestNames.GET_TIME));
     }
 
-    public ContextHubGetTimeTestExecutor(ContextHubManager manager, ContextHubInfo info,
-            Long nanoAppId) {
+    public ContextHubGetTimeTestExecutor(ContextHubManager manager, ContextHubInfo info) {
         super(manager, info,
-                new GeneralTestNanoApp(nanoAppId, ContextHubTestConstants.TestNames.GET_TIME));
+                new GeneralTestNanoApp(GENERAL_TEST_NANOAPP_ID,
+                ContextHubTestConstants.TestNames.GET_TIME));
     }
 
     @Override

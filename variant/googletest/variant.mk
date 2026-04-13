@@ -2,6 +2,8 @@
 # Googletest-Specific Makefile
 #
 
+COMMON_CFLAGS += -Ivariant/googletest/include
+
 # Optional Features ############################################################
 
 CHRE_AUDIO_SUPPORT_ENABLED = true

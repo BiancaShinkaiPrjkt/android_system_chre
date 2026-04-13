@@ -193,12 +193,14 @@ uint32_t DataFlowManager::sourceConfigureSink(
       foundDataFlow->producer);
 
   if (updateStatus.IsNotFound()) {
-    LOGE("Failed to find consumer to update for data flow %" PRIu32,
-         dataFlowId);
+    LOGE("Failed to find consumer to update for hub ID 0x%" PRIx64
+         " and data flow ID %" PRIu32,
+         hubId, dataFlowId);
     return CHRE_STATUS_NOT_FOUND;
   } else if (!updateStatus.ok()) {
-    LOGE("Failed to update consumer policy for data flow %" PRIu32 ": %s",
-         dataFlowId, updateStatus.str());
+    LOGE("Failed to update consumer policy for hub ID 0x%" PRIx64
+         " and data flow ID %" PRIu32 ": %s",
+         hubId, dataFlowId, updateStatus.str());
     return toChreStatus(updateStatus);
   }
 
@@ -716,6 +718,11 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
 void DataFlowManager::onRegisterDataFlowSink(
     DataFlowSinkRegistration &&registration) {
   if (mSinks.full()) {
+    EventLoopManagerSingleton::get()
+        ->getChreMessageHubManager()
+        .getMessageHub()
+        .reportDataFlowSinkUnregistered({.dataFlowId = registration.dataFlowId,
+                                         .endpoint = registration.sinkId});
     LOG_OOM();
     return;
   }
@@ -736,12 +743,24 @@ void DataFlowManager::onRegisterDataFlowSink(
   if (registration.sessionMessage.has_value()) {
     registrationWithMessage = MakeUnique<NanoappSinkRegistrationWithMessage>();
     if (registrationWithMessage == nullptr) {
+      EventLoopManagerSingleton::get()
+          ->getChreMessageHubManager()
+          .getMessageHub()
+          .reportDataFlowSinkUnregistered(
+              {.dataFlowId = registration.dataFlowId,
+               .endpoint = registration.sinkId});
       LOG_OOM();
       return;
     }
   } else {
     registrationInfo = MakeUnique<chreDataFlowSinkInfo>();
     if (registrationInfo == nullptr) {
+      EventLoopManagerSingleton::get()
+          ->getChreMessageHubManager()
+          .getMessageHub()
+          .reportDataFlowSinkUnregistered(
+              {.dataFlowId = registration.dataFlowId,
+               .endpoint = registration.sinkId});
       LOG_OOM();
       return;
     }
@@ -775,8 +794,10 @@ void DataFlowManager::onRegisterDataFlowSink(
       primaryRegionGuard.getRegion(), registration.metadataOffset,
       primaryRegionGuard.getMemoryAccess());
   if (!queueInfo.ok()) {
-    LOGE("Failed to get queue info for data flow with ID: %" PRIu32 ": %s",
-         registration.dataFlowId.id, queueInfo.status().str());
+    LOGE("Failed to get queue info for hub ID 0x%" PRIx64
+         " and data flow ID: %" PRIu32 ": %s",
+         registration.dataFlowId.hubId, registration.dataFlowId.id,
+         queueInfo.status().str());
     return;
   }
 
@@ -855,10 +876,9 @@ void DataFlowManager::onDataFlowSinkUnregistered(
     const DataFlowSinkUnregistration &unregistration) {
   auto *nanoappDataFlow = findNanoappDataFlow(unregistration.dataFlowId);
   if (!nanoappDataFlow) {
-    LOGW(
-        "Received data flow sink unregistration for unknown data flow: "
-        "%" PRIu32,
-        unregistration.dataFlowId.id);
+    LOGW("Received data flow sink unregistration for unknown hub ID 0x%" PRIx64
+         " and data flow ID: %" PRIu32,
+         unregistration.dataFlowId.hubId, unregistration.dataFlowId.id);
     return;
   }
 
@@ -882,7 +902,7 @@ void DataFlowManager::onDataFlowSinkUnregistered(
 
   UniquePtr<chreDataFlowSinkInfo> event = MakeUnique<chreDataFlowSinkInfo>();
   if (event == nullptr) {
-    LOG_OOM();
+    FATAL_ERROR_OOM();
     return;
   }
   *event = {.hubId = unregistration.endpoint.messageHubId,
@@ -900,7 +920,7 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
         it->dataFlowId == dataFlowId.id) {
       auto event = MakeUnique<chreDataFlowStoppedInfo>();
       if (event == nullptr) {
-        LOG_OOM();
+        FATAL_ERROR_OOM();
         continue;
       }
 
@@ -928,14 +948,16 @@ void DataFlowManager::onDataFlowAlert(
       instanceId = sink->nanoappInstanceId;
     } else {
       LOGW("Received data flow alert for unknown source or sink: 0x%" PRIx64
-           " : 0x%" PRIx64 " : on data flow: %" PRIu32,
-           endpoint.messageHubId, endpoint.endpointId, dataFlowId.id);
+           " : 0x%" PRIx64 " : on hub ID 0x%" PRIx64
+           " and data flow ID: %" PRIu32,
+           endpoint.messageHubId, endpoint.endpointId, dataFlowId.hubId,
+           dataFlowId.id);
       continue;
     }
 
     auto event = MakeUnique<chreDataFlowNewDataAlert>();
     if (event == nullptr) {
-      LOG_OOM();
+      FATAL_ERROR_OOM();
       continue;
     }
     event->hubId = dataFlowId.hubId;
@@ -1203,9 +1225,9 @@ DataFlowManager::createConsumer(NanoappDataFlowSink &sink,
     if (consumerResult.ok()) {
       consumer = std::move(*consumerResult);
     } else {
-      LOGE("Failed to create fixed-sized consumer for data flow ID %" PRIu32
-           ": %s",
-           sink.dataFlowId, consumerResult.status().str());
+      LOGE("Failed to create fixed-sized consumer for hub ID 0x%" PRIx64
+           " and data flow ID %" PRIu32 ": %s",
+           sink.sourceHubId, sink.dataFlowId, consumerResult.status().str());
       return consumerResult.status();
     }
   } else {
@@ -1221,9 +1243,9 @@ DataFlowManager::createConsumer(NanoappDataFlowSink &sink,
     if (consumerResult.ok()) {
       consumer = std::move(*consumerResult);
     } else {
-      LOGE("Failed to create variable-sized consumer for data flow ID %" PRIu32
-           ": %s",
-           sink.dataFlowId, consumerResult.status().str());
+      LOGE("Failed to create variable-sized consumer for hub ID 0x%" PRIx64
+           " and data flow ID %" PRIu32 ": %s",
+           sink.sourceHubId, sink.dataFlowId, consumerResult.status().str());
       return consumerResult.status();
     }
   }
@@ -1237,15 +1259,17 @@ uint32_t DataFlowManager::getNanoappDataFlow(uint32_t dataFlowId,
     if (dataFlow.properties.dataFlowId == dataFlowId) {
       if (dataFlow.nanoappInstanceId != nanoappInstanceId) {
         LOGE("Nanoapp with instance ID 0x%" PRIx16
-             " does not own data flow with ID %" PRIu32,
-             nanoappInstanceId, dataFlowId);
+             " does not own hub ID 0x%" PRIx64 " and data flow ID %" PRIu32,
+             nanoappInstanceId, ChreMessageHubManager::kChreMessageHubId,
+             dataFlowId);
         return CHRE_STATUS_PERMISSION_DENIED;
       }
       *dataFlowOut = &dataFlow;
       return CHRE_STATUS_OK;
     }
   }
-  LOGE("Data flow %" PRIu32 " not found", dataFlowId);
+  LOGE("Hub ID 0x%" PRIx64 " and data flow ID %" PRIu32 " not found",
+       ChreMessageHubManager::kChreMessageHubId, dataFlowId);
   return CHRE_STATUS_NOT_FOUND;
 }
 
@@ -1399,9 +1423,11 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       auto *dataFlow =
           findNanoappDataFlow(registration.registration.dataFlowId);
       if (!dataFlow) {
-        LOGW("Data flow for pending sink region allocation %" PRIu32
-             " not found",
-             registration.registration.dataFlowId.id);
+        LOGW(
+            "Data flow for pending sink region allocation with hub ID "
+            "0x%" PRIx64 " and data flow ID %" PRIu32 " not found",
+            registration.registration.dataFlowId.hubId,
+            registration.registration.dataFlowId.id);
         continue;
       }
       if (!status.ok()) {
@@ -1503,7 +1529,7 @@ void DataFlowManager::sendDataFlowSinkConfigureDone(uint16_t nanoappInstanceId,
                                                     uint32_t status) {
   auto event = MakeUnique<chreDataFlowSinkConfigureInfo>();
   if (event.isNull()) {
-    LOG_OOM();
+    FATAL_ERROR_OOM();
     return;
   }
   event->dataFlowId = dataFlowId;
@@ -1533,8 +1559,13 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
         if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
                                       std::monostate>) {
           producer.stop();
-          sinkEndpoints.reserve(
-              producer.getConsumerManager().getNumConsumers());
+          if (!sinkEndpoints.reserve(
+                  producer.getConsumerManager().getNumConsumers())) {
+            // Fatally exit here since we will not be able to properly report
+            // data flow stopped events to all the sinks, violating the API
+            // contract.
+            FATAL_ERROR_OOM();
+          }
           producer.getConsumerManager().pruneConsumers(
               [&sinkEndpoints](const RemoteEndpointId &endpointId) -> bool {
                 sinkEndpoints.emplace_back(endpointId.aidlId.hubId,

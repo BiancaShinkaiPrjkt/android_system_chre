@@ -371,12 +371,18 @@ GOOGLETEST_CFLAGS += $(FLATBUFFERS_CFLAGS)
 # linux and then SLPI.
 GOOGLETEST_CFLAGS += -Iplatform/shared/fbs/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/include
+GOOGLETEST_CFLAGS += -Iplatform/shared/platform_event_loop_unspecialized/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_ble_pal
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_debug_dump_manager
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_gnss_pal
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_wifi_pal
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_wwan_pal
 GOOGLETEST_CFLAGS += -Iplatform/linux/include
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_fatal_error
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_host_link
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_platform_nanoapp
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_power_control_manager
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_system_timer
 GOOGLETEST_CFLAGS += -Iplatform/slpi/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/pw_trace/include
 
@@ -392,6 +398,7 @@ GOOGLETEST_COMMON_SRCS += platform/tests/trace_test.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/init.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/log_buffer.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/nanoapp_abort.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/platform_event_loop_unspecialized/platform_event_loop.cc
 ifeq ($(CHRE_WIFI_NAN_SUPPORT_ENABLED), true)
 GOOGLETEST_COMMON_SRCS += platform/linux/pal_nan.cc
 endif
