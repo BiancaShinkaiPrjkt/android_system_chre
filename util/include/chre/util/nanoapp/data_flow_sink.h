@@ -275,4 +275,4 @@ class VariableDataFlowSink : public NonCopyable {
 
 }  // namespace chre
 
-#include "chre/util/data_flow_sink_impl.h"  // IWYU pragma: export
+#include "chre/util/nanoapp/data_flow_sink_impl.h"  // IWYU pragma: export

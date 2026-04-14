@@ -16,64 +16,92 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
 #include "chre/util/non_copyable.h"
 #include "chre_api/chre.h"
 #include "pw_bytes/span.h"
+#include "pw_containers/intrusive_list.h"
 #include "pw_result/result.h"
 #include "pw_span/span.h"
 #include "pw_status/status.h"
 
 namespace chre {
 
+// Forward declaration to avoid circular dependency.
+class DataFlowSourceBase;
+
 /**
- * A wrapper around the CHRE API for data flow sources. This class represents a
- * source of fixed-size trivially copyable elements. This class is thread
- * hostile and expected to only be used in a single-threaded nanoapp context.
+ * Callback interface for data flow source events.
+ *
+ * This class uses the DataFlowSourceBase class to allow a single callback
+ * implementation to be used with both the templated DataFlowSource and
+ * untemplated VariableDataFlowSource types. An instance of the callback could
+ * be mapped to a single source or used across multiple sources.
  */
-template <typename ElementType>
-class DataFlowSource : public NonCopyable {
-  static_assert(std::is_trivially_copyable_v<ElementType>,
-                "ElementType must be trivially copyable");
-
+class DataFlowSourceCallback {
  public:
+  virtual ~DataFlowSourceCallback() = default;
+
   /**
-   * Creates a data flow with the given properties.
+   * Callback invoked on a CHRE_EVENT_DATA_FLOW_CREATED event.
    *
-   * NOTE: On success, the returned DataFlowSource is not valid until the
-   * nanoapp receives a CHRE_EVENT_DATA_FLOW_CREATED event where
-   * chreDataFlowCreatedInfo.dataFlowId == dataFlowId().
-   *
-   * See {@link chreDataFlowCreateAsync()} for more details.
-   *
-   * @param sinkDomains A bitmask of CHRE_DATA_FLOW_SINK_DOMAIN_* values.
-   * @param minAverageWriteIntervalNs The expected minimum average interval
-   *     between writes in nanoseconds.
-   * @param maxAverageWriteBandwidthBytesPerSecond The expected maximum
-   * average write bandwidth in bytes per second.
-   * @param sinkPermissions Bitmask of permissions for receiving data.
-   * @param minElementCount The minimum number of elements to allocate.
-   * @param maxElementCount The maximum number of elements to allocate.
-   * @param name A human-readable name for the data flow.
-   * @return A Result containing the created DataFlowSource on success, or a
-   *     status indicating the failure reason.
+   * @param source A reference to the corresponding *DataFlowSource instance.
+   * @param status The status of the creation. If not ok, the source is not
+   * valid (except for the dataFlowId() method).
    */
-  static pw::Result<DataFlowSource<ElementType>> createAsync(
-      uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
-      uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
-      uint32_t minElementCount, uint32_t maxElementCount, const char *name);
+  virtual void onSourceCreated(const DataFlowSourceBase &source,
+                               pw::Status status) = 0;
 
-  DataFlowSource(DataFlowSource &&other);
-  DataFlowSource &operator=(DataFlowSource &&other);
+  /**
+   * Callback invoked on CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE.
+   *
+   * @param source A reference to the corresponding *DataFlowSource instance
+   * @param sinkHubId The hub ID of the sink.
+   * @param sinkEndpointId The endpoint ID of the sink.
+   * @param status The status of the configuration.
+   */
+  virtual void onSinkConfigured(const DataFlowSourceBase &source,
+                                uint64_t sinkHubId, uint64_t sinkEndpointId,
+                                pw::Status status) = 0;
 
+  /**
+   * Callback invoked on CHRE_EVENT_DATA_FLOW_SINK_STOPPED.
+   *
+   * @param source A reference to the corresponding *DataFlowSource instance.
+   * @param sinkHubId The hub ID of the sink.
+   * @param sinkEndpointId The endpoint ID of the sink.
+   */
+  virtual void onSinkStopped(const DataFlowSourceBase &source,
+                             uint64_t sinkHubId, uint64_t sinkEndpointId) = 0;
+
+  /**
+   * Callback invoked on CHRE_EVENT_DATA_FLOW_ALERT.
+   *
+   * Generally triggered when the source may be able to write after previously
+   * having been blocked on a slow sink.
+   *
+   * @param source A reference to the corresponding *DataFlowSource instance.
+   */
+  virtual void onDataAlert(const DataFlowSourceBase &source) = 0;
+
+ protected:
+  DataFlowSourceCallback() = default;
+};
+
+/** Base class for fixed- and variable-size element data flow sources. */
+class DataFlowSourceBase
+    : public pw::containers::future::IntrusiveList<DataFlowSourceBase>::Item,
+      public NonCopyable {
+ public:
   /**
    * Destroys the data flow.
    *
    * See {@link chreDataFlowDestroy()} for more details.
    */
-  ~DataFlowSource();
+  virtual ~DataFlowSourceBase();
 
   /**
    * Creates a sink on the data flow owned by the nanoapp.
@@ -122,6 +150,72 @@ class DataFlowSource : public NonCopyable {
    */
   pw::Status configureSink(uint64_t hubId, uint64_t endpointId,
                            const chreDataFlowSinkPolicy &sinkPolicy) const;
+
+  /** @return The id of this data flow. */
+  uint32_t dataFlowId() const {
+    return mDataFlowId;
+  }
+
+  /** @return The callback for this data flow. */
+  DataFlowSourceCallback &callback() const {
+    return *mCallback;
+  }
+
+ protected:
+  DataFlowSourceBase(uint32_t dataFlowId, DataFlowSourceCallback &callback);
+  DataFlowSourceBase(DataFlowSourceBase &&other);
+  DataFlowSourceBase &operator=(DataFlowSourceBase &&other);
+
+  DataFlowSourceCallback *mCallback;
+  uint32_t mDataFlowId;
+};
+
+/**
+ * A wrapper around the CHRE API for data flow sources. This class represents a
+ * source of fixed-size trivially copyable elements. This class is thread
+ * hostile and expected to only be used in a single-threaded nanoapp context.
+ */
+template <typename ElementType>
+class DataFlowSource : public DataFlowSourceBase {
+  static_assert(std::is_trivially_copyable_v<ElementType>,
+                "ElementType must be trivially copyable");
+
+ public:
+  /**
+   * Creates a data flow with the given properties.
+   *
+   * NOTE: On success, the returned DataFlowSource is not valid until the
+   * nanoapp receives a CHRE_EVENT_DATA_FLOW_CREATED event where
+   * chreDataFlowCreatedInfo.dataFlowId == dataFlowId().
+   *
+   * See {@link chreDataFlowCreateAsync()} for more details.
+   *
+   * @param sinkDomains A bitmask of CHRE_DATA_FLOW_SINK_DOMAIN_* values.
+   * @param minAverageWriteIntervalNs The expected minimum average interval
+   *     between writes in nanoseconds.
+   * @param maxAverageWriteBandwidthBytesPerSecond The expected maximum
+   * average write bandwidth in bytes per second.
+   * @param sinkPermissions Bitmask of permissions for receiving data.
+   * @param minElementCount The minimum number of elements to allocate.
+   * @param maxElementCount The maximum number of elements to allocate.
+   * @param name A human-readable name for the data flow.
+   * @param callback The callback to use for events for this source.
+   * @return A Result containing the created DataFlowSource on success, or a
+   *     status indicating the failure reason.
+   */
+  static pw::Result<DataFlowSource<ElementType>> createAsync(
+      uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
+      uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
+      uint32_t minElementCount, uint32_t maxElementCount, const char *name,
+      DataFlowSourceCallback &callback);
+
+  DataFlowSource(DataFlowSource &&other)
+      : DataFlowSourceBase(std::move(other)) {}
+  DataFlowSource &operator=(DataFlowSource &&other) {
+    DataFlowSourceBase::operator=(std::move(other));
+    return *this;
+  }
+  virtual ~DataFlowSource() = default;
 
   /**
    * Pushes a single element into the data flow.
@@ -192,9 +286,8 @@ class DataFlowSource : public NonCopyable {
   }
 
  private:
-  explicit DataFlowSource(uint32_t dataFlowId) : mDataFlowId(dataFlowId) {}
-
-  uint32_t mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+  explicit DataFlowSource(uint32_t dataFlowId, DataFlowSourceCallback &callback)
+      : DataFlowSourceBase(dataFlowId, callback) {}
 };
 
 /**
@@ -202,7 +295,7 @@ class DataFlowSource : public NonCopyable {
  * elements. This class is thread hostile and expected to only be used in a
  * single-threaded nanoapp context.
  */
-class VariableDataFlowSource : public NonCopyable {
+class VariableDataFlowSource : public DataFlowSourceBase {
  public:
   /**
    * Creates a data flow with the given properties.
@@ -222,71 +315,23 @@ class VariableDataFlowSource : public NonCopyable {
    * @param minByteCount The minimum number of bytes to allocate.
    * @param maxByteCount The maximum number of bytes to allocate.
    * @param name A human-readable name for the data flow.
+   * @param callback The callback to use for events for this source.
    * @return A Result containing the created VariableDataFlowSource on success,
    *     or a status indicating the failure reason.
    */
   static pw::Result<VariableDataFlowSource> createAsync(
       uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
       uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
-      uint32_t minByteCount, uint32_t maxByteCount, const char *name);
+      uint32_t minByteCount, uint32_t maxByteCount, const char *name,
+      DataFlowSourceCallback &callback);
 
-  VariableDataFlowSource(VariableDataFlowSource &&other);
-  VariableDataFlowSource &operator=(VariableDataFlowSource &&other);
-
-  /**
-   * Destroys the data flow.
-   *
-   * See {@link chreDataFlowDestroy()} for more details.
-   */
-  ~VariableDataFlowSource();
-
-  /**
-   * Creates a sink on the data flow owned by the nanoapp.
-   *
-   * See {@link chreDataFlowSourceAddSinkAsync()} for more details.
-   *
-   * @param hubId The sink's message hub ID.
-   * @param endpointId The sink's endpoint ID.
-   * @param sinkPolicy The sink policy for the sink.
-   * @return OK if the request was successfully queued, or an error status.
-   */
-  pw::Status addSinkAsync(uint64_t hubId, uint64_t endpointId,
-                          const chreDataFlowSinkPolicy &sinkPolicy) const;
-
-  /**
-   * Creates a sink on a data flow owned by the calling nanoapp, delivering the
-   * metadata for the new sink alongside message payload.
-   *
-   * See {@link chreDataFlowSourceAddSinkOverSessionAsync()} for more details.
-   *
-   * @param hubId The sink's message hub ID.
-   * @param endpointId The sink's endpoint ID.
-   * @param sinkPolicy The sink policy for the sink.
-   * @param sessionId The session over which to send this message.
-   * @param message Span over the message payload.
-   * @param messageType An opaque value passed along with the message payload.
-   * @param messagePermissions Bitmask of permissions.
-   * @param freeCallback Invoked when the system no longer needs the memory.
-   * @return OK if the request was successfully queued, or an error status.
-   */
-  pw::Status addSinkOverSessionAsync(
-      uint64_t hubId, uint64_t endpointId,
-      const chreDataFlowSinkPolicy &sinkPolicy, uint16_t sessionId,
-      pw::ByteSpan message, uint32_t messageType, uint32_t messagePermissions,
-      chreMessageFreeFunction *freeCallback) const;
-
-  /**
-   * Configures an existing sink on a data flow owned by the calling nanoapp.
-   *
-   * See {@link chreDataFlowSourceConfigureSink()} for more details.
-   *
-   * @param hubId The sink's message hub ID.
-   * @param endpointId The sink's endpoint ID.
-   * @param sinkPolicy The sink policy for the sink.
-   * @return OK if the request was successful, or an error status.
-   */
-  pw::Status configureSink(uint64_t hubId, uint64_t endpointId,
-                           const chreDataFlowSinkPolicy &sinkPolicy) const;
+  VariableDataFlowSource(VariableDataFlowSource &&other)
+      : DataFlowSourceBase(std::move(other)) {}
+  VariableDataFlowSource &operator=(VariableDataFlowSource &&other) {
+    DataFlowSourceBase::operator=(std::move(other));
+    return *this;
+  }
+  virtual ~VariableDataFlowSource() = default;
 
   /**
    * Pushes a single variable size element into the data flow.
@@ -360,12 +405,11 @@ class VariableDataFlowSource : public NonCopyable {
   }
 
  private:
-  explicit VariableDataFlowSource(uint32_t dataFlowId)
-      : mDataFlowId(dataFlowId) {}
-
-  uint32_t mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+  explicit VariableDataFlowSource(uint32_t dataFlowId,
+                                  DataFlowSourceCallback &callback)
+      : DataFlowSourceBase(dataFlowId, callback) {}
 };
 
 }  // namespace chre
 
-#include "chre/util/data_flow_source_impl.h"  // IWYU pragma: export
+#include "chre/util/nanoapp/data_flow_source_impl.h"  // IWYU pragma: export

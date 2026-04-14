@@ -16,8 +16,8 @@
 
 #include "endpoint_echo_test_manager.h"
 
-#include "chre/util/data_flow_sink.h"
-#include "chre/util/data_flow_source.h"
+#include "chre/util/nanoapp/data_flow_sink.h"
+#include "chre/util/nanoapp/data_flow_source.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/unique_ptr.h"
 #include "chre_api/chre.h"
@@ -58,10 +58,12 @@ bool EndpointEchoTestManager::start() {
       return false;
     }
   }
+  chre::DataFlowManagerSingleton::init();
   return true;
 }
 
 void EndpointEchoTestManager::end() {
+  chre::DataFlowManagerSingleton::deinit();
   mServer.close();
 }
 
@@ -72,10 +74,18 @@ void EndpointEchoTestManager::handleEvent(uint32_t senderInstanceId,
     LOGE("An RPC error occurred");
   }
 
+  // Handle data flow related events.
+  if (chre::DataFlowManagerSingleton::get()->handleDataFlowEvent(eventType,
+                                                                 eventData)) {
+    return;
+  }
+
   // Handle the nanoapp-initiated part of the test first. This is done before
   // the host-initiated part of the test as during the host-initiated part of
   // the test, the nanoapp acts as a simple echo service with no control
   // information.
+  // TODO(b/502282382): Remove this once the sink callback interface is added
+  // and supported by DataFlowManager.
   if (handleEventDataFlowTest(senderInstanceId, eventType, eventData)) {
     return;
   }
@@ -418,43 +428,6 @@ bool EndpointEchoTestManager::handleEventDataFlowTest(
       }
     }
 
-    case CHRE_EVENT_DATA_FLOW_CREATED: {
-      const auto *info =
-          static_cast<const chreDataFlowCreatedInfo *>(eventData);
-      LOGI("Data flow created: status=%" PRIu32 ", dataFlowId=%" PRIu32,
-           info->status, info->dataFlowId);
-
-      if (info->status != CHRE_ERROR_NONE) {
-        LOGE("Failed to create echo data flow, status=%" PRIu32, info->status);
-        failTest("Failed to create echo data flow");
-        return true;
-      }
-
-      if (mVariableDataFlowSource.has_value()) {
-        return handleVariableDataFlowCreated();
-      } else if (mDataFlowSource.has_value()) {
-        return handleFixedDataFlowCreated();
-      }
-      return true;
-    }
-
-    case CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE: {
-      const auto *info =
-          static_cast<const chreDataFlowSinkConfigureInfo *>(eventData);
-      LOGI("Data flow sink configure done: status=%" PRIu32
-           ", dataFlowId=%" PRIu32,
-           info->status, info->dataFlowId);
-
-      if (info->status != CHRE_ERROR_NONE) {
-        LOGE("Failed to configure echo data flow sink, status=%" PRIu32,
-             info->status);
-        failTest("Failed to configure echo data flow sink");
-        return true;
-      }
-      mIsDataFlowSinkConfigured = true;
-      return true;
-    }
-
     case CHRE_EVENT_DATA_FLOW_ALERT: {
       LOGI("Received data flow alert");
       if (!mIsDataFlowSinkConfigured) {
@@ -474,13 +447,6 @@ bool EndpointEchoTestManager::handleEventDataFlowTest(
       }
     }
 
-    case CHRE_EVENT_DATA_FLOW_SINK_STOPPED: {
-      LOGI("Data flow sink stopped");
-      mEchoDataFlowSinkStopped = true;
-      closeDataFlows();
-      return true;
-    }
-
     case CHRE_EVENT_DATA_FLOW_STOPPED: {
       LOGI("Data flow stopped");
       mMessageDataFlowStopped = true;
@@ -497,7 +463,8 @@ bool EndpointEchoTestManager::handleVariableDataFlowSinkCreated(
   LOGI("Creating VariableDataFlowSource");
   auto source = chre::VariableDataFlowSource::createAsync(
       CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
-      CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoVariableDataFlow");
+      CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoVariableDataFlow",
+      mSourceCallback);
   if (!source.ok()) {
     LOGE("Failed to create VariableDataFlowSource");
     failTest("Failed to create VariableDataFlowSource");
@@ -521,7 +488,8 @@ bool EndpointEchoTestManager::handleFixedDataFlowSinkCreated(
   LOGI("Creating DataFlowSource");
   auto source = chre::DataFlowSource<uint8_t>::createAsync(
       CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
-      CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoDataFlow");
+      CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoDataFlow",
+      mSourceCallback);
   if (!source.ok()) {
     LOGE("Failed to create DataFlowSource");
     failTest("Failed to create DataFlowSource");
@@ -538,40 +506,6 @@ bool EndpointEchoTestManager::handleFixedDataFlowSinkCreated(
     return true;
   }
   mDataFlowSink = std::move(sink.value());
-  return true;
-}
-
-bool EndpointEchoTestManager::handleVariableDataFlowCreated() {
-  chreDataFlowSinkPolicy policy = {};
-  policy.newDataAlertPolicy =
-      CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_STREAMING;
-  policy.overwritePolicy = CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_DISALLOWED;
-
-  LOGI("Adding sink to VariableDataFlowSource");
-  if (!mVariableDataFlowSource
-           ->addSinkAsync(mVariableDataFlowSink->hubId(),
-                          mMessageDataFlowEndpointId, policy)
-           .ok()) {
-    LOGE("Failed to add sink to VariableDataFlowSource");
-    failTest("Failed to add sink to VariableDataFlowSource");
-  }
-  return true;
-}
-
-bool EndpointEchoTestManager::handleFixedDataFlowCreated() {
-  chreDataFlowSinkPolicy policy = {};
-  policy.newDataAlertPolicy =
-      CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_STREAMING;
-  policy.overwritePolicy = CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_DISALLOWED;
-
-  LOGI("Adding sink to DataFlowSource");
-  if (!mDataFlowSource
-           ->addSinkAsync(mDataFlowSink->hubId(), mMessageDataFlowEndpointId,
-                          policy)
-           .ok()) {
-    LOGE("Failed to add sink to DataFlowSource");
-    failTest("Failed to add sink to DataFlowSource");
-  }
   return true;
 }
 
@@ -713,4 +647,68 @@ bool EndpointEchoTestManager::handleFixedDataFlowAlert() {
     LOGI("Remaining offset is %" PRIu32, offset);
   }
   return true;
+}
+
+void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
+    onSourceCreated(const chre::DataFlowSourceBase &source, pw::Status status) {
+  LOGI("Source created: status=%d, dataFlowId=%" PRIu32,
+       static_cast<int>(status.code()), source.dataFlowId());
+
+  if (!status.ok()) {
+    LOGE("Failed to create echo data flow, status=%d",
+         static_cast<int>(status.code()));
+    mManager.failTest("Failed to create echo data flow");
+    return;
+  }
+
+  // Add a sink to the data flow.
+  bool isVariableDataFlow =
+      mManager.mVariableDataFlowSource.has_value() &&
+      mManager.mVariableDataFlowSource->dataFlowId() == source.dataFlowId();
+  LOGI("Adding sink to data flow (variable-size data: %d)", isVariableDataFlow);
+  chreDataFlowSinkPolicy policy{
+      .newDataAlertPolicy = CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_STREAMING,
+      .overwritePolicy = CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_DISALLOWED};
+  uint64_t hubId = isVariableDataFlow ? mManager.mVariableDataFlowSink->hubId()
+                                      : mManager.mDataFlowSink->hubId();
+  status =
+      source.addSinkAsync(hubId, mManager.mMessageDataFlowEndpointId, policy);
+  if (!status.ok()) {
+    LOGE("Failed to add sink to data flow, status=%d",
+         static_cast<int>(status.code()));
+    mManager.failTest("Failed to add sink to data flow");
+  }
+}
+
+void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
+    onSinkConfigured(const chre::DataFlowSourceBase & /* source */,
+                     uint64_t /* sinkHubId */, uint64_t /* sinkEndpointId */,
+                     pw::Status status) {
+  LOGI("Sink configured: status=%d", static_cast<int>(status.code()));
+
+  if (!status.ok()) {
+    LOGE("Failed to configure echo data flow sink, status=%d",
+         static_cast<int>(status.code()));
+    mManager.failTest("Failed to configure echo data flow sink");
+    return;
+  }
+  mManager.mIsDataFlowSinkConfigured = true;
+}
+
+void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
+    const chre::DataFlowSourceBase & /* source */, uint64_t /* sinkHubId */,
+    uint64_t /* sinkEndpointId */) {
+  LOGI("Data flow sink stopped");
+  mManager.mEchoDataFlowSinkStopped = true;
+  mManager.closeDataFlows();
+}
+
+void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onDataAlert(
+    const chre::DataFlowSourceBase & /* source */) {
+  if (!mManager.mIsDataFlowSinkConfigured) {
+    LOGE("Received data flow alert before sink configure done");
+    mManager.failTest("Received data flow alert before sink configure done");
+    return;
+  }
+  LOGI("Received data flow alert for source");
 }

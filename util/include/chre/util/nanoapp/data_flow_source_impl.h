@@ -16,12 +16,11 @@
 
 #pragma once
 
-#include "chre_api/chre.h"
-
 #include <cstdint>
 
-#include "chre/util/data_flow_source.h"
+#include "chre/util/nanoapp/data_flow_source.h"
 #include "chre/util/status.h"
+#include "chre_api/chre.h"
 #include "pw_bytes/span.h"
 #include "pw_result/result.h"
 #include "pw_span/span.h"
@@ -34,7 +33,8 @@ pw::Result<DataFlowSource<ElementType>>
 DataFlowSource<ElementType>::createAsync(
     uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
     uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
-    uint32_t minElementCount, uint32_t maxElementCount, const char *name) {
+    uint32_t minElementCount, uint32_t maxElementCount, const char *name,
+    DataFlowSourceCallback &callback) {
   uint32_t dataFlowId;
   uint32_t status = chreDataFlowCreateAsync(
       sinkDomains, minAverageWriteIntervalNs,
@@ -42,73 +42,8 @@ DataFlowSource<ElementType>::createAsync(
       sizeof(ElementType), alignof(ElementType), minElementCount,
       maxElementCount, name, &dataFlowId);
   if (status == CHRE_STATUS_OK) {
-    return DataFlowSource<ElementType>(dataFlowId);
+    return DataFlowSource<ElementType>(dataFlowId, callback);
   }
-  return toPwStatus(status);
-}
-
-template <typename ElementType>
-DataFlowSource<ElementType>::DataFlowSource(DataFlowSource &&other)
-    : mDataFlowId(other.mDataFlowId) {
-  other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-}
-
-template <typename ElementType>
-DataFlowSource<ElementType> &DataFlowSource<ElementType>::operator=(
-    DataFlowSource &&other) {
-  if (this != &other) {
-    if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-      chreDataFlowDestroy(mDataFlowId);
-    }
-    mDataFlowId = other.mDataFlowId;
-    other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-  }
-  return *this;
-}
-
-template <typename ElementType>
-DataFlowSource<ElementType>::~DataFlowSource() {
-  if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-    chreDataFlowDestroy(mDataFlowId);
-  }
-}
-
-template <typename ElementType>
-pw::Status DataFlowSource<ElementType>::addSinkAsync(
-    uint64_t hubId, uint64_t endpointId,
-    const chreDataFlowSinkPolicy &sinkPolicy) const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSourceAddSinkAsync(hubId, endpointId,
-                                                   mDataFlowId, &sinkPolicy);
-  return toPwStatus(status);
-}
-
-template <typename ElementType>
-pw::Status DataFlowSource<ElementType>::addSinkOverSessionAsync(
-    uint64_t hubId, uint64_t endpointId,
-    const chreDataFlowSinkPolicy &sinkPolicy, uint16_t sessionId,
-    pw::ByteSpan message, uint32_t messageType, uint32_t messagePermissions,
-    chreMessageFreeFunction *freeCallback) const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSourceAddSinkOverSessionAsync(
-      hubId, endpointId, mDataFlowId, &sinkPolicy, message.data(),
-      message.size(), messageType, sessionId, messagePermissions, freeCallback);
-  return toPwStatus(status);
-}
-
-template <typename ElementType>
-pw::Status DataFlowSource<ElementType>::configureSink(
-    uint64_t hubId, uint64_t endpointId,
-    const chreDataFlowSinkPolicy &sinkPolicy) const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSourceConfigureSink(hubId, endpointId,
-                                                    mDataFlowId, &sinkPolicy);
   return toPwStatus(status);
 }
 
@@ -135,7 +70,7 @@ pw::Result<uint32_t> DataFlowSource<ElementType>::push(
                                            elements.size_bytes(), allOrNothing,
                                            &numberOfBytesPushed);
   if (status == CHRE_STATUS_OK) {
-    return numberOfBytesPushed / sizeof(ElementType);
+    return numberOfBytesPushed / static_cast<uint32_t>(sizeof(ElementType));
   }
   return toPwStatus(status);
 }
@@ -151,8 +86,9 @@ pw::Result<pw::span<ElementType>> DataFlowSource<ElementType>::reserve(
   uint32_t status = chreDataFlowSourceReserve(
       mDataFlowId, numElements * sizeof(ElementType), &data, &reservedBytes);
   if (status == CHRE_STATUS_OK) {
-    return pw::span<ElementType>(static_cast<ElementType *>(data),
-                                 reservedBytes / sizeof(ElementType));
+    return pw::span<ElementType>(
+        static_cast<ElementType *>(data),
+        reservedBytes / static_cast<uint32_t>(sizeof(ElementType)));
   }
   return toPwStatus(status);
 }
@@ -177,7 +113,7 @@ pw::Result<uint32_t> DataFlowSource<ElementType>::size(
   uint32_t status =
       chreDataFlowSourceGetSize(mDataFlowId, includeReserved, &sizeInBytes);
   if (status == CHRE_STATUS_OK) {
-    return sizeInBytes / sizeof(ElementType);
+    return sizeInBytes / static_cast<uint32_t>(sizeof(ElementType));
   }
   return toPwStatus(status);
 }
@@ -191,7 +127,7 @@ pw::Result<uint32_t> DataFlowSource<ElementType>::capacity() const {
   uint32_t status =
       chreDataFlowSourceGetCapacity(mDataFlowId, &capacityInBytes);
   if (status == CHRE_STATUS_OK) {
-    return capacityInBytes / sizeof(ElementType);
+    return capacityInBytes / static_cast<uint32_t>(sizeof(ElementType));
   }
   return toPwStatus(status);
 }
@@ -199,7 +135,8 @@ pw::Result<uint32_t> DataFlowSource<ElementType>::capacity() const {
 inline pw::Result<VariableDataFlowSource> VariableDataFlowSource::createAsync(
     uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
     uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
-    uint32_t minByteCount, uint32_t maxByteCount, const char *name) {
+    uint32_t minByteCount, uint32_t maxByteCount, const char *name,
+    DataFlowSourceCallback &callback) {
   uint32_t dataFlowId;
   uint32_t status = chreDataFlowCreateAsync(
       sinkDomains, minAverageWriteIntervalNs,
@@ -208,68 +145,8 @@ inline pw::Result<VariableDataFlowSource> VariableDataFlowSource::createAsync(
       CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED, minByteCount, maxByteCount,
       name, &dataFlowId);
   if (status == CHRE_STATUS_OK) {
-    return VariableDataFlowSource(dataFlowId);
+    return VariableDataFlowSource(dataFlowId, callback);
   }
-  return toPwStatus(status);
-}
-
-inline VariableDataFlowSource::VariableDataFlowSource(
-    VariableDataFlowSource &&other)
-    : mDataFlowId(other.mDataFlowId) {
-  other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-}
-
-inline VariableDataFlowSource &VariableDataFlowSource::operator=(
-    VariableDataFlowSource &&other) {
-  if (this != &other) {
-    if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-      chreDataFlowDestroy(mDataFlowId);
-    }
-    mDataFlowId = other.mDataFlowId;
-    other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-  }
-  return *this;
-}
-
-inline VariableDataFlowSource::~VariableDataFlowSource() {
-  if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-    chreDataFlowDestroy(mDataFlowId);
-  }
-}
-
-inline pw::Status VariableDataFlowSource::addSinkAsync(
-    uint64_t hubId, uint64_t endpointId,
-    const chreDataFlowSinkPolicy &sinkPolicy) const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSourceAddSinkAsync(hubId, endpointId,
-                                                   mDataFlowId, &sinkPolicy);
-  return toPwStatus(status);
-}
-
-inline pw::Status VariableDataFlowSource::addSinkOverSessionAsync(
-    uint64_t hubId, uint64_t endpointId,
-    const chreDataFlowSinkPolicy &sinkPolicy, uint16_t sessionId,
-    pw::ByteSpan message, uint32_t messageType, uint32_t messagePermissions,
-    chreMessageFreeFunction *freeCallback) const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSourceAddSinkOverSessionAsync(
-      hubId, endpointId, mDataFlowId, &sinkPolicy, message.data(),
-      message.size(), messageType, sessionId, messagePermissions, freeCallback);
-  return toPwStatus(status);
-}
-
-inline pw::Status VariableDataFlowSource::configureSink(
-    uint64_t hubId, uint64_t endpointId,
-    const chreDataFlowSinkPolicy &sinkPolicy) const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSourceConfigureSink(hubId, endpointId,
-                                                    mDataFlowId, &sinkPolicy);
   return toPwStatus(status);
 }
 
@@ -279,9 +156,9 @@ inline pw::Status VariableDataFlowSource::push(
     return pw::Status::NotFound();
   }
   uint32_t numberOfBytesPushed;
-  uint32_t status =
-      chreDataFlowSourcePush(mDataFlowId, element.data(), element.size(),
-                             /*allOrNothing=*/true, &numberOfBytesPushed);
+  uint32_t status = chreDataFlowSourcePush(
+      mDataFlowId, element.data(), static_cast<uint32_t>(element.size()),
+      /*allOrNothing=*/true, &numberOfBytesPushed);
   return toPwStatus(status);
 }
 

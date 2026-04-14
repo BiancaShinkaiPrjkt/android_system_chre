@@ -20,7 +20,7 @@
 
 #include <cstdint>
 
-#include "chre/util/data_flow_sink.h"
+#include "chre/util/nanoapp/data_flow_sink.h"
 #include "chre/util/status.h"
 #include "pw_result/result.h"
 #include "pw_span/span.h"

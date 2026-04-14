@@ -13,6 +13,11 @@ NANOAPP_ID = 0x476f6f6754000012
 NANOAPP_NAME_STRING = \"Endpoint\ Echo\ Test\"
 NANOAPP_VERSION = 0x00000001
 
+# Source Code ##################################################################
+
+COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_manager.cc
+COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_source.cc
+
 # Compiler Flags ###############################################################
 
 # Defines

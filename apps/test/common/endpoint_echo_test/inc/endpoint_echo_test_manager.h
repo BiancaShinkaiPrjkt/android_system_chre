@@ -20,8 +20,9 @@
 #include <cinttypes>
 #include <cstdint>
 
-#include "chre/util/data_flow_sink.h"
-#include "chre/util/data_flow_source.h"
+#include "chre/util/nanoapp/data_flow_manager.h"
+#include "chre/util/nanoapp/data_flow_sink.h"
+#include "chre/util/nanoapp/data_flow_source.h"
 #include "chre/util/optional.h"
 #include "chre/util/pigweed/rpc_server.h"
 #include "chre/util/singleton.h"
@@ -150,16 +151,6 @@ class EndpointEchoTestManager {
   bool handleFixedDataFlowSinkCreated(const chreDataFlowSinkInfo *info);
 
   /**
-   * Handles the CHRE_EVENT_DATA_FLOW_CREATED event for variable size data flow.
-   */
-  bool handleVariableDataFlowCreated();
-
-  /**
-   * Handles the CHRE_EVENT_DATA_FLOW_CREATED event for fixed size data flow.
-   */
-  bool handleFixedDataFlowCreated();
-
-  /**
    * Handles the CHRE_EVENT_DATA_FLOW_ALERT event for variable size data flow.
    */
   bool handleVariableDataFlowAlert();
@@ -209,6 +200,34 @@ class EndpointEchoTestManager {
    * @param info The session info containing the hub ID and endpoint ID.
    */
   void validateEndpointInfo(const chreMsgSessionInfo *info);
+
+  /**
+   * Concrete implementation of the callback interface for data flow sources.
+   */
+  class EndpointEchoDataFlowSourceCallback
+      : public chre::DataFlowSourceCallback {
+   public:
+    explicit EndpointEchoDataFlowSourceCallback(
+        EndpointEchoTestManager &manager)
+        : mManager(manager) {}
+
+    void onSourceCreated(const chre::DataFlowSourceBase &source,
+                         pw::Status status) override;
+
+    void onSinkConfigured(const chre::DataFlowSourceBase &source,
+                          uint64_t sinkHubId, uint64_t sinkEndpointId,
+                          pw::Status status) override;
+
+    void onSinkStopped(const chre::DataFlowSourceBase &source,
+                       uint64_t sinkHubId, uint64_t sinkEndpointId) override;
+
+    void onDataAlert(const chre::DataFlowSourceBase &source) override;
+
+   private:
+    EndpointEchoTestManager &mManager;
+  };
+
+  EndpointEchoDataFlowSourceCallback mSourceCallback{*this};
 
   /** pw_rpc service used to process the RPCs. */
   EndpointEchoTestService mEndpointEchoTestService;
