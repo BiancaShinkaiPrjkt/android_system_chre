@@ -15,6 +15,7 @@
  */
 
 #include "context_hub_callback.h"
+#include <iomanip>
 #include "chre_api/chre/version.h"
 
 namespace android::chre::chre_aidl_hal_client {
@@ -62,7 +63,8 @@ ScopedAStatus ContextHubCallback::handleContextHubMessage(
             << "   Body: (type " << message.messageType << " size "
             << message.messageBody.size() << ") 0x";
   for (const uint8_t &data : message.messageBody) {
-    std::cout << std::hex << static_cast<uint16_t>(data);
+    std::cout << std::hex << std::setw(2) << std::setfill('0')
+              << static_cast<uint16_t>(data);
   }
   std::cout << std::endl << std::endl;
   resetPromise();
