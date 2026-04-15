@@ -22,45 +22,65 @@
 #include "chre/util/non_copyable.h"
 #include "chre_api/chre.h"
 #include "pw_bytes/span.h"
+#include "pw_containers/intrusive_list.h"
 #include "pw_result/result.h"
 #include "pw_span/span.h"
 #include "pw_status/status.h"
 
 namespace chre {
 
+// Forward declaration to avoid circular dependency.
+class DataFlowSinkBase;
+
 /**
- * A wrapper around the CHRE API for data flow sinks. This class represents a
- * sink of fixed-size trivially copyable elements. This class is thread
- * hostile and expected to only be used in a single-threaded nanoapp context.
+ * Callback interface for data flow sink events.
+ *
+ * This class uses the DataFlowSinkBase class to allow a single callback
+ * implementation to be used with both the templated DataFlowSink and
+ * untemplated VariableDataFlowSink types. An instance of the callback could
+ * be mapped to a single sink or used across multiple sinks.
  */
-template <typename ElementType>
-class DataFlowSink : public NonCopyable {
-  static_assert(std::is_trivially_copyable_v<ElementType>,
-                "ElementType must be trivially copyable");
-
+class DataFlowSinkCallback {
  public:
+  virtual ~DataFlowSinkCallback() = default;
+
   /**
-   * Enables this nanoapp to be a sink of the given data flow.
+   * Callback invoked on CHRE_EVENT_DATA_FLOW_ALERT.
    *
-   * See {@link chreDataFlowSinkEnable()} for more details.
+   * Indicates that new data is available for consumption.
    *
-   * @param hubId The ID of the hub associated with the data flow source.
-   * @param dataFlowId The ID of the data flow on which to enable the sink.
-   * @return A Result containing the created DataFlowSink on success, or a
-   *     status indicating the failure reason.
+   * @param sink A reference to the corresponding *DataFlowSink instance.
    */
-  static pw::Result<DataFlowSink<ElementType>> create(uint64_t hubId,
-                                                      uint32_t dataFlowId);
+  virtual void onDataAlert(const DataFlowSinkBase &sink) = 0;
 
-  DataFlowSink(DataFlowSink &&other);
-  DataFlowSink &operator=(DataFlowSink &&other);
+  /**
+   * Callback invoked on CHRE_EVENT_DATA_FLOW_STOPPED.
+   *
+   * Triggered when the system has identified that the source has stopped
+   * writing to the data flow.
+   *
+   * @param sink A reference to the corresponding *DataFlowSink instance.
+   */
+  virtual void onSourceStopped(const DataFlowSinkBase &sink) = 0;
 
+ protected:
+  DataFlowSinkCallback() = default;
+};
+
+/** Base class for fixed- and variable-size element data flow sinks. */
+class DataFlowSinkBase
+    : public pw::containers::future::IntrusiveList<DataFlowSinkBase>::Item,
+      public NonCopyable {
+ public:
   /**
    * Disables this nanoapp as a sink of the data flow.
    *
+   * The registered DataFlowSinkCallback will never be invoked with this
+   * instance after the destructor runs.
+   *
    * See {@link chreDataFlowSinkDisable()} for more details.
    */
-  ~DataFlowSink();
+  virtual ~DataFlowSinkBase();
 
   /**
    * Gets the state of the sink on the data flow.
@@ -70,6 +90,63 @@ class DataFlowSink : public NonCopyable {
    * @return The state of the sink, or an error status.
    */
   pw::Status getState() const;
+
+  /** @return The hub ID associated with the data flow source. */
+  uint64_t hubId() const {
+    return mHubId;
+  }
+
+  /** @return The ID of this data flow. */
+  uint32_t dataFlowId() const {
+    return mDataFlowId;
+  }
+
+  /** @return The callback for this data flow. */
+  DataFlowSinkCallback &callback() const {
+    return *mCallback;
+  }
+
+ protected:
+  DataFlowSinkBase(uint64_t hubId, uint32_t dataFlowId,
+                   DataFlowSinkCallback &callback);
+  DataFlowSinkBase(DataFlowSinkBase &&other);
+  DataFlowSinkBase &operator=(DataFlowSinkBase &&other);
+
+  DataFlowSinkCallback *mCallback;
+  uint64_t mHubId;
+  uint32_t mDataFlowId;
+};
+
+/**
+ * A wrapper around the CHRE API for data flow sinks. This class represents a
+ * sink of fixed-size trivially copyable elements. This class is thread
+ * hostile and expected to only be used in a single-threaded nanoapp context.
+ */
+template <typename ElementType>
+class DataFlowSink : public DataFlowSinkBase {
+  static_assert(std::is_trivially_copyable_v<ElementType>,
+                "ElementType must be trivially copyable");
+
+ public:
+  /**
+   * Enables this nanoapp to be a sink of the given data flow.
+   *
+   * See {@link chreDataFlowSinkEnable()} for more details.
+   *
+   * @param info The info received on CHRE_EVENT_DATA_FLOW_SINK_CREATED.
+   * @param callback The callback to use for events for this sink.
+   * @return A Result containing the created DataFlowSink on success, or a
+   *     status indicating the failure reason.
+   */
+  static pw::Result<DataFlowSink<ElementType>> create(
+      const chreDataFlowSinkInfo &info, DataFlowSinkCallback &callback);
+
+  DataFlowSink(DataFlowSink &&other) : DataFlowSinkBase(std::move(other)) {}
+  DataFlowSink &operator=(DataFlowSink &&other) {
+    DataFlowSinkBase::operator=(std::move(other));
+    return *this;
+  }
+  virtual ~DataFlowSink() = default;
 
   /**
    * Pops the first element from the data flow.
@@ -134,22 +211,10 @@ class DataFlowSink : public NonCopyable {
    */
   pw::Result<uint32_t> getOffset() const;
 
-  /** @return The hub ID associated with the data flow source. */
-  uint64_t hubId() const {
-    return mHubId;
-  }
-
-  /** @return The ID of this data flow. */
-  uint32_t dataFlowId() const {
-    return mDataFlowId;
-  }
-
  private:
-  DataFlowSink(uint64_t hubId, uint32_t dataFlowId)
-      : mHubId(hubId), mDataFlowId(dataFlowId) {}
-
-  uint64_t mHubId = 0;
-  uint32_t mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+  DataFlowSink(uint64_t hubId, uint32_t dataFlowId,
+               DataFlowSinkCallback &callback)
+      : DataFlowSinkBase(hubId, dataFlowId, callback) {}
 };
 
 /**
@@ -157,39 +222,28 @@ class DataFlowSink : public NonCopyable {
  * elements. This class is thread hostile and expected to only be used in a
  * single-threaded nanoapp context.
  */
-class VariableDataFlowSink : public NonCopyable {
+class VariableDataFlowSink : public DataFlowSinkBase {
  public:
   /**
    * Enables this nanoapp to be a sink of the given data flow.
    *
    * See {@link chreDataFlowSinkEnable()} for more details.
    *
-   * @param hubId The ID of the hub associated with the data flow source.
-   * @param dataFlowId The ID of the data flow on which to enable the sink.
+   * @param info The info received on CHRE_EVENT_DATA_FLOW_SINK_CREATED.
+   * @param callback The callback to use for events for this sink.
    * @return A Result containing the created VariableDataFlowSink on success, or
    *     a status indicating the failure reason.
    */
-  static pw::Result<VariableDataFlowSink> create(uint64_t hubId,
-                                                 uint32_t dataFlowId);
+  static pw::Result<VariableDataFlowSink> create(
+      const chreDataFlowSinkInfo &info, DataFlowSinkCallback &callback);
 
-  VariableDataFlowSink(VariableDataFlowSink &&other);
-  VariableDataFlowSink &operator=(VariableDataFlowSink &&other);
-
-  /**
-   * Disables this nanoapp as a sink of the data flow.
-   *
-   * See {@link chreDataFlowSinkDisable()} for more details.
-   */
-  ~VariableDataFlowSink();
-
-  /**
-   * Gets the state of the sink on the data flow.
-   *
-   * See {@link chreDataFlowSinkGetState()} for more details.
-   *
-   * @return The state of the sink, or an error status.
-   */
-  pw::Status getState() const;
+  VariableDataFlowSink(VariableDataFlowSink &&other)
+      : DataFlowSinkBase(std::move(other)) {}
+  VariableDataFlowSink &operator=(VariableDataFlowSink &&other) {
+    DataFlowSinkBase::operator=(std::move(other));
+    return *this;
+  }
+  virtual ~VariableDataFlowSink() = default;
 
   /**
    * Returns the size of the head element in bytes.
@@ -255,22 +309,10 @@ class VariableDataFlowSink : public NonCopyable {
    */
   pw::Result<uint32_t> getOffset() const;
 
-  /** @return The hub ID associated with the data flow source. */
-  uint64_t hubId() const {
-    return mHubId;
-  }
-
-  /** @return The ID of this data flow. */
-  uint32_t dataFlowId() const {
-    return mDataFlowId;
-  }
-
  private:
-  VariableDataFlowSink(uint64_t hubId, uint32_t dataFlowId)
-      : mHubId(hubId), mDataFlowId(dataFlowId) {}
-
-  uint64_t mHubId = 0;
-  uint32_t mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+  VariableDataFlowSink(uint64_t hubId, uint32_t dataFlowId,
+                       DataFlowSinkCallback &callback)
+      : DataFlowSinkBase(hubId, dataFlowId, callback) {}
 };
 
 }  // namespace chre

@@ -16,6 +16,7 @@
 
 #include "chre/util/nanoapp/data_flow_manager.h"
 
+#include "chre/util/nanoapp/data_flow_sink.h"
 #include "chre/util/nanoapp/data_flow_source.h"
 #include "chre/util/status.h"
 #include "chre_api/chre/data_flow.h"
@@ -23,14 +24,14 @@
 namespace chre {
 
 DataFlowManager::~DataFlowManager() {
-  // mSources must be empty before destruction. It is not an error to have
-  // leftover source instances so we don't log here.
+  // The lists must be empty before destruction. It is not an error to have
+  // leftover source or sink instances so we don't log here.
   mSources.clear();
+  mSinks.clear();
 }
 
 bool DataFlowManager::handleDataFlowEvent(uint16_t eventType,
                                           const void *eventData) {
-  // TODO(b/502282382): Add sink event support.
   switch (eventType) {
     case CHRE_EVENT_DATA_FLOW_CREATED: {
       auto *info = static_cast<const chreDataFlowCreatedInfo *>(eventData);
@@ -56,17 +57,26 @@ bool DataFlowManager::handleDataFlowEvent(uint16_t eventType,
       }
       return true;
     }
+    case CHRE_EVENT_DATA_FLOW_SINK_CREATED: {
+      auto *info = static_cast<const chreDataFlowSinkInfo *>(eventData);
+      mCallback.onDataFlowSinkRegistered(*info);
+      return true;
+    }
+    case CHRE_EVENT_DATA_FLOW_STOPPED: {
+      auto *info = static_cast<const chreDataFlowStoppedInfo *>(eventData);
+      if (auto *sink = findSink(info->hubId, info->dataFlowId); sink) {
+        sink->callback().onSourceStopped(*sink);
+      }
+      return true;
+    }
     case CHRE_EVENT_DATA_FLOW_ALERT: {
       auto *alert = static_cast<const chreDataFlowNewDataAlert *>(eventData);
-      if (auto *source = findSource(alert->dataFlowId); source) {
+      if (auto *sink = findSink(alert->hubId, alert->dataFlowId); sink) {
+        sink->callback().onDataAlert(*sink);
+      } else if (auto *source = findSource(alert->dataFlowId); source) {
         source->callback().onDataAlert(*source);
-        // TODO(b/502282382): Once sink callbacks are supported, first check if
-        // this is a sink alert based on the combination of hub and endpoint id,
-        // then check the sources. We should always return true for this type of
-        // event.
-        return true;
       }
-      break;
+      return true;
     }
     default:
       break;
@@ -82,6 +92,20 @@ DataFlowSourceBase *DataFlowManager::findSource(uint32_t dataFlowId) {
   for (DataFlowSourceBase &source : mSources) {
     if (source.dataFlowId() == dataFlowId) {
       return &source;
+    }
+  }
+  return nullptr;
+}
+
+void DataFlowManager::addSink(DataFlowSinkBase &sink) {
+  mSinks.push_back(sink);
+}
+
+DataFlowSinkBase *DataFlowManager::findSink(uint64_t hubId,
+                                            uint32_t dataFlowId) {
+  for (DataFlowSinkBase &sink : mSinks) {
+    if (sink.hubId() == hubId && sink.dataFlowId() == dataFlowId) {
+      return &sink;
     }
   }
   return nullptr;

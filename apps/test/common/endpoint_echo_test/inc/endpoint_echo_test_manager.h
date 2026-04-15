@@ -45,7 +45,7 @@ class EndpointEchoTestService final
 /**
  * Handles requests for the Endpoint Echo Test nanoapp.
  */
-class EndpointEchoTestManager {
+class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
  public:
   /**
    * Allows the manager to do any init necessary as part of nanoappStart.
@@ -133,32 +133,33 @@ class EndpointEchoTestManager {
                                     uint16_t eventType, const void *eventData);
 
   /**
-   * Handle a CHRE event for the data flow echo test path.
+   * Callback invoked on a CHRE_EVENT_DATA_FLOW_SINK_CREATED event.
+   *
+   * @param info The info associated with the sink creation.
    */
-  bool handleEventDataFlowTest(uint32_t senderInstanceId, uint16_t eventType,
-                               const void *eventData);
+  void onDataFlowSinkRegistered(const chreDataFlowSinkInfo &info) override;
 
   /**
-   * Handles the CHRE_EVENT_DATA_FLOW_SINK_CREATED event for variable size data
-   * flow.
+   * Initializes the variable size data flow.
+   * @param info The info associated with the sink creation.
    */
-  bool handleVariableDataFlowSinkCreated(const chreDataFlowSinkInfo *info);
+  void initVariableSizeDataFlow(const chreDataFlowSinkInfo &info);
 
   /**
-   * Handles the CHRE_EVENT_DATA_FLOW_SINK_CREATED event for fixed size data
-   * flow.
+   * Initializes the fixed size data flow.
+   * @param info The info associated with the sink creation.
    */
-  bool handleFixedDataFlowSinkCreated(const chreDataFlowSinkInfo *info);
+  void initFixedSizeDataFlow(const chreDataFlowSinkInfo &info);
 
   /**
-   * Handles the CHRE_EVENT_DATA_FLOW_ALERT event for variable size data flow.
+   * Handles the data alert for the variable size data flow.
    */
-  bool handleVariableDataFlowAlert();
+  void handleVariableSizeDataAlert();
 
   /**
-   * Handles the CHRE_EVENT_DATA_FLOW_ALERT event for fixed size data flow.
+   * Handles the data alert for the fixed size data flow.
    */
-  bool handleFixedDataFlowAlert();
+  void handleFixedSizeDataAlert();
 
   /**
    * Closes and resets all data flow sinks and sources.
@@ -227,7 +228,24 @@ class EndpointEchoTestManager {
     EndpointEchoTestManager &mManager;
   };
 
+  /**
+   * Concrete implementation of the callback interface for data flow sinks.
+   */
+  class EndpointEchoDataFlowSinkCallback : public chre::DataFlowSinkCallback {
+   public:
+    explicit EndpointEchoDataFlowSinkCallback(EndpointEchoTestManager &manager)
+        : mManager(manager) {}
+
+    void onDataAlert(const chre::DataFlowSinkBase &sink) override;
+
+    void onSourceStopped(const chre::DataFlowSinkBase &sink) override;
+
+   private:
+    EndpointEchoTestManager &mManager;
+  };
+
   EndpointEchoDataFlowSourceCallback mSourceCallback{*this};
+  EndpointEchoDataFlowSinkCallback mSinkCallback{*this};
 
   /** pw_rpc service used to process the RPCs. */
   EndpointEchoTestService mEndpointEchoTestService;
@@ -267,7 +285,7 @@ class EndpointEchoTestManager {
 
   bool mMessageDataFlowStopped = false;
   bool mEchoDataFlowSinkStopped = false;
-  bool mIsDataFlowSinkConfigured = false;
+  bool mIsRemoteSinkConfigured = false;
 };
 
 typedef chre::Singleton<EndpointEchoTestManager>

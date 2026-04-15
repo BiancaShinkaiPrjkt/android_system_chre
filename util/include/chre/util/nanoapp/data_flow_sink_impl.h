@@ -16,12 +16,11 @@
 
 #pragma once
 
-#include "chre_api/chre.h"
-
 #include <cstdint>
 
 #include "chre/util/nanoapp/data_flow_sink.h"
 #include "chre/util/status.h"
+#include "chre_api/chre.h"
 #include "pw_result/result.h"
 #include "pw_span/span.h"
 #include "pw_status/status.h"
@@ -30,49 +29,15 @@ namespace chre {
 
 template <typename ElementType>
 pw::Result<DataFlowSink<ElementType>> DataFlowSink<ElementType>::create(
-    uint64_t hubId, uint32_t dataFlowId) {
-  uint32_t status = chreDataFlowSinkEnable(hubId, dataFlowId);
+    const chreDataFlowSinkInfo &info, DataFlowSinkCallback &callback) {
+  if (info.elementSize != sizeof(ElementType) ||
+      info.alignment != alignof(ElementType)) {
+    return pw::Status::FailedPrecondition();
+  }
+  uint32_t status = chreDataFlowSinkEnable(info.hubId, info.dataFlowId);
   if (status == CHRE_STATUS_OK) {
-    return DataFlowSink<ElementType>(hubId, dataFlowId);
+    return DataFlowSink<ElementType>(info.hubId, info.dataFlowId, callback);
   }
-  return toPwStatus(status);
-}
-
-template <typename ElementType>
-DataFlowSink<ElementType>::DataFlowSink(DataFlowSink &&other)
-    : mHubId(other.mHubId), mDataFlowId(other.mDataFlowId) {
-  other.mHubId = 0;
-  other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-}
-
-template <typename ElementType>
-DataFlowSink<ElementType> &DataFlowSink<ElementType>::operator=(
-    DataFlowSink &&other) {
-  if (this != &other) {
-    if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-      chreDataFlowSinkDisable(mHubId, mDataFlowId);
-    }
-    mHubId = other.mHubId;
-    mDataFlowId = other.mDataFlowId;
-    other.mHubId = 0;
-    other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-  }
-  return *this;
-}
-
-template <typename ElementType>
-DataFlowSink<ElementType>::~DataFlowSink() {
-  if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-    chreDataFlowSinkDisable(mHubId, mDataFlowId);
-  }
-}
-
-template <typename ElementType>
-pw::Status DataFlowSink<ElementType>::getState() const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSinkGetState(mHubId, mDataFlowId);
   return toPwStatus(status);
 }
 
@@ -153,45 +118,14 @@ pw::Result<uint32_t> DataFlowSink<ElementType>::getOffset() const {
 }
 
 inline pw::Result<VariableDataFlowSink> VariableDataFlowSink::create(
-    uint64_t hubId, uint32_t dataFlowId) {
-  uint32_t status = chreDataFlowSinkEnable(hubId, dataFlowId);
+    const chreDataFlowSinkInfo &info, DataFlowSinkCallback &callback) {
+  if (info.elementSize != CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) {
+    return pw::Status::FailedPrecondition();
+  }
+  uint32_t status = chreDataFlowSinkEnable(info.hubId, info.dataFlowId);
   if (status == CHRE_STATUS_OK) {
-    return VariableDataFlowSink(hubId, dataFlowId);
+    return VariableDataFlowSink(info.hubId, info.dataFlowId, callback);
   }
-  return toPwStatus(status);
-}
-
-inline VariableDataFlowSink::VariableDataFlowSink(VariableDataFlowSink &&other)
-    : mHubId(other.mHubId), mDataFlowId(other.mDataFlowId) {
-  other.mHubId = 0;
-  other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-}
-
-inline VariableDataFlowSink &VariableDataFlowSink::operator=(
-    VariableDataFlowSink &&other) {
-  if (this != &other) {
-    if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-      chreDataFlowSinkDisable(mHubId, mDataFlowId);
-    }
-    mHubId = other.mHubId;
-    mDataFlowId = other.mDataFlowId;
-    other.mHubId = 0;
-    other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
-  }
-  return *this;
-}
-
-inline VariableDataFlowSink::~VariableDataFlowSink() {
-  if (mDataFlowId != CHRE_DATA_FLOW_ID_INVALID) {
-    chreDataFlowSinkDisable(mHubId, mDataFlowId);
-  }
-}
-
-inline pw::Status VariableDataFlowSink::getState() const {
-  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
-    return pw::Status::NotFound();
-  }
-  uint32_t status = chreDataFlowSinkGetState(mHubId, mDataFlowId);
   return toPwStatus(status);
 }
 

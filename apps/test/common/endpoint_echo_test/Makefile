@@ -16,6 +16,7 @@ NANOAPP_VERSION = 0x00000001
 # Source Code ##################################################################
 
 COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_manager.cc
+COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_sink.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_source.cc
 
 # Compiler Flags ###############################################################

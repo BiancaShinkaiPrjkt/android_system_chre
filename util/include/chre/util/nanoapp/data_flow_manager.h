@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "chre/util/nanoapp/data_flow_sink.h"
 #include "chre/util/nanoapp/data_flow_source.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/singleton.h"
@@ -23,10 +24,27 @@
 
 namespace chre {
 
+/** Callback interface for events not associated with a specific data flow. */
+class DataFlowGeneralCallback {
+ public:
+  virtual ~DataFlowGeneralCallback() = default;
+
+  /**
+   * Callback invoked on a CHRE_EVENT_DATA_FLOW_SINK_CREATED event.
+   *
+   * @param info The info associated with the sink creation.
+   */
+  virtual void onDataFlowSinkRegistered(const chreDataFlowSinkInfo &info) = 0;
+
+ protected:
+  DataFlowGeneralCallback() = default;
+};
+
 /** Manages data flow source and sink instances for a nanoapp. */
 class DataFlowManager : public NonCopyable {
  public:
-  DataFlowManager() = default;
+  explicit DataFlowManager(DataFlowGeneralCallback &callback)
+      : mCallback(callback) {}
   ~DataFlowManager();
 
   /**
@@ -41,6 +59,7 @@ class DataFlowManager : public NonCopyable {
 
  private:
   friend class DataFlowSourceBase;
+  friend class DataFlowSinkBase;
 
   /** Adds a data flow source to the manager. */
   void addSource(DataFlowSourceBase &source);
@@ -48,8 +67,20 @@ class DataFlowManager : public NonCopyable {
   /** Finds a data flow source given its id. */
   DataFlowSourceBase *findSource(uint32_t dataFlowId);
 
+  /** Adds a data flow sink to the manager. */
+  void addSink(DataFlowSinkBase &sink);
+
+  /** Finds a data flow sink given its hub and data flow ids. */
+  DataFlowSinkBase *findSink(uint64_t hubId, uint32_t dataFlowId);
+
   /** List of data flow sources managed by this instance. */
   pw::containers::future::IntrusiveList<DataFlowSourceBase> mSources;
+
+  /** List of data flow sinks managed by this instance. */
+  pw::containers::future::IntrusiveList<DataFlowSinkBase> mSinks;
+
+  /** Callback for events not associated with a specific data flow. */
+  DataFlowGeneralCallback &mCallback;
 };
 
 /**

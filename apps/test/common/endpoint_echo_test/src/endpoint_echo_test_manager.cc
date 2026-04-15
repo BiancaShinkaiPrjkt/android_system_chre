@@ -58,7 +58,7 @@ bool EndpointEchoTestManager::start() {
       return false;
     }
   }
-  chre::DataFlowManagerSingleton::init();
+  chre::DataFlowManagerSingleton::init(*this);
   return true;
 }
 
@@ -84,12 +84,6 @@ void EndpointEchoTestManager::handleEvent(uint32_t senderInstanceId,
   // the host-initiated part of the test as during the host-initiated part of
   // the test, the nanoapp acts as a simple echo service with no control
   // information.
-  // TODO(b/502282382): Remove this once the sink callback interface is added
-  // and supported by DataFlowManager.
-  if (handleEventDataFlowTest(senderInstanceId, eventType, eventData)) {
-    return;
-  }
-
   if (handleEventNanoappToHostTest(senderInstanceId, eventType, eventData)) {
     return;
   }
@@ -405,61 +399,27 @@ void EndpointEchoTestManager::closeDataFlows() {
     mVariableDataFlowSource.reset();
     mMessageDataFlowStopped = false;
     mEchoDataFlowSinkStopped = false;
-    mIsDataFlowSinkConfigured = false;
+    mIsRemoteSinkConfigured = false;
   }
 }
 
-bool EndpointEchoTestManager::handleEventDataFlowTest(
-    uint32_t /* senderInstanceId */, uint16_t eventType,
-    const void *eventData) {
-  switch (eventType) {
-    case CHRE_EVENT_DATA_FLOW_SINK_CREATED: {
-      const auto *info = static_cast<const chreDataFlowSinkInfo *>(eventData);
-      mMessageDataFlowEndpointId = info->endpointId;
+void EndpointEchoTestManager::onDataFlowSinkRegistered(
+    const chreDataFlowSinkInfo &info) {
+  mMessageDataFlowEndpointId = info.endpointId;
 
-      LOGI("Data flow sink created: hubId=%" PRIx64 ", endpointId=%" PRIx64
-           ", dataFlowId=%" PRIu32 ", elementSize=%" PRIu32,
-           info->hubId, info->endpointId, info->dataFlowId, info->elementSize);
+  LOGI("Data flow sink created: hubId=%" PRIx64 ", endpointId=%" PRIx64
+       ", dataFlowId=%" PRIu32 ", elementSize=%" PRIu32,
+       info.hubId, info.endpointId, info.dataFlowId, info.elementSize);
 
-      if (info->elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) {
-        return handleVariableDataFlowSinkCreated(info);
-      } else {
-        return handleFixedDataFlowSinkCreated(info);
-      }
-    }
-
-    case CHRE_EVENT_DATA_FLOW_ALERT: {
-      LOGI("Received data flow alert");
-      if (!mIsDataFlowSinkConfigured) {
-        LOGE("Received data flow alert before sink configure done");
-        failTest("Received data flow alert before sink configure done");
-        return true;
-      }
-
-      if (mVariableDataFlowSink.has_value()) {
-        return handleVariableDataFlowAlert();
-      } else if (mDataFlowSink.has_value()) {
-        return handleFixedDataFlowAlert();
-      } else {
-        LOGE("No data flow sink configured");
-        failTest("No data flow sink configured");
-        return true;
-      }
-    }
-
-    case CHRE_EVENT_DATA_FLOW_STOPPED: {
-      LOGI("Data flow stopped");
-      mMessageDataFlowStopped = true;
-      closeDataFlows();
-      return true;
-    }
+  if (info.elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) {
+    initVariableSizeDataFlow(info);
+  } else {
+    initFixedSizeDataFlow(info);
   }
-
-  return false;
 }
 
-bool EndpointEchoTestManager::handleVariableDataFlowSinkCreated(
-    const chreDataFlowSinkInfo *info) {
+void EndpointEchoTestManager::initVariableSizeDataFlow(
+    const chreDataFlowSinkInfo &info) {
   LOGI("Creating VariableDataFlowSource");
   auto source = chre::VariableDataFlowSource::createAsync(
       CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
@@ -468,23 +428,22 @@ bool EndpointEchoTestManager::handleVariableDataFlowSinkCreated(
   if (!source.ok()) {
     LOGE("Failed to create VariableDataFlowSource");
     failTest("Failed to create VariableDataFlowSource");
-    return true;
+    return;
   }
   mVariableDataFlowSource = std::move(source.value());
 
   LOGI("Creating VariableDataFlowSink");
-  auto sink = chre::VariableDataFlowSink::create(info->hubId, info->dataFlowId);
+  auto sink = chre::VariableDataFlowSink::create(info, mSinkCallback);
   if (!sink.ok()) {
     LOGE("Failed to create VariableDataFlowSink");
     failTest("Failed to create VariableDataFlowSink");
-    return true;
+    return;
   }
   mVariableDataFlowSink = std::move(sink.value());
-  return true;
 }
 
-bool EndpointEchoTestManager::handleFixedDataFlowSinkCreated(
-    const chreDataFlowSinkInfo *info) {
+void EndpointEchoTestManager::initFixedSizeDataFlow(
+    const chreDataFlowSinkInfo &info) {
   LOGI("Creating DataFlowSource");
   auto source = chre::DataFlowSource<uint8_t>::createAsync(
       CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
@@ -493,28 +452,47 @@ bool EndpointEchoTestManager::handleFixedDataFlowSinkCreated(
   if (!source.ok()) {
     LOGE("Failed to create DataFlowSource");
     failTest("Failed to create DataFlowSource");
-    return true;
+    return;
   }
   mDataFlowSource = std::move(source.value());
 
   LOGI("Creating DataFlowSink");
-  auto sink =
-      chre::DataFlowSink<uint8_t>::create(info->hubId, info->dataFlowId);
+  auto sink = chre::DataFlowSink<uint8_t>::create(info, mSinkCallback);
   if (!sink.ok()) {
     LOGE("Failed to create DataFlowSink");
     failTest("Failed to create DataFlowSink");
-    return true;
+    return;
   }
   mDataFlowSink = std::move(sink.value());
-  return true;
 }
 
-bool EndpointEchoTestManager::handleVariableDataFlowAlert() {
+void EndpointEchoTestManager::EndpointEchoDataFlowSinkCallback::onDataAlert(
+    const chre::DataFlowSinkBase &sink) {
+  LOGI("Received data flow alert");
+  if (!mManager.mIsRemoteSinkConfigured) {
+    LOGE("Received data flow alert before sink configure done");
+    mManager.failTest("Received data flow alert before sink configure done");
+    return;
+  }
+
+  if (mManager.mVariableDataFlowSink.has_value() &&
+      &sink == &mManager.mVariableDataFlowSink.value()) {
+    mManager.handleVariableSizeDataAlert();
+  } else if (mManager.mDataFlowSink.has_value() &&
+             &sink == &mManager.mDataFlowSink.value()) {
+    mManager.handleFixedSizeDataAlert();
+  } else {
+    LOGE("No data flow sink configured");
+    mManager.failTest("No data flow sink configured");
+  }
+}
+
+void EndpointEchoTestManager::handleVariableSizeDataAlert() {
   auto offsetResult = mVariableDataFlowSink->getOffset();
   if (!offsetResult.ok()) {
     LOGE("Failed to get offset from data flow sink");
     failTest("Failed to get offset from data flow sink");
-    return true;
+    return;
   }
   uint32_t offset = offsetResult.value();
   LOGI("Data flow sink offset is %" PRIu32, offset);
@@ -531,21 +509,21 @@ bool EndpointEchoTestManager::handleVariableDataFlowAlert() {
       mEchoDataFlowSinkStopped = true;
       closeDataFlows();
       failTest("Failed to get head size from data flow sink");
-      return true;
+      return;
     }
 
     uint32_t numBytes = headSizeResult.value();
     if (numBytes == 0) {
       LOGE("Failed to handle variable data flow alert, numBytes == 0");
       failTest("Failed to handle variable data flow alert, numBytes == 0");
-      return true;
+      return;
     }
 
     auto buffer = chre::MakeUniqueArray<uint8_t[]>(numBytes);
     if (buffer.isNull()) {
       LOGE("Failed to allocate memory for popping element");
       failTest("Failed to allocate memory for popping element");
-      return true;
+      return;
     }
 
     pw::ByteSpan element(reinterpret_cast<std::byte *>(buffer.get()), numBytes);
@@ -557,7 +535,7 @@ bool EndpointEchoTestManager::handleVariableDataFlowAlert() {
       mEchoDataFlowSinkStopped = true;
       closeDataFlows();
       failTest("Failed to pop from data flow sink");
-      return true;
+      return;
     }
 
     LOGI("Popped %" PRIu32 " bytes from data flow sink", numBytes);
@@ -565,14 +543,14 @@ bool EndpointEchoTestManager::handleVariableDataFlowAlert() {
     if (!mVariableDataFlowSource.has_value()) {
       LOGE("No VariableDataFlowSource available to push");
       failTest("No VariableDataFlowSource available to push");
-      return true;
+      return;
     }
 
     if (!mVariableDataFlowSource->push(pw::span<const std::byte>(element))
              .ok()) {
       LOGE("Failed to push to VariableDataFlowSource");
       failTest("Failed to push to VariableDataFlowSource");
-      return true;
+      return;
     }
     LOGI("Pushed %" PRIu32 " bytes to VariableDataFlowSource", numBytes);
 
@@ -580,20 +558,19 @@ bool EndpointEchoTestManager::handleVariableDataFlowAlert() {
     if (!newOffsetResult.ok()) {
       LOGE("Failed to get offset from data flow sink");
       failTest("Failed to get offset from data flow sink");
-      return true;
+      return;
     }
     offset = newOffsetResult.value();
     LOGI("Remaining offset is %" PRIu32, offset);
   }
-  return true;
 }
 
-bool EndpointEchoTestManager::handleFixedDataFlowAlert() {
+void EndpointEchoTestManager::handleFixedSizeDataAlert() {
   auto offsetResult = mDataFlowSink->getOffset();
   if (!offsetResult.ok()) {
     LOGE("Failed to get offset from data flow sink");
     failTest("Failed to get offset from data flow sink");
-    return true;
+    return;
   }
   uint32_t offset = offsetResult.value();
   LOGI("Data flow sink offset is %" PRIu32, offset);
@@ -610,7 +587,7 @@ bool EndpointEchoTestManager::handleFixedDataFlowAlert() {
       mEchoDataFlowSinkStopped = true;
       closeDataFlows();
       failTest("Failed to peek from data flow sink");
-      return true;
+      return;
     }
     pw::span<const uint8_t> data = peekResult.value();
     uint32_t numBytes = data.size();
@@ -620,14 +597,14 @@ bool EndpointEchoTestManager::handleFixedDataFlowAlert() {
     if (!mDataFlowSource.has_value()) {
       LOGE("No DataFlowSource available to push");
       failTest("No DataFlowSource available to push");
-      return true;
+      return;
     }
 
     auto pushResult = mDataFlowSource->push(data, /* allOrNothing= */ true);
     if (!pushResult.ok()) {
       LOGE("Failed to push to DataFlowSource");
       failTest("Failed to push to DataFlowSource");
-      return true;
+      return;
     }
     numBytes = pushResult.value();
     LOGI("Pushed %" PRIu32 " elements to DataFlowSource", numBytes);
@@ -635,18 +612,37 @@ bool EndpointEchoTestManager::handleFixedDataFlowAlert() {
     if (!mDataFlowSink->release(numBytes).ok()) {
       LOGE("Failed to release from data flow sink");
       failTest("Failed to release from data flow sink");
-      return true;
+      return;
     }
     auto newOffsetResult = mDataFlowSink->getOffset();
     if (!newOffsetResult.ok()) {
       LOGE("Failed to get offset from data flow sink");
       failTest("Failed to get offset from data flow sink");
-      return true;
+      return;
     }
     offset = newOffsetResult.value();
     LOGI("Remaining offset is %" PRIu32, offset);
   }
-  return true;
+}
+
+void EndpointEchoTestManager::EndpointEchoDataFlowSinkCallback::onSourceStopped(
+    const chre::DataFlowSinkBase &sink) {
+  if (!mManager.mIsRemoteSinkConfigured ||
+      (mManager.mVariableDataFlowSink.has_value() &&
+       &sink != &mManager.mVariableDataFlowSink.value()) ||
+      (mManager.mDataFlowSink.has_value() &&
+       &sink != &mManager.mDataFlowSink.value())) {
+    LOGE(
+        "Received source stopped before sink configure done or for unexpected "
+        "data flow");
+    mManager.failTest(
+        "Received source stopped before sink configure done or for unexpected "
+        "data flow");
+    return;
+  }
+  LOGI("Data flow stopped");
+  mManager.mMessageDataFlowStopped = true;
+  mManager.closeDataFlows();
 }
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
@@ -692,7 +688,7 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
     mManager.failTest("Failed to configure echo data flow sink");
     return;
   }
-  mManager.mIsDataFlowSinkConfigured = true;
+  mManager.mIsRemoteSinkConfigured = true;
 }
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
@@ -705,7 +701,7 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onDataAlert(
     const chre::DataFlowSourceBase & /* source */) {
-  if (!mManager.mIsDataFlowSinkConfigured) {
+  if (!mManager.mIsRemoteSinkConfigured) {
     LOGE("Received data flow alert before sink configure done");
     mManager.failTest("Received data flow alert before sink configure done");
     return;

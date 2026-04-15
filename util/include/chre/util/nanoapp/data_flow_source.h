@@ -99,6 +99,9 @@ class DataFlowSourceBase
   /**
    * Destroys the data flow.
    *
+   * The registered DataFlowSourceCallback will never be invoked with this
+   * instance after the destructor runs.
+   *
    * See {@link chreDataFlowDestroy()} for more details.
    */
   virtual ~DataFlowSourceBase();
