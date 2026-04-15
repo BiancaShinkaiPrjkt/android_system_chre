@@ -297,15 +297,41 @@ struct chreDataFlowInvalidated {
 #define CHRE_DATA_FLOW_NAME_MAX_LEN 50
 
 /**
- * Data flow sink domains, a bitmask of uint32_t.
+ * Data flow sink domains, a bitmask of uint32_t. These constants are used as a
+ * bitmask to specify the supportable domains (or destinations) for a data flow
+ * when it is created. They determine which types of endpoints are allowed to
+ * become sinks and read data from the data flow.
+ *
+ * When calling chreDataFlowCreateAsync(), the nanoapp passes a bitmask of these
+ * values (e.g., CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP |
+ * CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE) to explicitly declare the domains
+ * the data flow must be able to support.
  *
  * @defgroup CHRE_DATA_FLOW sink domains
  * @{
  */
 
+/** Represents an invalid or unspecified domain. */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_INVALID        (UINT32_C(0))
+
+/**
+ * Indicates that the data flow can be consumed by other nanoapps running
+ * locally on the same Context Hub.
+ */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP  (UINT32_C(1) << 0)
+
+/**
+ * Indicates that the data flow can be consumed by endpoints running on the
+ * host processor (e.g., the main Android Application Processor). It allows
+ * Android apps or host-side services to act as sinks for this data flow.
+ */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE (UINT32_C(1) << 1)
+
+/**
+ * These define a reserved range of bit flags available for vendor-specific
+ * extensions. Vendors can use these bits to support custom offload endpoints
+ * as sinks for the data flow without conflicting with standardized CHRE domains.
+ */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_VENDOR_START   (UINT32_C(1) << 21)
 #define CHRE_DATA_FLOW_SINK_DOMAIN_VENDOR_END     (UINT32_C(1) << 31)
 
