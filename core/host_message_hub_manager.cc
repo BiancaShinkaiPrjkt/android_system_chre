@@ -206,7 +206,7 @@ void HostMessageHubManager::sendMessage(MessageHubId hubId, SessionId sessionId,
                                         uint32_t sequenceNumber) {
   LockGuard<Mutex> lock(mHubsOpLock);
   if (pw::IntrusivePtr<Hub> hub = getHub(hubId); hub) {
-    auto dataCopy = mMsgAllocator.MakeUniqueArray<std::byte>(data.size());
+    auto dataCopy = mMsgAllocator.MakeUnique<std::byte[]>(data.size());
     if (dataCopy == nullptr) {
       LOGE("Failed to allocate endpoint message from host hub 0x%" PRIx64
            " over session %" PRIu16,
@@ -249,7 +249,7 @@ void HostMessageHubManager::registerDataFlowSink(
         return;
       }
       auto dataCopy =
-          mMsgAllocator.MakeUniqueArray<std::byte>(messageData->size());
+          mMsgAllocator.MakeUnique<std::byte[]>(messageData->size());
       if (dataCopy == nullptr) {
         LOGE("Failed to allocate data flow sink registration message data");
         return;

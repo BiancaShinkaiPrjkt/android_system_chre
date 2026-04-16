@@ -627,7 +627,7 @@ TEST_F(HostMessageHubTest, ReceiveMessage) {
 
   std::byte bytes[] = {std::byte{0xde}, std::byte{0xad}, std::byte{0xbe},
                        std::byte{0xef}};
-  auto data = pw::allocator::GetLibCAllocator().MakeUniqueArray<std::byte>(4);
+  auto data = pw::allocator::GetLibCAllocator().MakeUnique<std::byte[]>(4);
   std::memcpy(data.get(), bytes, sizeof(bytes));
   EXPECT_CALL(mHostCallback, onMessageReceived(kHostHub.id, sessionId,
                                                DataMatcher(bytes), 1, 2))

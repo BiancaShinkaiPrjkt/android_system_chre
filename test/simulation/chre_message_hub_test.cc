@@ -260,7 +260,7 @@ class MessageHubCallbackStoreData : public MessageHubCallbackBase {
 pw::UniquePtr<std::byte[]> createMessageData(
     pw::allocator::Allocator &allocator, size_t messageSize) {
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(messageSize);
+      allocator.MakeUnique<std::byte[]>(messageSize);
   EXPECT_NE(messageData.get(), nullptr);
   for (size_t i = 0; i < messageSize; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
@@ -543,7 +543,7 @@ TEST_F(ChreMessageHubTest, SendMessageToNanoappPermissionFailure) {
 
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < kMessageSize; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }

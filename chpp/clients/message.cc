@@ -669,7 +669,7 @@ static enum ChppAppErrorCode chppMsgOnMessageReceivedNotification(
       (struct ChppMsgDataParameters *)buf;
   static ChrePalPwAllocator allocator(gSystemApi);
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(parameters->size);
+      allocator.MakeUnique<std::byte[]>(parameters->size);
   memcpy(messageData.get(), parameters->data, parameters->size);
 
   gCallbacks->onMessageReceived(std::move(messageData), parameters->messageType,

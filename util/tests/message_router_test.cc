@@ -1313,7 +1313,7 @@ TEST_F(MessageRouterTest, SendMessageToSession) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1381,7 +1381,7 @@ TEST_F(MessageRouterTest, SendMessageToSession) {
     EXPECT_EQ(messageFromCallback2.data[i], static_cast<std::byte>(i + 1));
   }
 
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1408,7 +1408,7 @@ TEST_F(MessageRouterTest, SendMessageOnHalfOpenSessionIsRejected) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1447,7 +1447,7 @@ TEST_F(MessageRouterTest, SendMessageOnHalfOpenSessionIsRejected) {
   messageHub2->onSessionOpenComplete(sessionId);
 
   // Send message from messageHub:1 to messageHub2:2
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1467,7 +1467,7 @@ TEST_F(MessageRouterTest, SendMessageOnHalfOpenSessionIsRejected) {
     EXPECT_EQ(messageFromCallback2.data[i], static_cast<std::byte>(i + 1));
   }
 
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1629,7 +1629,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionInvalidHubAndSession) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1704,7 +1704,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionCallbackFailureClosesSession) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1779,7 +1779,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionCallbackFailureClosesSession) {
   wasMessageReceivedCalled1 = false;
   wasMessageReceivedCalled2 = false;
   wasMessageReceivedCalled3 = false;
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1787,7 +1787,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionCallbackFailureClosesSession) {
                                         /* messageType= */ 1,
                                         /* messagePermissions= */ 0,
                                         sessionId2));
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1805,7 +1805,7 @@ TEST_F(MessageRouterTest, MessageHubCallbackCanCallOtherMessageHubAPIs) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1860,7 +1860,7 @@ TEST_F(MessageRouterTest, MessageHubCallbackCanCallOtherMessageHubAPIs) {
                                       /* messagePermissions= */ 0, sessionId));
 
   // Send message from messageHub2:2 to messageHub:1
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }

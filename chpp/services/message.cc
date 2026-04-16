@@ -445,7 +445,7 @@ static enum ChppAppErrorCode chppMsgServiceSendMessage(
     static ChrePalPwAllocator allocator(
         messageServiceContext->service.appContext->systemApi);
     pw::UniquePtr<std::byte[]> messageData =
-        allocator.MakeUniqueArray<std::byte>(parameters->size);
+        allocator.MakeUnique<std::byte[]>(parameters->size);
     memcpy(messageData.get(), parameters->data, parameters->size);
 
     if (!messageServiceContext->api->sendMessage(
