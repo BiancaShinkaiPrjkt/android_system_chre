@@ -43,7 +43,8 @@
 namespace chre {
 
 /**
- * AOC-specific implementation of a BT socket.
+ * Implementation of a BT socket that directly uses the pw_bluetooth_proxy
+ * module as the underlying implementation.
  */
 class PlatformBtSocketBase : public NonCopyable {
  public:
