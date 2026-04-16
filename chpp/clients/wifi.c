@@ -519,12 +519,12 @@ static void chppWifiGetCapabilitiesResult(
     CHPP_LOGD("chppWifiGetCapabilitiesResult received capabilities=0x%" PRIx32,
               result->capabilities);
 
-    CHPP_ASSERT((result->capabilities & CHPP_WIFI_DEFAULT_CAPABILITIES) ==
-                CHPP_WIFI_DEFAULT_CAPABILITIES);
     if (result->capabilities != CHPP_WIFI_DEFAULT_CAPABILITIES) {
       CHPP_LOGE("WiFi capabilities 0x%" PRIx32 " != 0x%" PRIx32,
                 result->capabilities, CHPP_WIFI_DEFAULT_CAPABILITIES);
     }
+    CHPP_ASSERT((result->capabilities & CHPP_WIFI_DEFAULT_CAPABILITIES) ==
+                CHPP_WIFI_DEFAULT_CAPABILITIES);
 
     clientContext->capabilitiesValid = true;
     clientContext->capabilities = result->capabilities;
