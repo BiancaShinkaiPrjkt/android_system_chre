@@ -41,10 +41,17 @@ public class GtsContextHubCrossValidationWwanTest extends GtsContextHubTestBase 
     @Before
     public void setUp() {
         ContextHubInfo contextHubInfo = getContextHubInfo();
-        NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
-                "chre_cross_validator_wwan.napp");
-        mCrossValidator = new ChreCrossValidatorWwan(
-                getContextHubManager(), contextHubInfo, nappBinary);
+
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mCrossValidator = new ChreCrossValidatorWwan(
+                    getContextHubManager(), contextHubInfo);
+        } else {
+            NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
+                    "chre_cross_validator_wwan.napp");
+            mCrossValidator = new ChreCrossValidatorWwan(
+                    getContextHubManager(), contextHubInfo, nappBinary);
+        }
+
         mCrossValidator.init();
     }
 

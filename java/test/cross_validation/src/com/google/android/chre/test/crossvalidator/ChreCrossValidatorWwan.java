@@ -98,7 +98,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
             new AtomicReference<ChreCrossValidationWwan.WwanCellInfoResult>(null);
 
     private boolean mInitialAirplaneMode;
-    private final SettingsUtil mSettingsUtil;
+    private SettingsUtil mSettingsUtil;
 
     public ChreCrossValidatorWwan(
             ContextHubManager contextHubManager,
@@ -109,7 +109,17 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                 "Nanoapp given to cross validator is not the designated chre cross"
                         + " validation nanoapp.",
                 nanoAppBinary.getNanoAppId() == NANOAPP_ID);
+        setupCommon();
+    }
 
+    public ChreCrossValidatorWwan(
+            ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo) {
+        super(contextHubManager, contextHubInfo, NANOAPP_ID);
+        setupCommon();
+    }
+
+    private void setupCommon() {
         Context context =
                 androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
                         .getTargetContext();
@@ -198,7 +208,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     private void createAndSendMessage(int type) {
         NanoAppMessage message =
                 NanoAppMessage.createMessageToNanoApp(
-                        mNappBinary.getNanoAppId(), type, new byte[0]);
+                        mNanoAppId, type, new byte[0]);
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
             Assert.fail("Failed to create and send WWAN message");
