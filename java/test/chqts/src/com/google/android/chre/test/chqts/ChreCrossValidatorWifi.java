@@ -38,6 +38,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -427,7 +428,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             if (batch == null) return;
 
             if (batch.isOver()) {
-                String error = String.format("Batch %d: More results than expected (%d > %d)",
+                String error = String.format(Locale.US,
+                        "Batch %d: More results than expected (%d > %d)",
                         scanIndex, batch.mResults.size(), batch.mExpectedSize);
                 setErrorStr(error);
                 return;
@@ -441,8 +443,9 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             }
 
             StringBuilder errorMsg = new StringBuilder();
-            boolean success = verifyScanResultCounts(apResults, chreResults, errorMsg)
-                    && verifyChreResultsMatchAp(chreResults, apResults, errorMsg);
+            boolean countSuccess = verifyScanResultCounts(apResults, chreResults, errorMsg);
+            boolean matchSuccess = verifyChreResultsMatchAp(chreResults, apResults, errorMsg);
+            boolean success = countSuccess && matchSuccess;
 
             if (success) {
                 Log.i(TAG, "Verification successful for batch " + scanIndex);
@@ -463,7 +466,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         Log.i(TAG, "Counts: AP=" + apCount + ", CHRE=" + chreCount + ", MAX="
                    + mExpectedMaxChreResultCanHandle);
         if (chreCount < expectedMinCount) {
-            errorMsg.append(String.format("Count too low: AP=%d, CHRE=%d, expected at least %d; ",
+            errorMsg.append(String.format(Locale.US,
+                    "Count too low: AP=%d, CHRE=%d, expected at least %d; ",
                     apCount, chreCount, expectedMinCount));
             return false;
         }
@@ -485,6 +489,12 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 if (!chreWifiResultMatchesAp(chreResult, match, errorMsg)) allMatched = false;
                 seenApBssids.add(chreBssid);
             } else {
+                String chreLog = String.format(Locale.US,
+                        "BSSID: %s, SSID: \"%s\", RSSI: %ddBm, Band: %d, Ch: %dMHz, Age: %dms",
+                        chreBssid, chreResult.getSsid(), chreResult.getRssi(),
+                        chreResult.getBand(), chreResult.getPrimaryChannel(),
+                        chreResult.getAgeMs());
+                Log.i(TAG, "CHRE BSSID not found in AP. CHRE result -> " + chreLog);
                 errorMsg.append("CHRE BSSID not in AP: ").append(chreBssid).append("; ");
                 allMatched = false;
             }
@@ -499,7 +509,12 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                                               StringBuilder errorMsg) {
         boolean allMatched = true;
         for (ScanResult apResult : apResults) {
-            if (!seenApBssids.contains(apResult.BSSID)) {
+            if (!seenApBssids.contains(apResult.BSSID.toLowerCase(Locale.US))) {
+                String apLog = String.format(Locale.US,
+                        "BSSID: %s, SSID: \"%s\", RSSI: %ddBm, Freq: %dMHz, TS: %dus",
+                        apResult.BSSID, apResult.SSID, apResult.level,
+                        apResult.frequency, apResult.timestamp);
+                Log.i(TAG, "AP BSSID not found in CHRE. AP result -> " + apLog);
                 if (apResults.size() <= mExpectedMaxChreResultCanHandle) {
                     errorMsg.append("AP BSSID not in CHRE: ").append(apResult.BSSID).append("; ");
                     allMatched = false;
@@ -512,6 +527,9 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     private boolean chreWifiResultMatchesAp(ChreWifiScanResult chreResult, ScanResult apResult,
                                             StringBuilder errorMsg) {
         if (!chreResult.getSsid().equals(apResult.SSID)) {
+            Log.i(TAG, String.format(Locale.US, "SSID mismatch. AP BSSID: %s, AP SSID: \"%s\", "
+                    + "CHRE SSID: \"%s\"",
+                    apResult.BSSID, apResult.SSID, chreResult.getSsid()));
             errorMsg.append("SSID mismatch for ").append(apResult.BSSID).append("; ");
             return false;
         }
@@ -521,6 +539,10 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         WifiVenueInfo venueInfo = getVenueInfo(apResult);
         if (chreResult.getVenueGroup() != venueInfo.mVenueGroup
                 || chreResult.getVenueType() != venueInfo.mVenueType) {
+            Log.i(TAG, String.format(Locale.US,
+                    "Venue mismatch for %s. AP Venue: %d/%d, CHRE Venue: %d/%d",
+                    apResult.BSSID, venueInfo.mVenueGroup, venueInfo.mVenueType,
+                    chreResult.getVenueGroup(), chreResult.getVenueType()));
             errorMsg.append("Venue mismatch for ").append(apResult.BSSID)
                     .append(". AP: ").append(venueInfo.mVenueGroup).append("/")
                     .append(venueInfo.mVenueType).append(", CHRE: ")
@@ -571,7 +593,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         StringBuilder sb = new StringBuilder(18);
         for (byte b : bssid) {
             if (sb.length() > 0) sb.append(':');
-            sb.append(String.format("%02x", b & 0xFF));
+            sb.append(String.format(Locale.US, "%02x", b & 0xFF));
         }
         return sb.toString();
     }
