@@ -37,6 +37,7 @@ import org.junit.Assume;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -79,9 +80,9 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
     private static final int CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR = 1;
 
-    private final WifiManager mWifiManager;
-    private final BroadcastReceiver mWifiScanReceiver;
-    private final SettingsUtil mSettingsUtil;
+    private WifiManager mWifiManager;
+    private BroadcastReceiver mWifiScanReceiver;
+    private SettingsUtil mSettingsUtil;
 
     private boolean mInitialWifiEnabled;
     private boolean mInitialWifiScanningAlwaysEnabled;
@@ -167,10 +168,32 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         private int mVenueType = 0;
     }
 
+    /**
+     * Constructs a WiFi cross validator for a dynamically loaded nanoapp.
+     *
+     * @param nanoapp The binary of the dynamically loaded nanoapp to test.
+     */
     public ChreCrossValidatorWifi(NanoAppBinary nanoapp) {
         super(nanoapp);
         mNanoAppId = nanoapp.getNanoAppId();
+        setUpWifiComponents();
+    }
 
+    /**
+     * Constructs a WiFi cross validator for a statically linked (preloaded) nanoapp.
+     * This constructor defaults to using the CHRE_API_TEST_NANOAPP_ID.
+     */
+    public ChreCrossValidatorWifi() {
+        super(Arrays.asList(CHRE_API_TEST_NANOAPP_ID), true);
+        mNanoAppId = CHRE_API_TEST_NANOAPP_ID;
+        setUpWifiComponents();
+    }
+
+    /**
+     * Initializes the WiFi manager, settings utility,
+     * and scan receiver required for cross-validation.
+     */
+    private void setUpWifiComponents() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         mWifiManager = context.getSystemService(WifiManager.class);
         mSettingsUtil = new SettingsUtil(context);

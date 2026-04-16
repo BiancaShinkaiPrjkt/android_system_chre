@@ -38,10 +38,15 @@ public class GtsContextHubCrossValidationWifiTest extends GtsContextHubTestBase 
 
     @Before
     public void setUp() {
-        ContextHubInfo contextHubInfo = getContextHubInfo();
-        NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
-                "chre_api_test.napp");
-        mCrossValidator = new ChreCrossValidatorWifi(nappBinary);
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mCrossValidator = new ChreCrossValidatorWifi();
+        } else {
+            ContextHubInfo contextHubInfo = getContextHubInfo();
+            NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
+                    "chre_api_test.napp");
+            mCrossValidator = new ChreCrossValidatorWifi(nappBinary);
+        }
+
         mCrossValidator.init();
     }
 
