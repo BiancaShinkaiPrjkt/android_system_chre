@@ -63,26 +63,44 @@ public class ContextHubReliableMessageTestExecutor {
     public static final int NUM_MESSAGES_TO_SEND = 5;
 
     private static final String TAG = "ContextHubReliableMessageExecutor";
+    private static final long NANOAPP_ID = 0x476f6f6754000010L;
     private final NanoAppBinary mNanoAppBinary;
     private final ContextHubServiceTestHelper mTestHelper;
     private final ContextHubInfo mContextHubInfo;
+    private final boolean mIsStatic;
+    private final long mNanoAppId;
 
     public ContextHubReliableMessageTestExecutor(ContextHubManager contextHubManager,
             ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary) {
         mContextHubInfo = contextHubInfo;
         mNanoAppBinary = nanoAppBinary;
+        mIsStatic = false;
+        mNanoAppId = nanoAppBinary.getNanoAppId();
+        mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, contextHubManager);
+    }
+
+    public ContextHubReliableMessageTestExecutor(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo) {
+        mContextHubInfo = contextHubInfo;
+        mNanoAppBinary = null;
+        mIsStatic = true;
+        mNanoAppId = NANOAPP_ID;
         mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, contextHubManager);
     }
 
     /** Loads the nanopp */
     public void init() throws InterruptedException, TimeoutException {
         mTestHelper.init();
-        mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        if (!mIsStatic) {
+            mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        }
     }
 
     /** Unloads the nanoapp */
     public void deinit() {
-        mTestHelper.unloadNanoAppAssertSuccess(mNanoAppBinary.getNanoAppId());
+        if (!mIsStatic) {
+            mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        }
         mTestHelper.deinit();
     }
 
@@ -112,7 +130,7 @@ public class ContextHubReliableMessageTestExecutor {
         ContextHubClientCallback callback = new ContextHubClientCallback() {
             @Override
             public void onMessageFromNanoApp(ContextHubClient client, NanoAppMessage message) {
-                if (message.getNanoAppId() == mNanoAppBinary.getNanoAppId()) {
+                if (message.getNanoAppId() == mNanoAppId) {
                     switch (message.getMessageType()) {
                         case ChreReliableMessageTest.MessageType.TEST_RESULT_VALUE:
                             try {
@@ -158,7 +176,7 @@ public class ContextHubReliableMessageTestExecutor {
                         numMessages).setMessageSize(messageSize).build();
 
         NanoAppMessage startMsg = NanoAppMessage.createMessageToNanoApp(
-                mNanoAppBinary.getNanoAppId(),
+                mNanoAppId,
                 ChreReliableMessageTest.MessageType.SEND_MESSAGES_VALUE,
                 command.toByteArray());
 
@@ -193,7 +211,7 @@ public class ContextHubReliableMessageTestExecutor {
         ContextHubClientCallback callback = new ContextHubClientCallback() {
             @Override
             public void onMessageFromNanoApp(ContextHubClient client, NanoAppMessage message) {
-                if (message.getNanoAppId() == mNanoAppBinary.getNanoAppId()) {
+                if (message.getNanoAppId() == mNanoAppId) {
                     if (message.getMessageType()
                             == ChreReliableMessageTest.MessageType.NANOAPP_ECHO_MESSAGE_VALUE) {
                         if (verifyMessagePayload(message.getMessageBody(), messageSize)) {
@@ -209,7 +227,7 @@ public class ContextHubReliableMessageTestExecutor {
         ContextHubClient client = mTestHelper.createClient(callback);
 
         NanoAppMessage echoMsg = NanoAppMessage.createMessageToNanoApp(
-                mNanoAppBinary.getNanoAppId(),
+                mNanoAppId,
                 ChreReliableMessageTest.MessageType.NANOAPP_ECHO_MESSAGE_VALUE,
                 createMessagePayload(messageSize));
 
