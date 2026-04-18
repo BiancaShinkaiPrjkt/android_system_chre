@@ -512,6 +512,9 @@ void SensorRequestManager::handleSensorDataEvent(uint32_t sensorHandle,
       updateLastEvent(event);
     }
 
+    sensor.setLastSampleTimestamp(
+        SystemTime::getMonotonicTime().toRawNanoseconds());
+
     uint16_t eventType =
         getSampleEventTypeForSensorType(sensor.getSensorType());
 
@@ -634,7 +637,7 @@ void SensorRequestManager::logSensorRequestLogsToBuffer(
     const auto &log = mSensorRequestLogs[static_cast<size_t>(i)];
     const Sensor &sensor = mSensors[log.sensorHandle];
     debugDump.print("  ts=%" PRIu64 " instanceId=0x%" PRIx16
-                    " type=%s idx=%" PRIu8 " mask=%" PRIx16 " mode=%s",
+                    " type=%s idx=%" PRIu8 " mask=0x%" PRIx16 " mode=%s",
                     log.timestamp.toRawNanoseconds(), log.instanceId,
                     sensor.getSensorTypeName(), sensor.getSensorIndex(),
                     sensor.getTargetGroupMask(), getSensorModeName(log.mode));
@@ -659,7 +662,7 @@ void SensorRequestManager::logSensorSamplingStatusLogsToBuffer(
        i >= 0; i--) {
     const auto &log = mSensorSamplingUpdateLogs[static_cast<size_t>(i)];
     const Sensor &sensor = mSensors[log.sensorHandle];
-    debugDump.print("  ts=%" PRIu64 " type=%s idx=%" PRIu8 " mask=%" PRIx16
+    debugDump.print("  ts=%" PRIu64 " type=%s idx=%" PRIu8 " mask=0x%" PRIx16
                     " enable=%s intervalNs=%" PRIu64 " latencyNs=%" PRIu64,
                     log.timestamp.toRawNanoseconds(),
                     sensor.getSensorTypeName(), sensor.getSensorIndex(),
@@ -671,10 +674,43 @@ void SensorRequestManager::logSensorSamplingStatusLogsToBuffer(
   debugDump.print("\n");
 }
 
+void SensorRequestManager::logSensorLastSampleTimestampsToBuffer(
+    DebugDumpWrapper &debugDump) const {
+  debugDump.print(" Last Sample Received Timestamps:\n");
+  for (const auto &sensor : mSensors) {
+    uint64_t lastTimestamp = sensor.getLastSampleTimestamp();
+    if (lastTimestamp != 0) {
+      debugDump.print("  Sensor Type %s, idx=%" PRIu8 ", mask=0x%" PRIx16
+                      " ts=%" PRIu64 " ns\n",
+                      sensor.getSensorTypeName(), sensor.getSensorIndex(),
+                      sensor.getTargetGroupMask(), lastTimestamp);
+    }
+  }
+  debugDump.print("\n");
+}
+
+void SensorRequestManager::logSensorCurrentSamplingConfigToBuffer(
+    DebugDumpWrapper &debugDump) const {
+  debugDump.print(" Current Sensor Sampling Config:\n");
+  for (const auto &sensor : mSensors) {
+    const SensorRequest &request = sensor.getMaximalRequest();
+    bool enabled = (request.getMode() != SensorMode::Off);
+    debugDump.print("  Sensor Type %s, idx=%" PRIu8 ", mask=0x%" PRIx16
+                    ": en=%d, int=%" PRIu64 " ns, lat=%" PRIu64 " ns\n",
+                    sensor.getSensorTypeName(), sensor.getSensorIndex(),
+                    sensor.getTargetGroupMask(), enabled,
+                    request.getInterval().toRawNanoseconds(),
+                    request.getLatency().toRawNanoseconds());
+  }
+  debugDump.print("\n");
+}
+
 void SensorRequestManager::logStateToBuffer(DebugDumpWrapper &debugDump) const {
   logCurrentSensorStateToBuffer(debugDump);
   logSensorRequestLogsToBuffer(debugDump);
+  logSensorCurrentSamplingConfigToBuffer(debugDump);
   logSensorSamplingStatusLogsToBuffer(debugDump);
+  logSensorLastSampleTimestampsToBuffer(debugDump);
 }
 
 uint32_t SensorRequestManager::disableAllSubscriptions(Nanoapp *nanoapp) {
