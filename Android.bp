@@ -583,6 +583,7 @@ cc_test_host {
         "host/common/fragmented_load_transaction.cc",
         "host/common/hal_client.cc",
         "host/common/host_protocol_host.cc",
+        "host/hal_generic/common/bluetooth_socket_fbs_hal.cc",
         "host/hal_generic/common/data_flow_epoll_waiter.cc",
         "host/hal_generic/common/data_flow_manager.cc",
         "host/hal_generic/common/hal_client_manager.cc",
@@ -612,6 +613,7 @@ cc_test_host {
     ],
     shared_libs: [
         "android.frameworks.stats-V2-ndk",
+        "android.hardware.bluetooth.socket-V2-ndk",
         "android.hardware.contexthub-V5-ndk",
         "chre_atoms_log",
         "libaconfig_storage_read_api_cc",
@@ -634,6 +636,7 @@ cc_test_host {
         "-DCHRE_IS_HOST_BUILD",
         "-Wall",
         "-Werror",
+        "-Wthread-safety",
     ],
     test_options: {
         unit_test: true,

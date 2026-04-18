@@ -113,7 +113,8 @@ class TestableDataFlowManager : public DataFlowManager {
       : DataFlowManager(regionAllocator, wakelockManager, sendAlertFn) {}
   virtual ~TestableDataFlowManager() = default;
 
-  void setEpollWaiter(std::unique_ptr<DataFlowEpollWaiter> epollWaiter) {
+  void setEpollWaiter(std::unique_ptr<DataFlowEpollWaiter> epollWaiter)
+      NO_THREAD_SAFETY_ANALYSIS {
     mEpollWaiter = std::move(epollWaiter);
   }
 
