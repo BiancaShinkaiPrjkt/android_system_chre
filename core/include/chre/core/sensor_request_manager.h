@@ -253,6 +253,9 @@ class SensorRequestManager : public NonCopyable {
   void logCurrentSensorStateToBuffer(DebugDumpWrapper &debugDump) const;
   void logSensorRequestLogsToBuffer(DebugDumpWrapper &debugDump) const;
   void logSensorSamplingStatusLogsToBuffer(DebugDumpWrapper &debugDump) const;
+  void logSensorLastSampleTimestampsToBuffer(DebugDumpWrapper &debugDump) const;
+  void logSensorCurrentSamplingConfigToBuffer(
+      DebugDumpWrapper &debugDump) const;
 
   /**
    * Prints state in a string buffer. Must only be called from the context of

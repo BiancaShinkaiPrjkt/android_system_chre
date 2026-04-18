@@ -224,6 +224,22 @@ class Sensor : public PlatformSensor {
     return SensorTypeHelpers::getSensorTypeName(getSensorType());
   }
 
+  /**
+   * @return The timestamp of the last sample received for this sensor.
+   */
+  uint64_t getLastSampleTimestamp() const {
+    return mLastSampleTimestamp;
+  }
+
+  /**
+   * Sets the timestamp of the last sample received for this sensor.
+   *
+   * @param timestamp The timestamp of the last sample.
+   */
+  void setLastSampleTimestamp(uint64_t timestamp) {
+    mLastSampleTimestamp = timestamp;
+  }
+
  private:
   size_t getLastEventSize() {
     return SensorTypeHelpers::getLastEventSize(getSensorType());
@@ -256,6 +272,9 @@ class Sensor : public PlatformSensor {
 
   //! True if a flush request is pending for this sensor.
   AtomicBool mFlushRequestPending;
+
+  //! The timestamp of the last sample received.
+  uint64_t mLastSampleTimestamp = 0;
 };
 
 }  // namespace chre
