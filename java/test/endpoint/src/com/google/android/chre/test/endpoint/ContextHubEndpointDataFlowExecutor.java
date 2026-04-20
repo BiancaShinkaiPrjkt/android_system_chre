@@ -93,6 +93,8 @@ public class ContextHubEndpointDataFlowExecutor {
     private final TestLifecycleCallback mLifecycleCallback = new TestLifecycleCallback();
     private final TestDataFlowCallback mDataFlowCallback = new TestDataFlowCallback();
 
+    private final boolean mIsStatic;
+
     /** Whether the echo service nanoapp is loaded */
     private boolean mIsNanoappLoaded = false;
 
@@ -288,8 +290,16 @@ public class ContextHubEndpointDataFlowExecutor {
             ContextHubManager manager, ContextHubInfo info, NanoAppBinary nanoAppBinary) {
         mContextHubManager = manager;
         mContextHubInfo = info;
-        // TODO(b/468415989): Update to use nanoapp when available
         mNanoAppBinary = nanoAppBinary;
+        mIsStatic = (nanoAppBinary == null);
+    }
+
+    public ContextHubEndpointDataFlowExecutor(
+            ContextHubManager manager, ContextHubInfo info) {
+        mContextHubManager = manager;
+        mContextHubInfo = info;
+        mNanoAppBinary = null;
+        mIsStatic = true;
     }
 
     /** Initialization code that should be called in e.g. @Before. */
@@ -325,18 +335,22 @@ public class ContextHubEndpointDataFlowExecutor {
 
     /** Loads the echo service nanoapp if it is not already loaded. */
     private void loadEchoNanoapp() {
-        if (!mIsNanoappLoaded && mContextHubInfo != null && mNanoAppBinary != null) {
-            ChreTestUtil.loadNanoAppAssertSuccess(
-                    mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        if (!mIsNanoappLoaded && mContextHubInfo != null) {
+            if (!mIsStatic && mNanoAppBinary != null) {
+                ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppBinary);
+            }
             mIsNanoappLoaded = true;
         }
     }
 
     /** Unloads the echo service nanoapp if it is already loaded. */
     private void unloadEchoNanoapp() {
-        if (mIsNanoappLoaded && mContextHubInfo != null && mNanoAppBinary != null) {
-            ChreTestUtil.unloadNanoAppAssertSuccess(
-                    mContextHubManager, mContextHubInfo, mNanoAppBinary.getNanoAppId());
+        if (mIsNanoappLoaded && mContextHubInfo != null) {
+            if (!mIsStatic && mNanoAppBinary != null) {
+                ChreTestUtil.unloadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppBinary.getNanoAppId());
+            }
             mIsNanoappLoaded = false;
         }
     }

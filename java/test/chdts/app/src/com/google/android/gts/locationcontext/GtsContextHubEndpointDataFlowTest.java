@@ -42,12 +42,17 @@ public class GtsContextHubEndpointDataFlowTest extends GtsContextHubServiceTestB
     @Before
     public void setUp() {
         if (getContextHubInfo() != null) {
-            mExecutor =
-                    new ContextHubEndpointDataFlowExecutor(
-                            getContextHubManager(),
-                            getContextHubInfo(),
-                            ContextHubHostTestUtil.createNanoAppBinary(
-                                    getContextHubInfo(), "endpoint_echo_test.napp"));
+            if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+                mExecutor = new ContextHubEndpointDataFlowExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo());
+            } else {
+                mExecutor = new ContextHubEndpointDataFlowExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo(),
+                        ContextHubHostTestUtil.createNanoAppBinary(
+                                getContextHubInfo(), "endpoint_echo_test.napp"));
+            }
         } else {
             mExecutor = new ContextHubEndpointDataFlowExecutor(getContextHubManager());
         }
