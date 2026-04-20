@@ -50,12 +50,17 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
     @Before
     public void setUp() {
         if (getContextHubInfo() != null) {
-            mExecutor =
-                    new ContextHubEndpointEchoExecutor(
-                            getContextHubManager(),
-                            getContextHubInfo(),
-                            ContextHubHostTestUtil.createNanoAppBinary(
-                                    getContextHubInfo(), "endpoint_echo_test.napp"));
+            if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+                mExecutor = new ContextHubEndpointEchoExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo());
+            } else {
+                mExecutor = new ContextHubEndpointEchoExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo(),
+                        ContextHubHostTestUtil.createNanoAppBinary(
+                                getContextHubInfo(), "endpoint_echo_test.napp"));
+            }
         } else {
             mExecutor = new ContextHubEndpointEchoExecutor(getContextHubManager());
         }

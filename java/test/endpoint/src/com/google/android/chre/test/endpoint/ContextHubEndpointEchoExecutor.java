@@ -47,9 +47,6 @@ import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.pigweed.ChreRpcClient;
 import com.google.protobuf.Empty;
 
-import dev.chre.rpc.proto.EndpointEchoTest;
-import dev.pigweed.pw_rpc.Service;
-
 import org.junit.Assert;
 import org.junit.Assume;
 
@@ -66,6 +63,9 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+
+import dev.chre.rpc.proto.EndpointEchoTest;
+import dev.pigweed.pw_rpc.Service;
 
 /**
  * A test to validate endpoint connection and messaging with an service on the device. The device
@@ -107,6 +107,8 @@ public class ContextHubEndpointEchoExecutor {
 
     /** Whether the echo service nanoapp is loaded */
     private boolean mIsEchoNanoappLoaded = false;
+
+    private final long mNanoAppId;
 
     static class TestLifecycleCallback implements HubEndpointLifecycleCallback {
         TestLifecycleCallback() {
@@ -230,22 +232,53 @@ public class ContextHubEndpointEchoExecutor {
     }
 
     public ContextHubEndpointEchoExecutor(ContextHubManager manager) {
-        this(manager, /* info= */ null, /* EchoNanoappBinary= */ null);
+        this(manager, null, null);
     }
 
     public ContextHubEndpointEchoExecutor(
-            ContextHubManager manager, ContextHubInfo info, NanoAppBinary EchoNanoappBinary) {
-        if (EchoNanoappBinary != null) {
-            Assert.assertEquals(EchoNanoappBinary.getNanoAppId(), ECHO_SERVICE_NANOAPP_ID);
-        }
+            ContextHubManager manager, ContextHubInfo info) {
+        this(manager, info, null);
+    }
+
+    public ContextHubEndpointEchoExecutor(
+            ContextHubManager manager, ContextHubInfo info, NanoAppBinary echoNanoappBinary) {
         mContextHubManager = manager;
         mContextHubInfo = info;
-        mEchoNanoappBinary = EchoNanoappBinary;
+        mEchoNanoappBinary = echoNanoappBinary;
         mIsEchoNanoappLoaded = false;
+
+        if (echoNanoappBinary != null) {
+            Assert.assertEquals(echoNanoappBinary.getNanoAppId(), ECHO_SERVICE_NANOAPP_ID);
+            mNanoAppId = echoNanoappBinary.getNanoAppId();
+        } else {
+            mNanoAppId = ECHO_SERVICE_NANOAPP_ID;
+        }
+    }
+
+    /**
+     * Returns true if CHRE is implemented and the nanoapp is statically compiled in firmware.
+     */
+    private boolean isStaticMode() {
+        return mContextHubInfo != null && mEchoNanoappBinary == null;
+    }
+
+    /**
+     * Returns true if CHRE is implemented and the nanoapp must be dynamically loaded.
+     */
+    private boolean isDynamicMode() {
+        return mContextHubInfo != null && mEchoNanoappBinary != null;
     }
 
     public void init() {
-        loadEchoNanoapp();
+        if (isDynamicMode()) {
+            loadEchoNanoapp();
+        } else if (isStaticMode()) {
+            ChreTestUtil.assertNanoAppLoaded(
+                    mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
+            mIsEchoNanoappLoaded = true;
+        } else {
+            mIsEchoNanoappLoaded = false;
+        }
     }
 
     /** Deinitialization code that should be called in e.g. @After. */
@@ -724,9 +757,14 @@ public class ContextHubEndpointEchoExecutor {
 
     /** Loads the echo service nanoapp if it is not already loaded. */
     private void loadEchoNanoapp() {
-        if (!mIsEchoNanoappLoaded && mContextHubInfo != null && mEchoNanoappBinary != null) {
-            ChreTestUtil.loadNanoAppAssertSuccess(
-                    mContextHubManager, mContextHubInfo, mEchoNanoappBinary);
+        if (!mIsEchoNanoappLoaded && mContextHubInfo != null) {
+            if (mEchoNanoappBinary != null) {
+                ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mEchoNanoappBinary);
+            } else {
+                ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
+            }
             mIsEchoNanoappLoaded = true;
         }
     }
