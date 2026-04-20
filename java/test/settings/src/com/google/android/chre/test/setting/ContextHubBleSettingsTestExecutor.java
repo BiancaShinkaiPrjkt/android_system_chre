@@ -128,7 +128,7 @@ public class ContextHubBleSettingsTestExecutor {
     }
 
     /** return true if a state change occurred */
-    private void setBluetoothMode(int wantedState) {
+    private void setBluetoothMode(int wantedState) throws InterruptedException {
         BroadcastReceiver receiver = mock(BroadcastReceiver.class);
         mContext.registerReceiver(
                 receiver, new IntentFilter(BluetoothAdapter.ACTION_BLE_STATE_CHANGED));
@@ -143,18 +143,20 @@ public class ContextHubBleSettingsTestExecutor {
                     mSettingsUtil.setBluetooth(true);
                 }
                 case BluetoothAdapter.STATE_BLE_ON -> {
-                    if (!mAdapter.isBleScanAlwaysAvailable()) {
-                        try {
-                            // Wait to ensure settings is propagated to Bluetooth
-                            Thread.sleep(1000);
-                        } catch (InterruptedException e) {
-                            assertWithMessage(e.getMessage()).fail();
-                        }
+                    int maxRetries = 40;
+                    int retryDelayMs = 50;
+                    int retries = 0;
+                    while (!mAdapter.isBleScanAlwaysAvailable() && retries < maxRetries) {
+                        // Wait to ensure the settings change is propagated to Bluetooth
+                        Thread.sleep(retryDelayMs);
+                        retries++;
                     }
                     // staying in BLE_ON is not possible without the scan setting
                     assertWithMessage(
                                     "Bluetooth scanning setting change failed to propagate to"
-                                            + " BluetoothAdapter after waiting 1000ms")
+                                            + " BluetoothAdapter after waiting "
+                                            + (maxRetries * retryDelayMs)
+                                            + "ms")
                             .that(mAdapter.isBleScanAlwaysAvailable())
                             .isTrue();
                     // When Bluetooth is ON, calling enableBLE will not do anything on its own. We
