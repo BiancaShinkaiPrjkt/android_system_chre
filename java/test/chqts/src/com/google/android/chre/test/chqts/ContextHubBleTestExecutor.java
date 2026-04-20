@@ -232,7 +232,15 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
 
     public ContextHubBleTestExecutor(NanoAppBinary nanoapp) {
         super(nanoapp);
+        initializeBle();
+    }
 
+    public ContextHubBleTestExecutor(long nanoAppId) {
+        super(nanoAppId);
+        initializeBle();
+    }
+
+    private void initializeBle() {
         BluetoothManager bluetoothManager = mContext.getSystemService(BluetoothManager.class);
         assertThat(bluetoothManager).isNotNull();
         mBluetoothAdapter = bluetoothManager.getAdapter();

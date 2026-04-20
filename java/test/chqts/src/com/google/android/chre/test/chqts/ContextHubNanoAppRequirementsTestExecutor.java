@@ -28,7 +28,7 @@ import java.util.List;
 import dev.chre.rpc.proto.ChreApiTest;
 
 public class ContextHubNanoAppRequirementsTestExecutor extends ContextHubChreApiTestExecutor {
-    private final List<Long> mPreloadedNanoappIds;
+    private List<Long> mPreloadedNanoappIds;
 
     private static final int CHRE_SENSOR_ACCELEROMETER_INTERVAL_NS = 20000000;
     private static final int CHRE_SENSOR_GYROSCOPE_INTERVAL_NS = 2500000;
@@ -75,9 +75,29 @@ public class ContextHubNanoAppRequirementsTestExecutor extends ContextHubChreApi
         }
     }
 
+    /**
+     * Constructs an executor for a dynamically loaded nanoapp.
+     *
+     * @param nanoapp The binary of the dynamically loaded nanoapp to test.
+     */
     public ContextHubNanoAppRequirementsTestExecutor(NanoAppBinary nanoapp) {
         super(nanoapp);
-        mPreloadedNanoappIds = new ArrayList<Long>();
+        initializePreloadedNanoapps();
+    }
+
+    /**
+     * Constructs an executor for a statically linked (preloaded) nanoapp.
+     * This constructor defaults to using the CHRE_API_TEST_NANOAPP_ID.
+     */
+    public ContextHubNanoAppRequirementsTestExecutor() {
+        super(CHRE_API_TEST_NANOAPP_ID);
+        initializePreloadedNanoapps();
+    }
+
+    /** Initializes the list of preloaded nanoapp IDs from the Context Hub. */
+    private void initializePreloadedNanoapps() {
+        mPreloadedNanoappIds = new ArrayList<>();
+
         for (long nanoappId : mContextHubManager.getPreloadedNanoAppIds(mContextHub)) {
             mPreloadedNanoappIds.add(nanoappId);
         }

@@ -39,8 +39,21 @@ public class ContextHubHostEndpointInfoTestExecutor extends ContextHubChreApiTes
     private static final int HOST_ENDPOINT_NOTIFICATION_TYPE_DISCONNECT = 0;
     private static final int CHRE_HOST_ENDPOINT_NOTIFICATION_EVENT = 0x0008;
 
+    /**
+     * Constructs an executor for a dynamically loaded nanoapp.
+     *
+     * @param nanoapp The binary of the dynamically loaded nanoapp to test.
+     */
     public ContextHubHostEndpointInfoTestExecutor(NanoAppBinary nanoapp) {
         super(nanoapp);
+    }
+
+    /**
+     * Constructs an executor for a statically linked (preloaded) nanoapp.
+     * This constructor defaults to using the CHRE_API_TEST_NANOAPP_ID.
+     */
+    public ContextHubHostEndpointInfoTestExecutor() {
+        super(CHRE_API_TEST_NANOAPP_ID);
     }
 
     /**
