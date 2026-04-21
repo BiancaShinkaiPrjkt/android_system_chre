@@ -877,7 +877,10 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * @return On success, the size of the current head element. Fails with
    * pw::Status::Unavailable() if there are no available elements.
    */
-  pw::Result<size_t> getHeadSize();
+  pw::Result<size_t> getHeadSize() {
+    ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+    return getHeadSizeInternal();
+  }
 
   /** @return The next contiguous span of the head element. */
   pw::Result<pw::ConstByteSpan> peek();
@@ -894,7 +897,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    */
   pw::Status release() {
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-    PW_TRY(checkState());
+    PW_TRY(checkStateInternal());
     PW_TRY(releaseNoNotify());
     maybeNotifyOnRead();
     return pw::OkStatus();
@@ -936,6 +939,12 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   VariableDataConsumer(const Region &region, internal::Queue &queue,
                        internal::ConsumerDesc &desc,
                        RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
+
+  /** Sets mCurrentHdr if not yet set. */
+  pw::Status maybeLoadCurrHeader();
+
+  /** Implementation of getHeadSize() without public API guards. */
+  pw::Result<size_t> getHeadSizeInternal();
 
   /**
    * release() but without notifying the Producer.

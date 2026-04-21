@@ -776,7 +776,10 @@ class ConsumerBase {
    * @param count The number of bytes to peek.
    * @return On success, a span over the next up-to-count contiguous bytes.
    */
-  pw::Result<pw::ConstByteSpan> peek(size_t count);
+  pw::Result<pw::ConstByteSpan> peek(size_t count) {
+    ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+    return peekInternal(count);
+  }
 
   /**
    * Releases count bytes starting with bytes which have been peek()ed.
@@ -786,10 +789,7 @@ class ConsumerBase {
    */
   pw::Status release(size_t count) {
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-    PW_TRY(checkState());
-    PW_TRY(releaseNoNotify(count));
-    maybeNotifyOnRead();
-    return pw::OkStatus();
+    return releaseInternal(count);
   }
 
   /**
@@ -800,10 +800,7 @@ class ConsumerBase {
    */
   pw::Status pop(pw::ByteSpan data) {
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-    PW_TRY(checkState());
-    PW_TRY(popNoNotify(data));
-    maybeNotifyOnRead();
-    return pw::OkStatus();
+    return popInternal(data);
   }
 
   /**
@@ -884,23 +881,22 @@ class ConsumerBase {
   pw::Status initialize(IdOrNotifyFn idOrNotifyFn,
                         std::optional<size_t> overwriteResetOffset);
 
-  /** Implementation of checkState(). */
+  /** Implementation of checkState() without public API guards. */
   pw::Status checkStateInternal();
 
-  /**
-   * release() but without notifying the Producer.
-   *
-   * @param count The number of bytes to release.
-   * @return pw::OkStatus() on success. See checkState() for error conditions.
-   */
+  /** Implementation of peek() without public API guards. */
+  pw::Result<pw::ConstByteSpan> peekInternal(size_t count);
+
+  /** Implementation of release() without public API guards. */
+  pw::Status releaseInternal(size_t count);
+
+  /** releaseInternal() without initial state check or notifications. */
   pw::Status releaseNoNotify(size_t count);
 
-  /**
-   * pop() but without notifying the Producer.
-   *
-   * @param data Span over the memory into which to pop data.
-   * @return pw::OkStatus() on success. See checkState() for error conditions.
-   */
+  /** Implementation of pop() without public API guards. */
+  pw::Status popInternal(pw::ByteSpan data);
+
+  /** popInternal() without initial state check or notifications. */
   pw::Status popNoNotify(pw::ByteSpan data);
 
   /**

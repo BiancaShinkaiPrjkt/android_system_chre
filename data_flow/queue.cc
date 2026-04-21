@@ -1346,8 +1346,8 @@ pw::Status ConsumerBase::checkStateInternal() {
   }
 }
 
-pw::Result<pw::ConstByteSpan> ConsumerBase::peek(size_t count) {
-  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+pw::Result<pw::ConstByteSpan> ConsumerBase::peekInternal(size_t count) {
+  PW_TRY(checkStateInternal());
   PW_TRY(checkAvailable(count));
   if (!mPeeked) {
     mPeeked = 0;
@@ -1376,6 +1376,13 @@ pw::Result<pw::ConstByteSpan> ConsumerBase::peek(size_t count) {
   return pw::ConstByteSpan(data, advance);
 }
 
+pw::Status ConsumerBase::releaseInternal(size_t count) {
+  PW_TRY(checkStateInternal());
+  PW_TRY(releaseNoNotify(count));
+  maybeNotifyOnRead();
+  return pw::OkStatus();
+}
+
 pw::Status ConsumerBase::releaseNoNotify(size_t count) {
   auto peeked = mPeeked ? *mPeeked : 0;
   if (count >= peeked) {
@@ -1398,6 +1405,13 @@ pw::Status ConsumerBase::releaseNoNotify(size_t count) {
   }
   PW_TRY(advanceReadIndex(count, /*buf=*/std::nullopt));
   return checkStateInternal();
+}
+
+pw::Status ConsumerBase::popInternal(pw::ByteSpan data) {
+  PW_TRY(checkStateInternal());
+  PW_TRY(popNoNotify(data));
+  maybeNotifyOnRead();
+  return pw::OkStatus();
 }
 
 pw::Status ConsumerBase::popNoNotify(pw::ByteSpan data) {
@@ -1443,7 +1457,6 @@ pw::Result<bool> ConsumerBase::isOverwritable() {
 }
 
 pw::Status ConsumerBase::checkAvailable(size_t count) {
-  PW_TRY(checkStateInternal());
   if (count > capacity()) {
     PW_LOG_ERROR("ConsumerBase::checkAvailable: count %zu exceeds capacity %zu",
                  count, capacity());
@@ -2006,11 +2019,11 @@ VariableDataConsumer::VariableDataConsumer(const Region &region,
                    offsetof(internal::VariableDataBlock, data),
                    std::move(remoteNotifyFn), memAccess) {}
 
-pw::Result<size_t> VariableDataConsumer::getHeadSize() {
-  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+pw::Result<size_t> VariableDataConsumer::getHeadSizeInternal() {
   if (mCurrentHdr) {
     return mCurrentHdr->sizeBytes;
   }
+  PW_TRY(checkStateInternal());
   internal::VariableElementHeader hdr;
   PW_TRY(Base::popNoNotify(pw::as_writable_bytes(pw::span(&hdr, 1))));
   mCurrentHdr = hdr;
@@ -2019,19 +2032,15 @@ pw::Result<size_t> VariableDataConsumer::getHeadSize() {
 
 pw::Result<pw::ConstByteSpan> VariableDataConsumer::peek() {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  if (!mCurrentHdr) {
-    PW_TRY(getHeadSize());
-  }
+  PW_TRY(checkStateInternal());
+  PW_TRY(maybeLoadCurrHeader());
   auto peeked = mPeeked ? *mPeeked : 0;
   // Peek from the remaining bytes of the current head element.
   return Base::peek(mCurrentHdr->sizeBytes - peeked);
 }
 
 pw::Status VariableDataConsumer::releaseNoNotify() {
-  // If an element hasn't yet been peeked, get the size of the next element.
-  if (!mCurrentHdr) {
-    PW_TRY(getHeadSize());
-  }
+  PW_TRY(maybeLoadCurrHeader());
   // Get the total size including alignment adjustment.
   auto totalSize = internal::alignTo(mCurrentHdr->sizeBytes,
                                      alignof(internal::VariableElementHeader));
@@ -2042,8 +2051,14 @@ pw::Status VariableDataConsumer::releaseNoNotify() {
 
 pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  if (!mCurrentHdr) {
-    PW_TRY(getHeadSize());
+  PW_TRY(checkStateInternal());
+  PW_TRY(maybeLoadCurrHeader());
+  if (buffer.size() < static_cast<size_t>(mCurrentHdr->sizeBytes)) {
+    PW_LOG_ERROR(
+        "VariableDataConsumer::pop: Buffer size %zu is smaller than "
+        "element size %" PRIu32,
+        buffer.size(), mCurrentHdr->sizeBytes);
+    return pw::Status::InvalidArgument();
   }
   buffer = buffer.subspan(0, mCurrentHdr->sizeBytes);
   PW_TRY(Base::popNoNotify(buffer));
@@ -2052,7 +2067,8 @@ pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
   constexpr size_t kAlignment = alignof(internal::VariableElementHeader);
   auto offset = mCurrentHdr->sizeBytes & (kAlignment - 1);
   auto adjustment = offset ? kAlignment - offset : 0;
-  PW_TRY(Base::release(adjustment));
+  PW_TRY(Base::releaseNoNotify(adjustment));
+  maybeNotifyOnRead();
   mCurrentHdr.reset();
   return pw::OkStatus();
 }
@@ -2075,6 +2091,10 @@ pw::Status VariableDataConsumer::resync(size_t offset) {
     maybeNotifyOnRead();
   }
   return pw::OkStatus();
+}
+
+pw::Status VariableDataConsumer::maybeLoadCurrHeader() {
+  return mCurrentHdr ? pw::OkStatus() : getHeadSizeInternal().status();
 }
 
 pw::Status VariableDataConsumer::overwriteFastForward(size_t offset) {

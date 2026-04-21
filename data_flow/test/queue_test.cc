@@ -1154,6 +1154,22 @@ TEST_F(QueueTest, VariableDataReserveCommitPop) {
   EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
 }
 
+TEST_F(QueueTest, VariableDataConsumerPopBufferTooSmall) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  // Push variable-length data.
+  std::vector<std::byte> data = {std::byte(1), std::byte(2), std::byte(3)};
+  EXPECT_EQ(mVarDataProducer->push(data), pw::OkStatus());
+
+  // Try to pop with a buffer that is too small.
+  std::vector<std::byte> popped(2);
+  pw::ByteSpan poppedSpan(popped);
+  EXPECT_EQ(mVarDataConsumers[0].pop(poppedSpan),
+            pw::Status::InvalidArgument());
+}
+
 TEST_F(QueueTest, VariableDataPushPeekRelease) {
   std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
