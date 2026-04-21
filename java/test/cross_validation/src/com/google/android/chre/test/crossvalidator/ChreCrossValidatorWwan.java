@@ -174,6 +174,11 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         }
     }
 
+    @Override
+    protected int getTeardownMessageType() {
+        return ChreCrossValidationWwan.MessageType.CHRE_CROSS_VALIDATION_TEARDOWN_VALUE;
+    }
+
     private void sleep(int millis) {
         try {
             Thread.sleep(millis);

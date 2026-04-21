@@ -40,10 +40,15 @@ public abstract class GtsContextHubCrossValidationSensorTestBase extends GtsCont
      */
     protected void setUpCrossValidator(int sensorType) {
         ContextHubInfo contextHubInfo = getContextHubInfo();
-        NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
-                "chre_cross_validator_sensor.napp");
-        mCrossValidator = new ChreCrossValidatorSensor(
-                getContextHubManager(), contextHubInfo, nappBinary, sensorType);
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mCrossValidator = new ChreCrossValidatorSensor(
+                    getContextHubManager(), contextHubInfo, sensorType);
+        } else {
+            NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
+                    "chre_cross_validator_sensor.napp");
+            mCrossValidator = new ChreCrossValidatorSensor(
+                    getContextHubManager(), contextHubInfo, nappBinary, sensorType);
+        }
         mCrossValidator.init();
     }
 

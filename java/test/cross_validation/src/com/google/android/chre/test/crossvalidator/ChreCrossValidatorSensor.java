@@ -132,7 +132,18 @@ public class ChreCrossValidatorSensor
         super(contextHubManager, contextHubInfo, nanoAppBinary);
         Assert.assertTrue("Nanoapp given to cross validator is not the designated chre cross"
                         + " validation nanoapp.",
-                nanoAppBinary.getNanoAppId() == NANO_APP_ID);
+                mNanoAppId == NANO_APP_ID);
+        setupCommon(apSensorType);
+    }
+
+    public ChreCrossValidatorSensor(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo, int apSensorType)
+            throws AssertionError {
+        super(contextHubManager, contextHubInfo, NANO_APP_ID);
+        setupCommon(apSensorType);
+    }
+
+    private void setupCommon(int apSensorType) {
         mApDatapointsQueue = new ConcurrentLinkedQueue<ApSensorDatapoint>();
         mChreDatapointsQueue = new ConcurrentLinkedQueue<ChreSensorDatapoint>();
         Assert.assertTrue(String.format("Sensor type %d is not recognized", apSensorType),
@@ -220,7 +231,7 @@ public class ChreCrossValidatorSensor
                 ChreCrossValidationSensor.StartCommand.newBuilder()
                         .setStartSensorCommand(startSensor).build();
         return NanoAppMessage.createMessageToNanoApp(
-                mNappBinary.getNanoAppId(), messageType, startCommand.toByteArray());
+                mNanoAppId, messageType, startCommand.toByteArray());
     }
 
     /**
@@ -234,7 +245,7 @@ public class ChreCrossValidatorSensor
                         .setSensorName(ByteString.copyFrom(mSensor.getName().getBytes()))
                         .build();
         return NanoAppMessage.createMessageToNanoApp(
-                mNappBinary.getNanoAppId(), messageType, infoCommand.toByteArray());
+                mNanoAppId, messageType, infoCommand.toByteArray());
     }
 
     @Override
@@ -417,6 +428,11 @@ public class ChreCrossValidatorSensor
     public void deinit() throws AssertionError {
         super.deinit();
         ChreTestUtil.unrestrictSensors();
+    }
+
+    @Override
+    protected int getTeardownMessageType() {
+        return ChreCrossValidationSensor.MessageType.CHRE_CROSS_VALIDATION_TEARDOWN_VALUE;
     }
 
     /*
