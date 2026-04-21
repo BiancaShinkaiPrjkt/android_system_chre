@@ -243,8 +243,11 @@ class ProducerBase {
         kBlockLayout = other.kBlockLayout;
         kDataOffset = other.kDataOffset;
         kBlockCapacity = other.kBlockCapacity;
+        kOpportunisticBlockUnlinkingSlack =
+            other.kOpportunisticBlockUnlinkingSlack;
         mDesc = other.mDesc;
         mCurrBlock = other.mCurrBlock;
+        mNoSkipBlock = other.mNoSkipBlock;
         mMinBlockCountTarget = other.mMinBlockCountTarget;
         mMaxBlockCountTarget = other.mMaxBlockCountTarget;
         mBlockCount = other.mBlockCount;
@@ -258,6 +261,10 @@ class ProducerBase {
         mState = other.mState;
         mMemAccessCnt = other.mMemAccessCnt;
         mExpansionCountCountdown = other.mExpansionCountCountdown;
+        mSetNoSkipBlock = other.mSetNoSkipBlock;
+        mShouldNotSkipFromNextBlock = other.mShouldNotSkipFromNextBlock;
+        mShouldNotSkipFromCurrBlock = other.mShouldNotSkipFromCurrBlock;
+        mRecheckAvailable = other.mRecheckAvailable;
       }
       other.mState = State::kMovedFrom;
     }
@@ -554,6 +561,15 @@ class ProducerBase {
   void updateBlockListAtBoundary();
 
   /**
+   * Unlinks and deallocates the given number of blocks from the block ring.
+   *
+   * Starts with the block after the current block.
+   *
+   * @param count The number of blocks to unlink and deallocate.
+   */
+  void unlinkAndDeallocateBlocks(size_t count);
+
+  /**
    * Updates the write index.
    *
    * If necessary, initializes a new block and updates the queue metadata to
@@ -714,9 +730,17 @@ class ProducerBase {
   pw::allocator::Layout kBlockLayout;
   uint32_t kDataOffset;
   uint32_t kBlockCapacity;
+  // The additional available capacity that must be present when
+  // opportunistically releasing blocks back to the allocator.
+  uint32_t kOpportunisticBlockUnlinkingSlack;
 
   ProducerDesc *mDesc;
   BlockHeader *mCurrBlock;
+  // Set to a block after which other blocks were de-allocated and cleared after
+  // returning to and then leaving the same block. Skipping from this block
+  // could overwrite what was the new next block in such a way that a slow
+  // consumer could not possibly follow the correct path.
+  BlockHeader *mNoSkipBlock = nullptr;
   size_t mMinBlockCountTarget;
   size_t mMaxBlockCountTarget;
   size_t mBlockCount;
@@ -730,6 +754,23 @@ class ProducerBase {
   State mState = State::kActive;
   uint8_t mMemAccessCnt = 0;
   bool mExpansionCountCountdown = false;
+  // Set to true when mNoSkipBlock is set and cleared when moving to the next
+  // block.
+  bool mSetNoSkipBlock = false;
+  // Set when clearing the skip index on the current block to indicate that the
+  // next block should not be skipped from. This avoids the case that at the
+  // start of the next block we skip due to an old consumer in the current block
+  // that was not initially aware of the original skip. That consumer could
+  // follow the old skip, then be stuck because the *next* next block was
+  // overwritten by the subsequent skip.
+  bool mShouldNotSkipFromNextBlock = false;
+  // Set when clearing mShouldNotSkipFromNextBlock, then unset on the next block
+  // transition.
+  bool mShouldNotSkipFromCurrBlock = false;
+  // Set to indicate that the next checkAvailable() call should always update
+  // mAvailable (thus also re-checking consumers for overwrite) even if
+  // mAvailable has sufficient space for the next operation.
+  bool mRecheckAvailable = false;
 };
 
 /** Base class for Consumers of any ElementType. */
@@ -759,6 +800,7 @@ class ConsumerBase {
         mCurrBlock = other.mCurrBlock;
         mCurrBlockIndex = other.mCurrBlockIndex;
         mBlockListEpoch = other.mBlockListEpoch;
+        mUpdatedEpoch = other.mUpdatedEpoch;
         mCurrentFlags = other.mCurrentFlags;
         mActive = true;
         mMemAccessCnt = other.mMemAccessCnt;
@@ -785,6 +827,7 @@ class ConsumerBase {
    * - pw::Status::Aborted(): The Producer is gone or this instance is empty.
    */
   pw::Status checkState() {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     return checkStateInternal();
   }
@@ -796,6 +839,7 @@ class ConsumerBase {
    * @return On success, a span over the next up-to-count contiguous bytes.
    */
   pw::Result<pw::ConstByteSpan> peek(size_t count) {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     return peekInternal(count);
   }
@@ -807,6 +851,7 @@ class ConsumerBase {
    * @return pw::OkStatus() on success. See checkState() for error conditions.
    */
   pw::Status release(size_t count) {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     return releaseInternal(count);
   }
@@ -818,6 +863,7 @@ class ConsumerBase {
    * @return pw::OkStatus() on success. See checkState() for error conditions.
    */
   pw::Status pop(pw::ByteSpan data) {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     return popInternal(data);
   }
@@ -856,7 +902,15 @@ class ConsumerBase {
     uint32_t baseIndex;
     uint32_t skipIndex;
     uint32_t readInBlock = 0;
+    uint16_t blockCount;
     bool rejectUpdate = false;
+  };
+
+  /** RAII wrapper for updating the epoch. */
+  struct ScopedEpochUpdate {
+    ConsumerBase *self;
+    explicit ScopedEpochUpdate(ConsumerBase &_self);
+    ~ScopedEpochUpdate();
   };
 
   /**
@@ -1018,6 +1072,9 @@ class ConsumerBase {
   std::optional<size_t> mPeeked;
   uint32_t mCurrBlockIndex = 0;
   uint32_t mBlockListEpoch;
+  // Temporary value updated through an API call and written to mBlockListEpoch
+  // before returning.
+  uint32_t mUpdatedEpoch;
   uint32_t mCurrentFlags = static_cast<uint32_t>(ProducerFlags::kNone);
   bool mActive = true;
   uint8_t mMemAccessCnt = 0;

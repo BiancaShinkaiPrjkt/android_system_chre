@@ -878,6 +878,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * pw::Status::Unavailable() if there are no available elements.
    */
   pw::Result<size_t> getHeadSize() {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     return getHeadSizeInternal();
   }
@@ -896,6 +897,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * there are no elements.
    */
   pw::Status release() {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     PW_TRY(checkStateInternal());
     PW_TRY(releaseNoNotify());

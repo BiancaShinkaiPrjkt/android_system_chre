@@ -2053,6 +2053,69 @@ TEST_F(MemoryAccessTest, GetQueueInfoAcquiresAndReleasesMemoryAccess) {
       __LINE__);
 }
 
+TEST_F(QueueTest, ProducerSetMaxBlockCountTargetReduceImmediateFree) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+  EXPECT_EQ(mProducer->getBlockCount(), kBaseMaxBlockCount);
+
+  // Reduce max block count target from 3 to 2. Since the queue is empty and
+  // there's available space, it should immediately free the extra block.
+  mProducer->setMaxBlockCountTarget(2);
+  EXPECT_EQ(mProducer->getBlockCount(), 2);
+}
+
+TEST_F(QueueTest, ProducerSetMaxBlockCountTargetReduceAsyncFree) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  EXPECT_EQ(mProducer->getBlockCount(), kBaseMaxBlockCount);
+
+  // Fill data into 3 blocks in the queue. Avoid advancing around to the initial
+  // block so that the producer has a block boundary immediately in front of it.
+  size_t initialCapacity = mProducer->capacity();
+  std::vector<int> data(initialCapacity - 1);
+  for (int i = 0; i < data.size(); ++i) {
+    data[i] = i;
+  }
+  EXPECT_RESULT_EQ(mProducer->push(data), data.size());
+  EXPECT_EQ(mProducer->size(), initialCapacity - 1);
+
+  // Reduce max block count target to 2. Since all blocks contain active data,
+  // the block count cannot be reduced immediately.
+  mProducer->setMaxBlockCountTarget(2);
+  EXPECT_EQ(mProducer->getBlockCount(), kBaseMaxBlockCount);
+  EXPECT_EQ(mProducer->size(), initialCapacity - 1);
+
+  // Push should be prevented because capacity is exceeded per the new limit.
+  EXPECT_EQ(mProducer->push(1), pw::Status::Unavailable());
+
+  // Pop one block's worth of data to free up the first block.
+  std::vector<int> poppedData(kBlockCapacity);
+  EXPECT_EQ(mConsumers[0].pop(poppedData), pw::OkStatus());
+  EXPECT_EQ(mProducer->size(), initialCapacity - kBlockCapacity - 1);
+
+  // Pushing one element will move the producer to the block boundary, allowing
+  // it to free the excess block that has been cleared up by the consumer.
+  EXPECT_EQ(mProducer->push(0xdeadbeef), pw::OkStatus());
+
+  // The block count should now be reduced to the new target.
+  EXPECT_EQ(mProducer->getBlockCount(), 2);
+}
+
+TEST_F(QueueTest, ProducerSetMaxBlockCountTargetBelowMinimumCapping) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+  EXPECT_EQ(mProducer->getMinBlockCountTarget(), kBaseMinBlockCount);
+
+  // Reduce max target to 1, which is below the initial min target of 3.
+  mProducer->setMaxBlockCountTarget(1);
+  EXPECT_EQ(mProducer->getMaxBlockCountTarget(), 1);
+  EXPECT_EQ(mProducer->getMinBlockCountTarget(), 1);
+}
+
 TEST_F(QueueTest, ConcurrencyStressTest) {
   // Initialize this before the consumer state so that the producerState is
   // valid while the consumer instances are being destroyed, as they notify the
@@ -2060,6 +2123,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   struct {
     std::mutex lock;
     std::condition_variable cv;
+    std::atomic<int> data = 0;
     bool notified = false;
   } producerState;
 
@@ -2072,6 +2136,8 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     std::optional<Consumer<int>> consumer;
     int lastPopped = -1;
     int overwriteCount = 0;
+    int lastRestored = -1;
+    int lastOverwritten = -1;
   };
   ConsumerState consumerStates[6];
 
@@ -2126,10 +2192,9 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   std::atomic<bool> stopTest = false;
 
   auto producerThreadFunc = [&]() {
-    int data = 0;
     auto kMaxBlockCount = kBaseMaxBlockCount + 4;
     while (!stopTest.load(std::memory_order_relaxed)) {
-      if (auto status = mProducer->push(data); !status.ok()) {
+      if (auto status = mProducer->push(producerState.data); !status.ok()) {
         ASSERT_EQ(status, pw::Status::Unavailable());
         std::unique_lock<std::mutex> lock(producerState.lock);
         producerState.cv.wait(lock, [&producerState, &stopTest]() {
@@ -2138,16 +2203,18 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
         });
         producerState.notified = false;
       } else {
-        data++;
+        producerState.data++;
       }
       auto maxBlockCountTarget = mProducer->getMaxBlockCountTarget();
-      if (data % (1 << 17) == 0 && maxBlockCountTarget < kMaxBlockCount) {
+      if (producerState.data % (1 << 17) == 0 &&
+          maxBlockCountTarget < kMaxBlockCount) {
         mProducer->setMaxBlockCountTarget(maxBlockCountTarget + 1);
         PW_LOG_INFO("Increased max block target count: %zu -> %zu",
                     maxBlockCountTarget, mProducer->getMaxBlockCountTarget());
       }
     }
-    PW_LOG_INFO("Producer thread exiting, push count %d", data);
+    PW_LOG_INFO("Producer thread exiting, push count %d",
+                producerState.data.load());
   };
 
   auto popLoop = [](ConsumerState &state) {
@@ -2156,13 +2223,16 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
       if (!result.ok()) {
         if (state.isOverwritable && result.status() == pw::Status::DataLoss()) {
           state.overwriteCount++;
+          if (state.lastPopped != -1) {
+            state.lastOverwritten = state.lastPopped;
+          }
           state.lastPopped = -1;
           continue;
         }
         EXPECT_EQ(result.status(), pw::Status::Unavailable());
         return result.status() == pw::Status::Unavailable();
       } else if (state.lastPopped == -1) {
-        state.lastPopped = result.value();
+        state.lastRestored = state.lastPopped = result.value();
       } else {
         EXPECT_EQ(result.value(), state.lastPopped + 1);
         if (result.value() != state.lastPopped + 1) {
@@ -2180,9 +2250,11 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
         if (!popLoop(state)) {
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d",
+              "overwrite count %d, state: %d, producer near: %d, last "
+              "overwritten: %d, last restored: %d",
               index, state.lastPopped, state.overwriteCount,
-              state.consumer->checkState().code());
+              state.consumer->checkState().code(), producerState.data.load(),
+              state.lastOverwritten, state.lastRestored);
           return;
         }
         // This consumer will not be notified for new data. Sleep a bit to wait
@@ -2199,9 +2271,11 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
         if (!popLoop(state)) {
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d",
+              "overwrite count %d, state: %d, producer near: %d, last "
+              "overwritten: %d, last restored: %d",
               index, state.lastPopped, state.overwriteCount,
-              state.consumer->checkState().code());
+              state.consumer->checkState().code(), producerState.data.load(),
+              state.lastOverwritten, state.lastRestored);
           return;
         }
       }
