@@ -808,7 +808,7 @@ class VariableDataProducer : protected internal::ProducerBase {
    * Clears the first element index in the new block.
    */
   void enterNextBlock(internal::BlockHeader *&block, uint32_t *correction,
-                      uint32_t &index, bool convertSkipToBase,
+                      uint32_t &index, bool doOneTimeTransitionOps,
                       std::optional<uint32_t> writeIndex) override;
 
   internal::InitBlockFn getInitBlockFn() override {

@@ -579,7 +579,8 @@ pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
                         ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).load(),
                         kBlockCapacity, mCurrBlockIndex, size)) {
     enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
-                   /*convertSkipToBase=*/true, /*writeIndex=*/std::nullopt);
+                   /*doOneTimeTransitionOps=*/true,
+                   /*writeIndex=*/std::nullopt);
   }
   mReserved += size;
   return pw::ByteSpan(begin, size);
@@ -611,7 +612,7 @@ pw::Status ProducerBase::truncate(size_t size) {
   // Advance to the new reservation size.
   advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, /*correction=*/nullptr,
                             size, /*data=*/std::nullopt,
-                            /*convertSkipToBase=*/false,
+                            /*doOneTimeTransitionOps=*/false,
                             /*writeIndex=*/std::nullopt);
   return pw::OkStatus();
 }
@@ -752,30 +753,29 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
         "ProducerBase::allocateAndInsertBlocks: Failed to allocate block");
     return pw::Status::ResourceExhausted();
   }
-  incrementEpoch(/*start=*/true);
-  ::chre::AtomicUint32Ref(tail->nextBlockOffsetBytes)
-      .store(mCurrBlock->nextBlockOffsetBytes);
-  if (!blockBoundary) {
-    // Subsequent blocks if any will be inserted at a block boundary.
-    blockBoundary = true;
-    // We are skipping from the middle of a block to the new block, so set
-    // the skip index appropriately.
-    ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).store(blockIndex);
-    // Free availability for expansion due to adding new blocks, starting with
-    // the distance to the skip index.
-    mExpansionFreeAvailability = mAvailable;
-    // Calculate the reduction to available space due to skipping from the
-    // current block. This applies until the producer returns to the skipped
-    // block, as it is blocked on the slowest non-overwritable consumers
-    // actually moving through the skipped portion of that block.
-    mUnavailableFromSkip =
-        ringDiff(mCurrBlock->baseIndex, mCurrBlock->skipIndex, kBlockCapacity);
+  {
+    ScopedEpochUpdate epochUpdate(*this, mBlockCount + allocatedCount);
+    ::chre::AtomicUint32Ref(tail->nextBlockOffsetBytes)
+        .store(mCurrBlock->nextBlockOffsetBytes);
+    if (!blockBoundary) {
+      // Subsequent blocks if any will be inserted at a block boundary.
+      blockBoundary = true;
+      // We are skipping from the middle of a block to the new block, so set
+      // the skip index appropriately.
+      ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).store(blockIndex);
+      // Free availability for expansion due to adding new blocks, starting with
+      // the distance to the skip index.
+      mExpansionFreeAvailability = mAvailable;
+      // Calculate the reduction to available space due to skipping from the
+      // current block. This applies until the producer returns to the skipped
+      // block, as it is blocked on the slowest non-overwritable consumers
+      // actually moving through the skipped portion of that block.
+      mUnavailableFromSkip = ringDiff(mCurrBlock->baseIndex,
+                                      mCurrBlock->skipIndex, kBlockCapacity);
+    }
+    ::chre::AtomicUint32Ref(mCurrBlock->nextBlockOffsetBytes)
+        .store(toOffset(mRegion.base, head));
   }
-  ::chre::AtomicUint32Ref(mCurrBlock->nextBlockOffsetBytes)
-      .store(toOffset(mRegion.base, head));
-  // Update mBlockCount so that it is reflected in the new epoch.
-  mBlockCount += allocatedCount;
-  incrementEpoch(/*start=*/false);
   mAvailable += allocatedCount * kBlockCapacity;
   mExpansionFreeAvailability += allocatedCount * kBlockCapacity;
   mExpansionCount += allocatedCount;
@@ -789,14 +789,15 @@ void ProducerBase::advanceWriteIndex(uint32_t count,
   auto *block = getTailBlock();
   uint32_t blockIndex = (writeIndex + correction) % kBlockCapacity;
   advanceBlockIndexWithData(block, blockIndex, &correction, count, data,
-                            /*convertSkipToBase=*/data.has_value(), writeIndex);
+                            /*doOneTimeTransitionOps=*/data.has_value(),
+                            writeIndex);
   // Update the write index in queue metadata.
   updateWriteIndex(block, writeIndex + count, correction);
 }
 
 void ProducerBase::advanceBlockIndexWithData(
     BlockHeader *&block, uint32_t &index, uint32_t *correction, uint32_t count,
-    std::optional<pw::ConstByteSpan> data, bool convertSkipToBase,
+    std::optional<pw::ConstByteSpan> data, bool doOneTimeTransitionOps,
     std::optional<uint32_t> writeIndex) {
   auto pending = count;
   while (pending > 0) {
@@ -817,15 +818,14 @@ void ProducerBase::advanceBlockIndexWithData(
     }
     pending -= advance;
     if (toNextBlock) {
-      // Only convert skip to base during a push(). If commit(), then the
-      // conversion would already have occurred on reserve().
-      enterNextBlock(block, correction, index, convertSkipToBase, writeIndex);
+      enterNextBlock(block, correction, index, doOneTimeTransitionOps,
+                     writeIndex);
     }
   }
 }
 
 void ProducerBase::enterNextBlock(BlockHeader *&block, uint32_t *correction,
-                                  uint32_t &index, bool convertSkipToBase,
+                                  uint32_t &index, bool doOneTimeTransitionOps,
                                   std::optional<uint32_t> writeIndex) {
   updateBlockListAtBoundary();
   auto *nextBlock = fromOffset<BlockHeader>(
@@ -833,17 +833,15 @@ void ProducerBase::enterNextBlock(BlockHeader *&block, uint32_t *correction,
       kBlockLayout);
   // If the next block was skipped from on the last visit, set its base
   // index to that skip index and reset the skip index.
-  if (convertSkipToBase &&
+  if (doOneTimeTransitionOps &&
       static_cast<uint32_t>(nextBlock->skipIndex) != kBlockCapacity) {
     // Remove the unavailable count from the original skip.
     mUnavailableFromSkip = 0;
     PW_ASSERT(mExpansionCount == 0);
-    // Increment the epoch, set the new base index and clear the skip index,
-    // then increment the epoch again to indicate that state is valid.
-    incrementEpoch(/*start=*/true);
+    // Update the indexes, updating the epoch around the operation.
+    ScopedEpochUpdate epochUpdate(*this);
     ::chre::AtomicUint32Ref(nextBlock->baseIndex).store(nextBlock->skipIndex);
     ::chre::AtomicUint32Ref(nextBlock->skipIndex).store(kBlockCapacity);
-    incrementEpoch(/*start=*/false);
   }
   if (correction) {
     // Update the index correction to be applied to the write index.
@@ -853,7 +851,7 @@ void ProducerBase::enterNextBlock(BlockHeader *&block, uint32_t *correction,
   }
   // Check if we are skipping into the next block.
   if (static_cast<uint32_t>(block->skipIndex) != kBlockCapacity) {
-    if (convertSkipToBase) {
+    if (doOneTimeTransitionOps) {
       // Start the countdown of the additional blocks. Once it hits zero, the
       // unavailable count will be applied to available space calculations.
       mExpansionCountCountdown = true;
@@ -890,14 +888,12 @@ void ProducerBase::updateBlockListAtBoundary() {
     if (!count) {
       return;
     }
-    incrementEpoch(/*start=*/true);
+    mAvailable += count * kBlockCapacity;
+    ScopedEpochUpdate epochUpdate(*this, mBlockCount + count);
     ::chre::AtomicUint32Ref(tail->nextBlockOffsetBytes)
         .store(mCurrBlock->nextBlockOffsetBytes);
     ::chre::AtomicUint32Ref(mCurrBlock->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head));
-    incrementEpoch(/*start=*/false);
-    mBlockCount += count;
-    mAvailable += count * kBlockCapacity;
   } else if (mBlockCount > mMaxBlockCountTarget) {
     // TODO(b/448384247): Implement deallocation of blocks.
   }
@@ -1942,9 +1938,10 @@ void VariableDataProducer::updateFirstElementIndex() {
 
 void VariableDataProducer::enterNextBlock(internal::BlockHeader *&block,
                                           uint32_t *correction, uint32_t &index,
-                                          bool convertSkipToBase,
+                                          bool doOneTimeTransitionOps,
                                           std::optional<uint32_t> writeIndex) {
-  Base::enterNextBlock(block, correction, index, convertSkipToBase, writeIndex);
+  Base::enterNextBlock(block, correction, index, doOneTimeTransitionOps,
+                       writeIndex);
   auto *varDataBlock = reinterpret_cast<internal::VariableDataBlock *>(block);
   varDataBlock->header.firstElementIndex = kBlockCapacity;
 }

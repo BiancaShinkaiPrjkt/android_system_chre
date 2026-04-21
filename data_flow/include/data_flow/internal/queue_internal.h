@@ -395,6 +395,26 @@ class ProducerBase {
     kStopped,
   };
 
+  /**
+   * RAII wrapper for incrementing the epoch counter before a block list
+   * modification, then after the modification, updating the block count and
+   * incrementing the epoch counter again with the new block count.
+   */
+  struct ScopedEpochUpdate {
+    ProducerBase *self;
+    size_t blockCount;
+
+    ScopedEpochUpdate(ProducerBase &_self,
+                      std::optional<size_t> _blockCount = {})
+        : self(&_self), blockCount(_blockCount.value_or(self->mBlockCount)) {
+      self->incrementEpoch(/*start=*/true);
+    }
+    ~ScopedEpochUpdate() {
+      self->mBlockCount = blockCount;
+      self->incrementEpoch(/*start=*/false);
+    }
+  };
+
   /** Checks creation arguments. */
   static pw::Status checkArgs(const AllocatorRegion &region,
                               size_t maxBlockCount, size_t minBlockCount);
@@ -488,10 +508,11 @@ class ProducerBase {
    * @param count The number of bytes to advance.
    * @param data [optional] The data to copy. The size is greater than or equal
    * to count.
-   * @param convertSkipToBase Iff true, converts the skip index to a base index
-   * in the next block. This is used to ensure that the conversion only happens
-   * once per transition in case the producer iterates through the blocks
-   * multiple times (e.g. reserve()/commit()).
+   * @param doOneTimeTransitionOps Iff true, performs operations that should
+   * only be done once per block transition (i.e. operations that should be done
+   * on push() or reserve() but not on commit() as that would cause the
+   * operation to be done twice). This includes converting the skip index to a
+   * base index in the next block and block list updates at the block boundary.
    * @param writeIndex [optional] If present, whenever leaving a block with the
    * skip index set, updates the write index within the block to enable a
    * following consumer to follow the skip index as appropriate.
@@ -499,7 +520,7 @@ class ProducerBase {
   void advanceBlockIndexWithData(BlockHeader *&block, uint32_t &index,
                                  uint32_t *correction, uint32_t count,
                                  std::optional<pw::ConstByteSpan> data,
-                                 bool convertSkipToBase,
+                                 bool doOneTimeTransitionOps,
                                  std::optional<uint32_t> writeIndex);
 
   /**
@@ -509,15 +530,13 @@ class ProducerBase {
    * @param [in,out] correction [optional] An optional index correction that is
    * updated on each block transition.
    * @param [out] index Stores the starting index in the next block.
-   * @param convertSkipToBase Iff true, converts the skip index to a base index
-   * in the next block. This is used to avoid converting more than once on the
-   * same block on commit() since it would have been done on reserve().
+   * @param doOneTimeTransitionOps See advanceBlockIndexWithData() for details.
    * @param writeIndex [optional] If present, whenever leaving a block with the
    * skip index set, updates the write index within the block to enable a
    * following consumer to follow the skip index as appropriate.
    */
   virtual void enterNextBlock(BlockHeader *&block, uint32_t *correction,
-                              uint32_t &index, bool convertSkipToBase,
+                              uint32_t &index, bool doOneTimeTransitionOps,
                               std::optional<uint32_t> writeIndex);
 
   /**
