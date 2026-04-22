@@ -82,6 +82,10 @@ public class ContextHubWifiSettingsTestExecutor {
         mExecutor = new ContextHubSettingsTestExecutor(binary);
     }
 
+    public ContextHubWifiSettingsTestExecutor() {
+        mExecutor = new ContextHubSettingsTestExecutor();
+    }
+
     /**
      * Should be called in a @Before method.
      */

@@ -43,6 +43,8 @@ import org.hamcrest.Matcher;
 import org.hamcrest.core.AllOf;
 import org.mockito.hamcrest.MockitoHamcrest;
 
+import java.util.Optional;
+
 /** A test to check for behavior when Bluetooth settings are changed. */
 public class ContextHubBleSettingsTestExecutor {
     private static final String TAG = "ContextHubBleSettingsTestExecutor";
@@ -50,20 +52,33 @@ public class ContextHubBleSettingsTestExecutor {
     private final Context mContext =
             InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-    private final BluetoothAdapter mAdapter;
+    private BluetoothAdapter mAdapter;
 
-    private final ContextHubSettingsTestExecutor mExecutor;
+    private ContextHubSettingsTestExecutor mExecutor;
 
-    private final SettingsUtil mSettingsUtil;
+    private SettingsUtil mSettingsUtil;
 
     private boolean mInitialBluetoothEnabled;
     private boolean mInitialScanningEnabled;
     private boolean mInitialAirplaneMode;
 
     public ContextHubBleSettingsTestExecutor(NanoAppBinary binary) {
+        initialize(Optional.ofNullable(binary));
+    }
+
+    public ContextHubBleSettingsTestExecutor() {
+        initialize(Optional.empty());
+    }
+
+    private void initialize(Optional<NanoAppBinary> binaryOpt) {
         mAdapter = mContext.getSystemService(BluetoothManager.class).getAdapter();
-        mExecutor = new ContextHubSettingsTestExecutor(binary);
         mSettingsUtil = new SettingsUtil(mContext);
+
+        if (binaryOpt.isPresent()) {
+            mExecutor = new ContextHubSettingsTestExecutor(binaryOpt.get());
+        } else {
+            mExecutor = new ContextHubSettingsTestExecutor();
+        }
     }
 
     /** Should be called in a @Before method. */

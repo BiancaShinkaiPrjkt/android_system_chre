@@ -47,9 +47,13 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
 
     private static final long TEST_TIMEOUT_SECONDS = 30;
 
+    private static final long CHRE_SETTINGS_TEST_NANOAPP_ID = 0x476f6f6754000003L;
+
     private final NanoAppBinary mNanoAppBinary;
 
     private final long mNanoAppId;
+
+    private final boolean mIsStatic;
 
     private final ContextHubClient mContextHubClient;
 
@@ -69,8 +73,23 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
     private final AtomicBoolean mTestSetupComplete = new AtomicBoolean(false);
 
     public ContextHubSettingsTestExecutor(NanoAppBinary binary) {
-        mNanoAppBinary = binary;
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
+        this(binary /* nanoAppBinary */,
+                binary.getNanoAppId() /* nanoAppId */,
+                false /* isStatic */);
+    }
+
+    public ContextHubSettingsTestExecutor() {
+        this(null /* nanoAppBinary */,
+                CHRE_SETTINGS_TEST_NANOAPP_ID /* nanoAppId */,
+                true /* isStatic */);
+    }
+
+    private ContextHubSettingsTestExecutor(
+                NanoAppBinary nanoAppBinary, long nanoAppId, boolean isStatic) {
+        mNanoAppBinary = nanoAppBinary;
+        mNanoAppId = nanoAppId;
+        mIsStatic = isStatic;
+
         Context context = InstrumentationRegistry.getTargetContext();
         mContextHubManager = context.getSystemService(ContextHubManager.class);
         Assert.assertTrue(mContextHubManager != null);
@@ -127,7 +146,10 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
      */
     public void init() {
         Assert.assertFalse("init() must not be invoked when already initialized", mInitialized);
-        ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        if (!mIsStatic) {
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        }
 
         mInitialized = true;
     }
@@ -202,7 +224,9 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
         if (mChreReset.get()) {
             Assert.fail("CHRE reset during the test");
         }
-        ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
         mContextHubClient.close();
 
         mInitialized = false;

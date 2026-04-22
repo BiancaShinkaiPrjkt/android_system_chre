@@ -43,6 +43,10 @@ public class ContextHubMicDisableSettingsTestExecutor {
         mExecutor = new ContextHubSettingsTestExecutor(binary);
     }
 
+    public ContextHubMicDisableSettingsTestExecutor() {
+        mExecutor = new ContextHubSettingsTestExecutor();
+    }
+
     /**
      * Should be called in a @Before method.
      */
