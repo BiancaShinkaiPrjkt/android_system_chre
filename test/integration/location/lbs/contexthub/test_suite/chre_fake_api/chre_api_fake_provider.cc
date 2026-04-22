@@ -22,6 +22,7 @@
 #include "absl/base/no_destructor.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.h"
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_detector.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.h"
@@ -111,6 +112,14 @@ ChreApiMsgFunctions *FakeChreApiProvider::GetChreApiMsgFunctions() {
   return &default_api_msg_calls_;
 }
 
+ChreApiDataFlowFunctions *FakeChreApiProvider::GetChreApiDataFlowFunctions() {
+  ChreApiDataFlowFunctions *overridden_functions = api_data_flow_calls_.get();
+  if (overridden_functions) {
+    return overridden_functions;
+  }
+  return &default_api_data_flow_calls_;
+}
+
 testing::NiceMock<ChreApiDetector> *FakeChreApiProvider::GetFakeDetector() {
   if (chre_api_fake_detector_ == nullptr) {
     chre_api_fake_detector_ =
@@ -132,6 +141,7 @@ void FakeChreApiProvider::ResetInstance() {
   ResetSensorInstance();
   ResetEventInstance();
   ResetMsgInstance();
+  ResetDataFlowInstance();
 }
 
 // static
@@ -177,6 +187,12 @@ void FakeChreApiProvider::ResetEventInstance() {
 // static
 void FakeChreApiProvider::ResetMsgInstance() {
   GetInstance()->SetChreApiFunctions(std::unique_ptr<ChreApiMsgFunctions>());
+}
+
+// static
+void FakeChreApiProvider::ResetDataFlowInstance() {
+  GetInstance()->SetChreApiFunctions(
+      std::unique_ptr<ChreApiDataFlowFunctions>());
 }
 
 }  // namespace contexthub

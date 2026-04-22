@@ -20,6 +20,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_re_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_wifi_fake.h"
@@ -27,6 +28,7 @@
 
 namespace {
 
+using ::lbs::contexthub::ChreApiDataFlowFunctions;
 using ::lbs::contexthub::ChreApiGnssFunctions;
 using ::lbs::contexthub::ChreApiReFunctions;
 using ::lbs::contexthub::ChreApiWifiFunctions;
@@ -96,6 +98,34 @@ TEST_NANOAPP(ChreApiWifiFakeTest, TestWifiFunctions) {
   FakeChreApiProvider::ResetInstance();
 
   EXPECT_NE(chreWifiGetCapabilities(), ChreWifiFunction().GetCapabilities());
+}
+
+TEST_NANOAPP(ChreApiDataFlowFakeTest, TestDataFlowFunctions) {
+  uint32_t dummyDataFlowId = 0;
+  EXPECT_NE(
+      chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
+      CHRE_STATUS_OK);
+
+  auto data_flow_calls = std::make_unique<ChreApiDataFlowFunctions>();
+  data_flow_calls->CreateAsync =
+      [](uint32_t /*sinkDomains*/, uint64_t /*minAverageWriteIntervalNs*/,
+         uint32_t /*maxAverageWriteBandwidthBytesPerSecond*/,
+         uint32_t /*sinkPermissions*/, uint32_t /*elementSize*/,
+         uint32_t /*alignment*/, uint32_t /*minElementCount*/,
+         uint32_t /*maxElementCount*/, const char * /*name*/,
+         uint32_t * /*dataFlowId*/) { return CHRE_STATUS_OK; };
+  FakeChreApiProvider::GetInstance()->SetChreApiFunctions(
+      std::move(data_flow_calls));
+
+  EXPECT_EQ(
+      chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
+      CHRE_STATUS_OK);
+
+  FakeChreApiProvider::ResetInstance();
+
+  EXPECT_NE(
+      chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
+      CHRE_STATUS_OK);
 }
 
 }  // namespace
