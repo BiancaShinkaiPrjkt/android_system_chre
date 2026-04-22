@@ -66,16 +66,37 @@ public class ContextHubPendingIntentTestExecutor {
     private final ContextHubInfo mContextHubInfo;
     private final ContextHubManager mContextHubManager;
     private final ContextHubServiceTestHelper mTestHelper;
+    private final boolean mIsStatic;
 
     private ContextHubClient mContextHubClient = null;
 
     public ContextHubPendingIntentTestExecutor(ContextHubManager contextHubManager,
             ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary) {
+        this(contextHubManager,
+                contextHubInfo,
+                nanoAppBinary /* nanoAppBinary */,
+                nanoAppBinary.getNanoAppId() /* nanoAppId */,
+                false /* isStatic */);
+    }
+
+    public ContextHubPendingIntentTestExecutor(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo, long nanoAppId) {
+        this(contextHubManager,
+                contextHubInfo,
+                null /* nanoAppBinary */,
+                nanoAppId /* nanoAppId */,
+                true /* isStatic */);
+    }
+
+    private ContextHubPendingIntentTestExecutor(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary,
+                    long nanoAppId, boolean isStatic) {
         mNanoAppBinary = nanoAppBinary;
+        mNanoAppId = nanoAppId;
+        mIsStatic = isStatic;
         mContextHubInfo = contextHubInfo;
         mContextHubManager = contextHubManager;
         mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, contextHubManager);
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
         IntentFilter filter = new IntentFilter(ACTION);
         mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_EXPORTED/*UNAUDITED*/);
         Intent intent = new Intent(ACTION).setPackage(mContext.getPackageName());
@@ -99,7 +120,9 @@ public class ContextHubPendingIntentTestExecutor {
      */
     public void basicPendingIntentTest(long sampleNanoAppId) {
         createClient(mNanoAppId);
-        checkLoadNanoApp();
+        if (!mIsStatic) {
+            checkLoadNanoApp();
+        }
 
         for (int i = 0; i < 10; i++) {
             short hostEndpointId = getIdFromNanoApp();
@@ -115,18 +138,24 @@ public class ContextHubPendingIntentTestExecutor {
             }
         }
 
-        checkUnloadNanoApp();
+        if (!mIsStatic) {
+            checkUnloadNanoApp();
+        }
         mContextHubClient.close();
 
         mContextHubClient = mTestHelper.createClient(mPendingIntent, sampleNanoAppId);
-        mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        if (!mIsStatic) {
+            mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        }
 
         NanoAppMessage message = NanoAppMessage.createMessageToNanoApp(mNanoAppId, MESSAGE_TYPE,
                 new byte[0]);
         int result = mContextHubClient.sendMessageToNanoApp(message);
         assertThat(result).isEqualTo(ContextHubTransaction.RESULT_SUCCESS);
 
-        mTestHelper.unloadNanoAppAssertSuccess(mNanoAppBinary.getNanoAppId());
+        if (!mIsStatic) {
+            mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        }
         ContextHubBroadcastReceiver.assertNoIntentEventReceived(
                 TIMEOUT_SECONDS_MESSAGE + TIMEOUT_INTENT_EVENT_SECONDS, TimeUnit.SECONDS);
     }

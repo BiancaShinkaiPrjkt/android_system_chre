@@ -35,6 +35,7 @@ import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubPendingIntentTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 import com.google.android.utils.chre.ContextHubServiceTestHelper;
 
 import org.junit.After;
@@ -57,29 +58,44 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
     public static final String ACTION = ContextHubPendingIntentTestExecutor.ACTION;
 
     private final Context mContext = getInstrumentation().getTargetContext();
-    private final ContextHubPendingIntentTestExecutor mExecutor;
-    private final long mNanoAppId;
-    private final NanoAppBinary mNanoAppBinary;
-    private final ContextHubServiceTestHelper mTestHelper;
+    private ContextHubPendingIntentTestExecutor mExecutor;
+    private long mNanoAppId;
+    private NanoAppBinary mNanoAppBinary;
+    private ContextHubServiceTestHelper mTestHelper;
+    private boolean mIsStatic;
+    private static final long WHO_AM_I_NANOAPP_ID = 0x476f6f6754fffffaL;
+    private static final long DO_NOTHING_NANOAPP_ID = 0x476f6f6754fffffdL;
 
-    public GtsContextHubPendingIntentTest() {
-        ContextHubInfo contextHubInfo = getContextHubInfo();
-        mNanoAppBinary = createNanoAppBinary(contextHubInfo, "who_am_i.napp");
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
-        mExecutor = new ContextHubPendingIntentTestExecutor(getContextHubManager(), contextHubInfo,
-                mNanoAppBinary);
-        mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, getContextHubManager());
-    }
 
     @Before
     public void setUp() throws InterruptedException, TimeoutException {
+        mIsStatic = ContextHubHostTestUtil.isStaticNanoappsMode();
+        ContextHubInfo contextHubInfo = getContextHubInfo();
+        mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, getContextHubManager());
+
+        if (mIsStatic) {
+            mNanoAppId = WHO_AM_I_NANOAPP_ID;
+            mNanoAppBinary = null;
+            mExecutor = new ContextHubPendingIntentTestExecutor(
+                    getContextHubManager(), contextHubInfo, mNanoAppId);
+        } else {
+            mNanoAppBinary = createNanoAppBinary(contextHubInfo, "who_am_i.napp");
+            mNanoAppId = mNanoAppBinary.getNanoAppId();
+            mExecutor = new ContextHubPendingIntentTestExecutor(
+                    getContextHubManager(), contextHubInfo, mNanoAppBinary);
+        }
         mExecutor.init();
     }
 
     @Test
     public void basicPendingIntentTest() {
-        long dummyNanoAppId = createNanoAppBinary(getContextHubInfo(),
-                "do_nothing.napp").getNanoAppId();
+        long dummyNanoAppId;
+        if (mIsStatic) {
+            dummyNanoAppId = DO_NOTHING_NANOAPP_ID;
+        } else {
+            dummyNanoAppId = createNanoAppBinary(getContextHubInfo(),
+                    "do_nothing.napp").getNanoAppId();
+        }
         mExecutor.basicPendingIntentTest(dummyNanoAppId);
     }
 
@@ -98,7 +114,9 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
     // TODO(b/294222151): Remove this test from GTS in favor of PTS
     @Ignore
     public void pendingIntentServiceTest() throws InterruptedException {
-        mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        if (!mIsStatic) {
+            mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        }
 
         Intent intent = new Intent(GtsContextHubPendingIntentTest.ACTION)
                 .setPackage(mContext.getPackageName());
@@ -134,7 +152,9 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
         mContextHubClient.close();
 
         mContextHubClient = null;
-        mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        if (!mIsStatic) {
+            mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        }
     }
 
     @After
