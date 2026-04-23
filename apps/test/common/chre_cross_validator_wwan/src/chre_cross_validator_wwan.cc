@@ -22,6 +22,16 @@
 
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
+  if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
+    auto *hostData = static_cast<const chreMessageFromHostData *>(eventData);
+    if (hostData->messageType ==
+        chre_cross_validation_wwan_MessageType_CHRE_CROSS_VALIDATION_TEARDOWN) {
+      chre::cross_validator_wwan::ManagerSingleton::deinit();
+      chre::cross_validator_wwan::ManagerSingleton::init();
+      return;
+    }
+  }
+
   chre::cross_validator_wwan::ManagerSingleton::get()->handleEvent(
       senderInstanceId, eventType, eventData);
 }

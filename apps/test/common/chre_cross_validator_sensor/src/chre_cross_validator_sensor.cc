@@ -32,6 +32,18 @@
 
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
+  if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
+    auto *hostData = static_cast<const chreMessageFromHostData *>(eventData);
+    if (hostData->messageType ==
+        chre_cross_validation_sensor_MessageType_CHRE_CROSS_VALIDATION_TEARDOWN) {
+      chre::cross_validator_sensor::ManagerSingleton::deinit();
+      chre::cross_validator_sensor::ManagerSingleton::init();
+      return;
+    }
+  }
+
+  // 2. Pass all other events (and non-teardown host messages) to the active
+  // manager
   chre::cross_validator_sensor::ManagerSingleton::get()->handleEvent(
       senderInstanceId, eventType, eventData);
 }
