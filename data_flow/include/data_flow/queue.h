@@ -415,7 +415,10 @@ class Producer : protected internal::ProducerBase {
    * commit() releases a specific reservation.
    *
    * @param count The number of elements to reserve.
-   * @return If available, a span over the next up-to-count elements.
+   * @return If available, a span over the next up-to-count elements,
+   * otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Result<pw::span<ElementType>> reserve(size_t count) {
     PW_TRY_ASSIGN(pw::ByteSpan reservation,
@@ -429,7 +432,10 @@ class Producer : protected internal::ProducerBase {
    * Release the first count elements reserved for writing.
    *
    * @param count The number of elements to release.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active
+   * - pw::Status::OutOfRange() if count exceeds the reservation
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status commit(size_t count) {
     return Base::commit(count * sizeof(ElementType));
@@ -442,8 +448,13 @@ class Producer : protected internal::ProducerBase {
    *
    * @param elements The elements to push.
    * @param allOrNothing Iff true, this is an all-or-nothing operation.
-   * @return The number of elements pushed. May be less than elements.size() if
-   * allOrNothing is unset but is always > 0 on success.
+   * @return The number of elements pushed on success. May be less than
+   * elements.size() if allOrNothing is unset but is always > 0. Otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if allOrNothing is set and data.size() is not
+   *   available
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Result<size_t> push(pw::span<const ElementType> elements,
                           bool allOrNothing = true) {
@@ -456,7 +467,11 @@ class Producer : protected internal::ProducerBase {
    * Push a single element to the queue if space is available.
    *
    * @param element The element to push.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if there isn't room to push the element
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status push(const ElementType &element) {
     return push({&element, 1}, /*allOrNothing=*/true).status();
@@ -601,7 +616,8 @@ class Consumer : protected internal::ConsumerBase {
    * data in the middle of a long-running operation without calling release().
    *
    * @param count The number of elements to peek.
-   * @return On success, a span over the next up-to-count contiguous elements.
+   * @return On success, a span over the next up-to-count contiguous
+   * elements. See checkState() for error conditions.
    */
   pw::Result<pw::span<const ElementType>> peek(size_t count) {
     PW_TRY_ASSIGN(pw::ConstByteSpan bytes,
@@ -617,7 +633,8 @@ class Consumer : protected internal::ConsumerBase {
    * NOTE: This invalidates the views previously returned by peek().
    *
    * @param count The number of elements to release.
-   * @return pw::OkStatus() on success. See checkState() for error conditions.
+   * @return pw::OkStatus() on success. See checkState() for error
+   * conditions.
    */
   pw::Status release(size_t count) {
     return Base::release(count * sizeof(ElementType));
@@ -627,7 +644,8 @@ class Consumer : protected internal::ConsumerBase {
    * If available, pops elements.size() elements into the provided memory.
    *
    * @param elements Span over the memory into which to pop the elements.
-   * @return pw::OkStatus() on success. See checkState() for error conditions.
+   * @return pw::OkStatus() on success. See checkState() for error
+   * conditions.
    */
   pw::Status pop(pw::span<ElementType> elements) {
     return Base::pop(pw::as_writable_bytes(elements));
@@ -645,7 +663,7 @@ class Consumer : protected internal::ConsumerBase {
    *
    * @param offset The number of recent elements to preserve. If greater than
    * the number of available elements resync() will fail.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success. See checkState() for error conditions.
    */
   pw::Status resync(size_t offset) {
     return Base::resync(offset * sizeof(ElementType));
@@ -742,8 +760,10 @@ class VariableDataProducer : protected internal::ProducerBase {
    * via additional calls to reserve().
    *
    * @param count The number of bytes to reserve.
-   * @return If available, a span over the next up-to-count bytes. Returns
-   * pw::Status::Unavailable() if there isn't available space.
+   * @return If available, a span over the next up-to-count bytes on
+   * success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance isn't active
+   * - pw::Status::Internal() if there are unrecoverable memory errors
    */
   pw::Result<pw::ByteSpan> reserve(size_t count);
 
@@ -756,17 +776,21 @@ class VariableDataProducer : protected internal::ProducerBase {
    *
    * @param size The size to truncate the current element to. Must be <= the
    * current size of the reservation.
-   * @return Fails with pw::Status::FailedPrecondition() if there isn't an
-   * active reservation. Fails with pw::Status::OutOfRange() if the requested
-   * size is greater than the current size of the reservation.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if mReserved is 0 or the instance
+   *   is not active
+   * - pw::Status::OutOfRange() if size > mReserved.
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status truncate(size_t size);
 
   /**
    * Release the current reserved variable-size element.
    *
-   * @return pw::OkStatus() on success. Fails with
-   * pw::Status::FailedPrecondition() if there isn't an active reservation.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active or there
+   *   isn't an active reservation
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status commit();
 
@@ -776,9 +800,12 @@ class VariableDataProducer : protected internal::ProducerBase {
    * NOTE: Fails if there is an active reservation.
    *
    * @param element Span over the element to push.
-   * @return pw::OkStatus() on success. Fails with
-   * pw::Status::FailedPrecondition() if there is an active reservation. Fails
-   * with pw::Status::Unavailable() if there isn't available space.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if there currently isn't sufficient space for
+   *   the element
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status push(pw::ConstByteSpan element);
 
@@ -800,16 +827,16 @@ class VariableDataProducer : protected internal::ProducerBase {
    * This index is used by the consumer when overwritten to seek to an element
    * while trying to catch up.
    */
-  void updateFirstElementIndex();
+  pw::Status updateFirstElementIndex();
 
   /**
    * Does additional setup for variable data blocks on entering a new block.
    *
    * Clears the first element index in the new block.
    */
-  void enterNextBlock(internal::BlockHeader *&block, uint32_t *correction,
-                      uint32_t &index, bool doOneTimeTransitionOps,
-                      std::optional<uint32_t> writeIndex) override;
+  pw::Status enterNextBlock(internal::BlockHeader *&block, uint32_t *correction,
+                            uint32_t &index, bool doOneTimeTransitionOps,
+                            std::optional<uint32_t> writeIndex) override;
 
   internal::InitBlockFn getInitBlockFn() override {
     return internal::initVariableDataBlock;
@@ -874,8 +901,9 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   /**
    * Returns the size of the current head element if it exists.
    *
-   * @return On success, the size of the current head element. Fails with
-   * pw::Status::Unavailable() if there are no available elements.
+   * @return On success, the size of the current head element, otherwise:
+   * - pw::Status::Unavailable() if there are no elements available to read
+   * - see checkState() for other possible errors
    */
   pw::Result<size_t> getHeadSize() {
     ScopedEpochUpdate epochUpdate(*this);
@@ -883,7 +911,11 @@ class VariableDataConsumer : protected internal::ConsumerBase {
     return getHeadSizeInternal();
   }
 
-  /** @return The next contiguous span of the head element. */
+  /**
+   * @return The next contiguous span of the head element on success, otherwise:
+   * - pw::Status::Unavailable() if there are no elements available to read
+   * - see checkState() for other possible errors
+   */
   pw::Result<pw::ConstByteSpan> peek();
 
   /**
@@ -893,8 +925,9 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * NOTE: This will release the entire element even if it has only been partly
    * read.
    *
-   * @return pw::OkStatus() on success. Fails with pw::Status::Unavailable() if
-   * there are no elements.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::Unavailable() if there are no elements to release
+   * - see checkState() for other possible errors
    */
   pw::Status release() {
     ScopedEpochUpdate epochUpdate(*this);
@@ -913,9 +946,10 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    *
    * @param buffer Span over the memory into which to copy the next element.
    * Must be >= getNextSize(). Resized to the size of the element.
-   * @return pw::OkStatus() on success. Fails with
-   * pw::Status::FailedPrecondition() if there is an unreleased peek(). Fails
-   * with pw::Status::Unavailable() if there are no elements.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if there is an unreleased peek()
+   * - pw::Status::Unavailable() if there are no elements to read
+   * - see checkState() for other possible errors
    */
   pw::Status pop(pw::ByteSpan &buffer);
 
@@ -927,8 +961,10 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    *
    * @param offset The number of recent bytes to preserve. If greater than
    * the number of available bytes resync() will fail.
-   * @return pw::OkStatus() on success. Fails with pw::Status::OutOfRange() if
-   * offset is greater than the size of the queue.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::OutOfRange() if the offset is greater than the size of the
+   *   queue
+   * - see checkState() for other possible errors
    */
   pw::Status resync(size_t offset);
 

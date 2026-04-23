@@ -302,8 +302,10 @@ class ProducerBase {
    * @param count The requested maximum.
    * @param force Iff true, forcibly releases blocks which may be in use at the
    * time.
+   * @return pw::Status::Internal() in the case of an unrecoverable memory
+   * error, otherwise pw::OkStatus().
    */
-  void setMaxBlockCountTarget(size_t count, bool force = false);
+  pw::Status setMaxBlockCountTarget(size_t count, bool force = false);
 
   /** @return The current target maximum block count. */
   size_t getMaxBlockCountTarget() const {
@@ -336,7 +338,10 @@ class ProducerBase {
    * Reserve up-to-count contiguous bytes for writing if there is space.
    *
    * @param count The number of bytes to reserve.
-   * @return If available, a span over the next up-to-count bytes.
+   * @return If available, a span over the next up-to-count contiguous bytes,
+   * otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Result<pw::ByteSpan> reserve(size_t count);
 
@@ -344,8 +349,11 @@ class ProducerBase {
    * Reduces the current reservation to the given size.
    *
    * @param size The new reservation size. Must be <= mReserved.
-   * @return pw::Status::FailedPrecondition() if mReserved is 0;
-   * pw::Status::OutOfRange() if size > mReserved.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if mReserved is 0 or the instance
+   *   is not active
+   * - pw::Status::OutOfRange() if size > mReserved.
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status truncate(size_t size);
 
@@ -353,7 +361,11 @@ class ProducerBase {
    * Release the first count bytes reserved for writing.
    *
    * @param count The number of bytes to release.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active or there
+   *   isn't an active reservation
+   * - pw::Status::OutOfRange() if count exceeds the reservation
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status commit(size_t count);
 
@@ -362,8 +374,14 @@ class ProducerBase {
    *
    * @param elements The elements to push.
    * @param allOrNothing Iff true, this is an all-or-nothing operation.
-   * @return The number of bytes pushed. May be less than data.size() if
-   * allOrNothing is unset but is always > 0 on success.
+   * @return On success, the number of bytes pushed. May be less than
+   * data.size() if allOrNothing is unset but is always > 0 on success.
+   * Otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if allOrNothing is set and data.size() is not
+   *   available
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Result<size_t> push(pw::ConstByteSpan data, bool allOrNothing);
 
@@ -460,6 +478,23 @@ class ProducerBase {
                MemoryAccess *memAccess);
 
   /**
+   * Converts from an offset to a block header.
+   *
+   * On failure, stops the queue, updating state in shared memory.
+   *
+   * @param methodName the name of the calling scope
+   * @param fieldName the name of the field being looked up
+   * @param offset the offset to convert
+   * @param allowNull [optional] true if nullptr is a valid result
+   * @return A pointer ot the block header, otherwise pw::Status::Internal()
+   * indicating an unrecoverable memory error.
+   */
+  pw::Result<BlockHeader *> blockFromOffset(const char *methodName,
+                                            const char *fieldName,
+                                            uint32_t offset,
+                                            bool allowNull = false);
+
+  /**
    * Allocates the initial block ring and finalizes the queue metadata.
    *
    * @param initBlockFn Function used to initialize each block.
@@ -503,7 +538,8 @@ class ProducerBase {
    * @param data [optional] The data to copy. The size is greater than or equal
    * to count.
    */
-  void advanceWriteIndex(uint32_t count, std::optional<pw::ConstByteSpan> data);
+  pw::Status advanceWriteIndex(uint32_t count,
+                               std::optional<pw::ConstByteSpan> data);
 
   /**
    * Advances a block index, possibly copying data into the queue.
@@ -524,11 +560,11 @@ class ProducerBase {
    * skip index set, updates the write index within the block to enable a
    * following consumer to follow the skip index as appropriate.
    */
-  void advanceBlockIndexWithData(BlockHeader *&block, uint32_t &index,
-                                 uint32_t *correction, uint32_t count,
-                                 std::optional<pw::ConstByteSpan> data,
-                                 bool doOneTimeTransitionOps,
-                                 std::optional<uint32_t> writeIndex);
+  pw::Status advanceBlockIndexWithData(BlockHeader *&block, uint32_t &index,
+                                       uint32_t *correction, uint32_t count,
+                                       std::optional<pw::ConstByteSpan> data,
+                                       bool doOneTimeTransitionOps,
+                                       std::optional<uint32_t> writeIndex);
 
   /**
    * Enters the next block, updating all of the given parameters.
@@ -542,9 +578,10 @@ class ProducerBase {
    * skip index set, updates the write index within the block to enable a
    * following consumer to follow the skip index as appropriate.
    */
-  virtual void enterNextBlock(BlockHeader *&block, uint32_t *correction,
-                              uint32_t &index, bool doOneTimeTransitionOps,
-                              std::optional<uint32_t> writeIndex);
+  virtual pw::Status enterNextBlock(BlockHeader *&block, uint32_t *correction,
+                                    uint32_t &index,
+                                    bool doOneTimeTransitionOps,
+                                    std::optional<uint32_t> writeIndex);
 
   /**
    * Updates the block list when moving from one block to another.
@@ -558,7 +595,7 @@ class ProducerBase {
    *
    * NOTE: This function is expected to be called within enterNextBlock().
    */
-  void updateBlockListAtBoundary();
+  pw::Status updateBlockListAtBoundary();
 
   /**
    * Unlinks and deallocates the given number of blocks from the block ring.
@@ -567,7 +604,7 @@ class ProducerBase {
    *
    * @param count The number of blocks to unlink and deallocate.
    */
-  void unlinkAndDeallocateBlocks(size_t count);
+  pw::Status unlinkAndDeallocateBlocks(size_t count);
 
   /**
    * Updates the write index.
@@ -580,8 +617,8 @@ class ProducerBase {
    * @param writeIndex The new write index value.
    * @param correction The new index correction value.
    */
-  void updateWriteIndex(BlockHeader *tailBlock, uint32_t writeIndex,
-                        uint32_t correction);
+  pw::Status updateWriteIndex(BlockHeader *tailBlock, uint32_t writeIndex,
+                              uint32_t correction);
 
   /**
    * Iterates over consumers to recalculate available space.
@@ -716,7 +753,10 @@ class ProducerBase {
   uint32_t getTailBlockIndex() const;
 
   /** Get a pointer to the current tail block. */
-  BlockHeader *getTailBlock() const;
+  pw::Result<BlockHeader *> getTailBlock(const char *methodName) {
+    return blockFromOffset(methodName, "tailBlock",
+                           mDesc->tailBlockOffsetBytes);
+  }
 
   /** Advances the epoch counter by one. */
   void incrementEpoch(bool start);
@@ -824,6 +864,7 @@ class ConsumerBase {
    * @return pw::OkStatus() if state is ok. The following errors may be
    * returned:
    * - pw::Status::DataLoss(): The Consumer has been overwritten.
+   * - pw::Status::Internal(): An unrecoverable memory error.
    * - pw::Status::Aborted(): The Producer is gone or this instance is empty.
    */
   pw::Status checkState() {
@@ -943,6 +984,23 @@ class ConsumerBase {
                RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
 
   /**
+   * Converts from an offset to a block header.
+   *
+   * On failure, disables this instance and marks it finished in shared memory.
+   *
+   * @param methodName the name of the calling scope
+   * @param fieldName the name of the field being looked up
+   * @param offset the offset to convert
+   * @param allowNull [optional] true if nullptr is a valid result
+   * @return A pointer ot the block header, otherwise pw::Status::Internal()
+   * indicating an unrecoverable memory error.
+   */
+  pw::Result<BlockHeader *> blockFromOffset(const char *methodName,
+                                            const char *fieldName,
+                                            uint32_t offset,
+                                            bool allowNull = false);
+
+  /**
    * One-time post-construction initialization.
    *
    * @param idOrNotifyFn The new instance's id for remote notifications or the
@@ -1040,7 +1098,13 @@ class ConsumerBase {
   /** Loads the data from a BlockHeader, possibly updating the epoch. */
   BlockHeaderData loadBlockHeader(BlockHeader &header);
 
-  /** @return On success, the current producer descriptor. */
+  /**
+   * @return On success, the current producer descriptor, otherwise:
+   * - pw::Status::Aborted() if the producer marked the queue stopped in shared
+   *   memory
+   * - pw::Status::Internal() if the offset for the descriptor could not be
+   *   converted to a valid pointer.
+   */
   pw::Result<ProducerDesc *> getProducerDesc();
 
   /** @return The current queue capacity in bytes. */
@@ -1080,6 +1144,9 @@ class ConsumerBase {
   uint8_t mMemAccessCnt = 0;
 };
 
+// Logs an error converting from an offset to a pointer.
+void logOffsetError(const char *methodName, const char *fieldName);
+
 // Returns the offset of the object from base.
 inline uint32_t toOffset(uintptr_t base, void *ptr) {
   auto addr = reinterpret_cast<uintptr_t>(ptr);
@@ -1091,18 +1158,23 @@ inline uint32_t toOffset(uintptr_t base, void *ptr) {
 
 // Returns a pointer to the object at given offset from shmemBase or nullptr.
 template <typename ObjType>
-inline constexpr ObjType *fromOffset(
-    const Region &region, uint32_t offset,
-    pw::allocator::Layout layout = pw::allocator::Layout::Of<ObjType>()) {
-  if (offset == kOffsetInvalid || offset > region.size - layout.size()) {
+inline constexpr pw::Result<ObjType *> fromOffset(
+    const Region &region, uint32_t offset, const char *methodName,
+    const char *fieldName,
+    pw::allocator::Layout layout = pw::allocator::Layout::Of<ObjType>(),
+    bool allowNull = false) {
+  if (offset == kOffsetInvalid && allowNull) {
     return nullptr;
   }
-  // All objects that would be accessed this way are allocated with fixed
-  // alignment, however we should still check against bad values at runtime.
-  if (auto addr = region.base + offset; !(addr & (layout.alignment() - 1))) {
-    return reinterpret_cast<ObjType *>(addr);
+  if (offset != kOffsetInvalid && offset <= region.size - layout.size()) {
+    // All objects that would be accessed this way are allocated with fixed
+    // alignment, however we should still check against bad values at runtime.
+    if (auto addr = region.base + offset; !(addr & (layout.alignment() - 1))) {
+      return reinterpret_cast<ObjType *>(addr);
+    }
   }
-  return nullptr;
+  internal::logOffsetError(methodName, fieldName);
+  return pw::Status::Internal();
 }
 
 template <typename Fn, typename... Args>

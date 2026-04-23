@@ -33,10 +33,9 @@ pw::Result<std::variant<UntypedConsumer, VariableDataConsumer>>
 createRemoteConsumer(Region region, std::optional<Region> descRegion,
                      uint32_t queueOffset, uint32_t descOffset,
                      RemoteNotifyArgs notifyArgs) {
-  auto *queue = internal::fromOffset<internal::Queue>(region, queueOffset);
-  if (!queue) {
-    return pw::Status::InvalidArgument();
-  }
+  PW_TRY_ASSIGN(auto *queue,
+                internal::fromOffset<internal::Queue>(
+                    region, queueOffset, "createRemoteConsumer", "queue"));
   switch (queue->elementConfig.getTag()) {
     case internal::ElementConfig::Tag::fixedSize: {
       PW_TRY_ASSIGN(auto consumer, UntypedConsumer::createRemote(

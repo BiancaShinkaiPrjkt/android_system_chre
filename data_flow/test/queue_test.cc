@@ -82,6 +82,7 @@ class QueueTest : public ::testing::Test {
 
   void SetUp() override {
     mStorage.resize(8192);
+    std::fill(mStorage.begin(), mStorage.end(), std::byte(0));
     mAllocator.Init(pw::ByteSpan(mStorage.data(), mStorage.size()));
   }
 
@@ -1485,8 +1486,8 @@ TEST_F(QueueTest, UntypedProducerAndUntypedConsumer) {
 }
 
 TEST_F(QueueTest, RemoteNotificationNever) {
-  static int notificationCount = 0;
-  RemoteNotifyFn notifyFn = [](const RemoteEndpointId &) {
+  int notificationCount = 0;
+  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &) {
     notificationCount++;
   };
   std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
@@ -1500,8 +1501,8 @@ TEST_F(QueueTest, RemoteNotificationNever) {
 }
 
 TEST_F(QueueTest, RemoteNotificationStreaming) {
-  static int notificationCount = 0;
-  RemoteNotifyFn notifyFn = [](const RemoteEndpointId &) {
+  int notificationCount = 0;
+  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &) {
     notificationCount++;
   };
   std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
@@ -1517,8 +1518,8 @@ TEST_F(QueueTest, RemoteNotificationStreaming) {
 }
 
 TEST_F(QueueTest, RemoteNotificationHighWaterMark) {
-  static int notificationCount = 0;
-  RemoteNotifyFn notifyFn = [](const RemoteEndpointId &) {
+  int notificationCount = 0;
+  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &) {
     notificationCount++;
   };
   constexpr size_t kHighWatermark = 4;
@@ -2114,6 +2115,118 @@ TEST_F(QueueTest, ProducerSetMaxBlockCountTargetBelowMinimumCapping) {
   mProducer->setMaxBlockCountTarget(1);
   EXPECT_EQ(mProducer->getMaxBlockCountTarget(), 1);
   EXPECT_EQ(mProducer->getMinBlockCountTarget(), 1);
+}
+
+TEST_F(QueueTest, ProducerTailBlockNullptrTest) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  uint32_t queueOffset = mProducer->getQueueOffset();
+  auto *queuePtr = reinterpret_cast<internal::Queue *>(base() + queueOffset);
+
+  uint32_t descOffset =
+      ::chre::AtomicUint32Ref(queuePtr->sourceMetadataOffsetBytes).load();
+  ASSERT_NE(descOffset, internal::kOffsetInvalid);
+
+  auto *descPtr =
+      reinterpret_cast<internal::ProducerDesc *>(base() + descOffset);
+
+  uint32_t origTailBlockOffset = descPtr->tailBlockOffsetBytes;
+  descPtr->tailBlockOffsetBytes = internal::kOffsetInvalid;
+
+  int val = 123;
+  EXPECT_EQ(mProducer->push(val), pw::Status::Internal());
+  EXPECT_EQ(mProducer->push(val), pw::Status::FailedPrecondition());
+
+  // Restore for cleanup.
+  descPtr->tailBlockOffsetBytes = origTailBlockOffset;
+}
+
+TEST_F(QueueTest, ProducerNextBlockNullptrTest) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  uint32_t queueOffset = mProducer->getQueueOffset();
+  auto *queuePtr = reinterpret_cast<internal::Queue *>(base() + queueOffset);
+
+  uint32_t descOffset =
+      ::chre::AtomicUint32Ref(queuePtr->sourceMetadataOffsetBytes).load();
+  ASSERT_NE(descOffset, internal::kOffsetInvalid);
+
+  auto *descPtr =
+      reinterpret_cast<internal::ProducerDesc *>(base() + descOffset);
+  uint32_t tailBlockOffset = descPtr->tailBlockOffsetBytes;
+
+  auto *tailBlockPtr =
+      reinterpret_cast<internal::BlockHeader *>(base() + tailBlockOffset);
+
+  uint32_t origNextBlockOffset = tailBlockPtr->nextBlockOffsetBytes;
+  tailBlockPtr->nextBlockOffsetBytes = internal::kOffsetInvalid;
+
+  std::vector<int> data(31, 1);
+  EXPECT_RESULT_EQ(mProducer->push(data), data.size());
+
+  int val = 123;
+  EXPECT_EQ(mProducer->push(val), pw::Status::Internal());
+  EXPECT_EQ(mProducer->push(val), pw::Status::FailedPrecondition());
+
+  // Restore for cleanup.
+  tailBlockPtr->nextBlockOffsetBytes = origNextBlockOffset;
+}
+
+TEST_F(QueueTest, ConsumerInitializeNullptrTest) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  auto descOffsetResult = mProducer->getConsumerManager().addConsumer(
+      getId(0), ConsumerPolicyBuilder().setNonOverwritable());
+  ASSERT_EQ(descOffsetResult.status(), pw::OkStatus());
+  uint32_t descOffset = *descOffsetResult;
+
+  auto *descPtr =
+      reinterpret_cast<internal::ConsumerDesc *>(base() + descOffset);
+
+  uint32_t origHeadBlockOffset = descPtr->initialHeadBlockOffsetBytes;
+  descPtr->initialHeadBlockOffsetBytes = internal::kOffsetInvalid;
+
+  auto maybeConsumer = Consumer<int>::createLocal(
+      {.base = base(), .size = size()}, mProducer->getQueueOffset(), descOffset,
+      kEmptyLocalNotifyArgs);
+
+  EXPECT_EQ(maybeConsumer.status(), pw::Status::Internal());
+
+  // Restore for cleanup.
+  descPtr->initialHeadBlockOffsetBytes = origHeadBlockOffset;
+}
+
+TEST_F(QueueTest, ConsumerPeekNullptrTest) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  std::vector<int> data(32, 1);
+  EXPECT_RESULT_EQ(mProducer->push(data), data.size());
+  EXPECT_EQ(mProducer->push(2), pw::OkStatus());
+
+  uint32_t queueOffset = mProducer->getQueueOffset();
+  auto *queuePrivatePtr =
+      reinterpret_cast<internal::QueuePrivate *>(base() + queueOffset);
+  auto &consumerList = queuePrivatePtr->consumerList;
+  ASSERT_FALSE(consumerList.empty());
+  auto *node = &consumerList.front();
+  auto *descPtr = node->desc;
+
+  uint32_t headBlockOffset = descPtr->initialHeadBlockOffsetBytes;
+  auto *headBlockPtr =
+      reinterpret_cast<internal::BlockHeader *>(base() + headBlockOffset);
+
+  uint32_t origNextBlockOffset = headBlockPtr->nextBlockOffsetBytes;
+  headBlockPtr->nextBlockOffsetBytes = internal::kOffsetInvalid;
+
+  auto peekResult = mConsumers[0].peek(33);
+
+  EXPECT_EQ(peekResult.status(), pw::Status::Internal());
+  EXPECT_EQ(mConsumers[0].peek(1).status(), pw::Status::FailedPrecondition());
+
+  // Restore for cleanup.
+  headBlockPtr->nextBlockOffsetBytes = origNextBlockOffset;
 }
 
 TEST_F(QueueTest, ConcurrencyStressTest) {
