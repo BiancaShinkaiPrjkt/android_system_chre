@@ -47,6 +47,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import javax.annotation.CheckReturnValue;
+
 import dev.chre.rpc.proto.ChreApiTest.Capabilities;
 import dev.chre.rpc.proto.ChreApiTest.ChreWifiConfigureScanMonitorAsyncInput;
 import dev.chre.rpc.proto.ChreApiTest.ChreWifiScanEvent;
@@ -93,18 +95,22 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
      * A class to hold the result of a CHRE operation or verification.
      */
     private static class Result {
-        private final boolean mSuccess;
-        private final String mErrorMessage;
-        private final boolean mIsFatal;
-
-        Result(boolean success, String errorMessage) {
-            this(success, errorMessage, false);
+        enum Status {
+            PASS,
+            FAIL_AND_KEEP_WAITING,
+            FAIL_AND_ABORT
         }
 
-        Result(boolean success, String errorMessage, boolean isFatal) {
-            this.mSuccess = success;
+        private final Status mStatus;
+        private final String mErrorMessage;
+
+        Result(Status status, String errorMessage) {
+            this.mStatus = status;
             this.mErrorMessage = errorMessage;
-            this.mIsFatal = isFatal;
+        }
+
+        boolean isPass() {
+            return mStatus == Status.PASS;
         }
     }
 
@@ -120,7 +126,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         }
 
         boolean isComplete() {
-            return mResults.size() >= mExpectedSize;
+            return mResults.size() == mExpectedSize;
         }
 
         boolean isOver() {
@@ -301,7 +307,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         Result configResult = mResultQueue.poll(
                 AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
         Assert.assertNotNull("Timeout waiting for scan monitor configuration", configResult);
-        Assert.assertTrue(configResult.mErrorMessage, configResult.mSuccess);
+        Assert.assertTrue(configResult.mErrorMessage, configResult.isPass());
 
         // Clear any events that might have been received before/during configuration
         mResultQueue.clear();
@@ -322,7 +328,10 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             // Verify any batches that arrived before AP results were ready
             for (int i = 0; i < mChreScanBatches.size(); i++) {
                 if (mChreScanBatches.get(i).isComplete()) {
-                    verifyBatch(i);
+                    Result result = verifyBatch(i);
+                    if (result != null) {
+                        mResultQueue.offer(result);
+                    }
                 }
             }
         }
@@ -345,17 +354,18 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
             Result result = mResultQueue.poll(remaining, TimeUnit.NANOSECONDS);
             if (result != null) {
-                if (result.mSuccess) {
+                if (result.isPass()) {
                     success = true;
                     break;
-                } else {
-                    lastError = result.mErrorMessage;
-                    if (result.mIsFatal) {
-                        Assert.fail("CHRE scan results verification failed (Fatal): "
-                                + lastError);
-                    }
-                    Log.w(TAG, "Received failed result, keeping waiting: " + lastError);
                 }
+
+                lastError = result.mErrorMessage;
+                if (result.mStatus == Result.Status.FAIL_AND_ABORT) {
+                    Assert.fail("CHRE scan results verification failed (Abort): "
+                            + lastError);
+                }
+
+                Log.w(TAG, "Received failed result, keeping waiting: " + lastError);
             }
         }
 
@@ -386,9 +396,9 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     private void handleAsyncResult(dev.chre.rpc.proto.ChreApiTest.ChreAsyncResult result) {
         if (result.getRequestType() == CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR) {
             if (result.getSuccess()) {
-                mResultQueue.offer(new Result(true, null));
+                mResultQueue.offer(new Result(Result.Status.PASS, null));
             } else {
-                mResultQueue.offer(new Result(false,
+                mResultQueue.offer(new Result(Result.Status.FAIL_AND_ABORT,
                         "Async operation failed. Type: " + result.getRequestType()
                         + ", Error: " + result.getErrorCode()));
             }
@@ -428,76 +438,61 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             targetBatch.mLastIndex = eventIndex;
             targetBatch.mResults.addAll(event.getResultsList());
 
-            if (targetBatch.isComplete()) {
-                Log.i(TAG, "Batch " + (mChreScanBatches.size() - 1) + " complete.");
-                verifyBatch(mChreScanBatches.size() - 1);
-            } else if (targetBatch.isOver()) {
+            if (targetBatch.isOver()) {
                 String error = "Batch overflow! Expected " + targetBatch.mExpectedSize
                         + " but got " + targetBatch.mResults.size();
                 Log.e(TAG, error);
-                setFatalErrorStr(error);
+                mResultQueue.offer(new Result(Result.Status.FAIL_AND_ABORT, error));
+            } else if (targetBatch.isComplete()) {
+                Log.i(TAG, "Batch " + (mChreScanBatches.size() - 1) + " complete.");
+                Result result = verifyBatch(mChreScanBatches.size() - 1);
+                if (result != null) {
+                    mResultQueue.offer(result);
+                }
             }
         }
     }
 
-    private void verifyBatch(long scanIndex) {
+    @CheckReturnValue
+    private Result verifyBatch(long scanIndex) {
         synchronized (mChreScanBatches) {
             ScanBatch batch = null;
             if (scanIndex < mChreScanBatches.size()) {
                 batch = mChreScanBatches.get((int) scanIndex);
             }
-            if (batch == null) return;
-
-            if (batch.isOver()) {
-                String error = String.format(Locale.US,
-                        "Batch %d: More results than expected (%d > %d)",
-                        scanIndex, batch.mResults.size(), batch.mExpectedSize);
-                setErrorStr(error);
-                return;
+            if (batch == null) {
+                return null;
             }
 
             List<ChreWifiScanResult> chreResults = batch.mResults;
             List<ScanResult> apResults = mApScanResultsSnapshot;
             if (apResults == null) {
                 Log.i(TAG, "AP results not ready for batch " + scanIndex);
-                return;
+                return null;
             }
 
-            StringBuilder errorMsg = new StringBuilder();
-            boolean countSuccess = verifyScanResultCounts(apResults, chreResults, errorMsg);
-            boolean matchSuccess = verifyChreResultsMatchAp(chreResults, apResults, errorMsg);
-            boolean success = countSuccess && matchSuccess;
+            int apCount = apResults.size();
+            int chreCount = chreResults.size();
+            int expectedMinCount = Math.min(apCount, EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
 
-            if (success) {
-                Log.i(TAG, "Verification successful for batch " + scanIndex);
-                mResultQueue.offer(new Result(true, null));
-            } else {
-                mResultQueue.offer(new Result(false, errorMsg.toString()));
+            Log.i(TAG, "Counts: AP=" + apCount + ", CHRE=" + chreCount + ", MAX="
+                       + EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
+            if (chreCount < expectedMinCount) {
+                String error = String.format(Locale.US,
+                        "Count too low: AP=%d, CHRE=%d, expected at least %d; ",
+                        apCount, chreCount, expectedMinCount);
+                return new Result(Result.Status.FAIL_AND_KEEP_WAITING, error);
             }
+
+            return verifyChreResultsMatchAp(chreResults, apResults);
         }
     }
 
-    private boolean verifyScanResultCounts(List<ScanResult> apResults,
-                                           List<ChreWifiScanResult> chreResults,
-                                           StringBuilder errorMsg) {
-        int apCount = apResults.size();
-        int chreCount = chreResults.size();
-        int expectedMinCount = Math.min(apCount, EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
-
-        Log.i(TAG, "Counts: AP=" + apCount + ", CHRE=" + chreCount + ", MAX="
-                   + EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
-        if (chreCount < expectedMinCount) {
-            errorMsg.append(String.format(Locale.US,
-                    "Count too low: AP=%d, CHRE=%d, expected at least %d; ",
-                    apCount, chreCount, expectedMinCount));
-            return false;
-        }
-        return true;
-    }
-
-    private boolean verifyChreResultsMatchAp(List<ChreWifiScanResult> chreResults,
-                                             List<ScanResult> apResults, StringBuilder errorMsg) {
+    @CheckReturnValue
+    private Result verifyChreResultsMatchAp(List<ChreWifiScanResult> chreResults,
+                                            List<ScanResult> apResults) {
         boolean allMatched = true;
+        StringBuilder errorMsg = new StringBuilder();
         Set<String> seenApBssids = new HashSet<>();
         for (ChreWifiScanResult chreResult : chreResults) {
             String chreBssid = bssidBytesToString(chreResult.getBssid().toByteArray());
@@ -520,29 +515,33 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 allMatched = false;
             }
         }
-        if (!verifyApResultsSeenInChre(apResults, seenApBssids, errorMsg)) allMatched = false;
 
-        return allMatched;
-    }
-
-    private boolean verifyApResultsSeenInChre(List<ScanResult> apResults,
-                                              Set<String> seenApBssids,
-                                              StringBuilder errorMsg) {
-        boolean allMatched = true;
+        List<String> missingApBssids = new ArrayList<>();
         for (ScanResult apResult : apResults) {
-            if (!seenApBssids.contains(apResult.BSSID.toLowerCase(Locale.US))) {
+            String bssid = apResult.BSSID.toLowerCase(Locale.US);
+            if (!seenApBssids.contains(bssid)) {
                 String apLog = String.format(Locale.US,
                         "BSSID: %s, SSID: \"%s\", RSSI: %ddBm, Freq: %dMHz, TS: %dus",
                         apResult.BSSID, apResult.SSID, apResult.level,
                         apResult.frequency, apResult.timestamp);
                 Log.i(TAG, "AP BSSID not found in CHRE. AP result -> " + apLog);
-                if (apResults.size() <= EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE) {
-                    errorMsg.append("AP BSSID not in CHRE: ").append(apResult.BSSID).append("; ");
-                    allMatched = false;
-                }
+                missingApBssids.add(bssid);
             }
         }
-        return allMatched;
+
+        if (!missingApBssids.isEmpty()
+                && apResults.size() <= EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE) {
+            for (String bssid : missingApBssids) {
+                errorMsg.append("AP BSSID not in CHRE: ").append(bssid).append("; ");
+            }
+            return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
+        }
+
+        if (allMatched) {
+            return new Result(Result.Status.PASS, null);
+        }
+
+        return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
     }
 
     private boolean chreWifiResultMatchesAp(ChreWifiScanResult chreResult, ScanResult apResult,
@@ -635,11 +634,11 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     }
 
     protected void setErrorStr(String errorStr) {
-        mResultQueue.offer(new Result(false, errorStr));
+        mResultQueue.offer(new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorStr));
     }
 
     protected void setFatalErrorStr(String errorStr) {
         // TODO(b/397357827): Platform bug - CHRE sending out-of-order events or invalid batches.
-        mResultQueue.offer(new Result(false, errorStr, true));
+        mResultQueue.offer(new Result(Result.Status.FAIL_AND_ABORT, errorStr));
     }
 }
