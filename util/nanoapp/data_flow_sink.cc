@@ -24,8 +24,11 @@
 namespace chre {
 
 DataFlowSinkBase::DataFlowSinkBase(uint64_t hubId, uint32_t dataFlowId,
-                                   DataFlowSinkCallback &callback)
-    : mCallback(&callback), mHubId(hubId), mDataFlowId(dataFlowId) {
+                                   DataFlowSinkCallback &callback, Type type)
+    : mCallback(&callback),
+      mHubId(hubId),
+      mDataFlowId(dataFlowId),
+      mType(type) {
   DataFlowManagerSingleton::get()->addSink(*this);
 }
 
@@ -34,6 +37,7 @@ DataFlowSinkBase::DataFlowSinkBase(DataFlowSinkBase &&other) {
   mCallback = other.mCallback;
   mHubId = other.mHubId;
   mDataFlowId = other.mDataFlowId;
+  mType = other.mType;
   other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
 }
 
@@ -43,6 +47,7 @@ DataFlowSinkBase &DataFlowSinkBase::operator=(DataFlowSinkBase &&other) {
     mCallback = other.mCallback;
     mHubId = other.mHubId;
     mDataFlowId = other.mDataFlowId;
+    mType = other.mType;
     other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
   }
   return *this;
@@ -123,6 +128,23 @@ pw::Status DataFlowSinkBase::enableInternal(uint64_t hubId,
                                             uint32_t dataFlowId) {
   uint32_t status = chreDataFlowSinkEnable(hubId, dataFlowId);
   return toPwStatus(status);
+}
+
+pw::Result<DataFlowSinkBase *> DataFlowSinkBase::lookup(uint64_t hubId,
+                                                        uint32_t dataFlowId,
+                                                        Type type) {
+  if (!DataFlowManagerSingleton::isInitialized()) {
+    return pw::Status::FailedPrecondition();
+  }
+  DataFlowSinkBase *base =
+      DataFlowManagerSingleton::get()->findSink(hubId, dataFlowId);
+  if (base == nullptr) {
+    return pw::Status::NotFound();
+  }
+  if (base->type() != type) {
+    return pw::Status::InvalidArgument();
+  }
+  return base;
 }
 
 pw::Result<uint32_t> DataFlowSinkBase::getHeadSizeInternal() const {

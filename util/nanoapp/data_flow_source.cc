@@ -24,8 +24,9 @@
 namespace chre {
 
 DataFlowSourceBase::DataFlowSourceBase(uint32_t dataFlowId,
-                                       DataFlowSourceCallback &callback)
-    : mCallback(&callback), mDataFlowId(dataFlowId) {
+                                       DataFlowSourceCallback &callback,
+                                       Type type)
+    : mCallback(&callback), mDataFlowId(dataFlowId), mType(type) {
   DataFlowManagerSingleton::get()->addSource(*this);
 }
 
@@ -33,6 +34,7 @@ DataFlowSourceBase::DataFlowSourceBase(DataFlowSourceBase &&other) {
   replace(other);
   mCallback = other.mCallback;
   mDataFlowId = other.mDataFlowId;
+  mType = other.mType;
   other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
 }
 
@@ -41,6 +43,7 @@ DataFlowSourceBase &DataFlowSourceBase::operator=(DataFlowSourceBase &&other) {
     replace(other);
     mCallback = other.mCallback;
     mDataFlowId = other.mDataFlowId;
+    mType = other.mType;
     other.mDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
   }
   return *this;
@@ -168,6 +171,22 @@ pw::Result<uint32_t> DataFlowSourceBase::createAsyncInternal(
     return dataFlowId;
   }
   return toPwStatus(status);
+}
+
+pw::Result<DataFlowSourceBase *> DataFlowSourceBase::lookup(uint32_t dataFlowId,
+                                                            Type type) {
+  if (!DataFlowManagerSingleton::isInitialized()) {
+    return pw::Status::FailedPrecondition();
+  }
+  DataFlowSourceBase *base =
+      DataFlowManagerSingleton::get()->findSource(dataFlowId);
+  if (base == nullptr) {
+    return pw::Status::NotFound();
+  }
+  if (base->type() != type) {
+    return pw::Status::InvalidArgument();
+  }
+  return base;
 }
 
 pw::Status DataFlowSourceBase::truncateInternal(uint32_t size) const {

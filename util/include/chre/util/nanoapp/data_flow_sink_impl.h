@@ -40,6 +40,15 @@ pw::Result<DataFlowSink<ElementType>> DataFlowSink<ElementType>::create(
 }
 
 template <typename ElementType>
+pw::Result<DataFlowSink<ElementType> *> DataFlowSink<ElementType>::lookup(
+    uint64_t hubId, uint32_t dataFlowId) {
+  return DataFlowSinkBase::lookup(hubId, dataFlowId, Type::kFixedSize)
+      .transform([](DataFlowSinkBase *base) {
+        return static_cast<DataFlowSink<ElementType> *>(base);
+      });
+}
+
+template <typename ElementType>
 pw::Result<ElementType> DataFlowSink<ElementType>::pop() const {
   ElementType element;
   PW_TRY(popInternal(pw::as_writable_bytes(pw::span(&element, 1))).status());
@@ -85,6 +94,14 @@ chre::VariableDataFlowSink::create(const chreDataFlowSinkInfo &info,
   }
   PW_TRY(enableInternal(info.hubId, info.dataFlowId));
   return VariableDataFlowSink(info.hubId, info.dataFlowId, callback);
+}
+
+inline pw::Result<VariableDataFlowSink *> VariableDataFlowSink::lookup(
+    uint64_t hubId, uint32_t dataFlowId) {
+  return DataFlowSinkBase::lookup(hubId, dataFlowId, Type::kVariableSize)
+      .transform([](DataFlowSinkBase *base) {
+        return static_cast<VariableDataFlowSink *>(base);
+      });
 }
 
 inline pw::Result<uint32_t> chre::VariableDataFlowSink::getHeadSize() const {

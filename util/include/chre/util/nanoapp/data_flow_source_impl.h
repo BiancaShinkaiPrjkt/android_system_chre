@@ -46,6 +46,15 @@ DataFlowSource<ElementType>::createAsync(
 }
 
 template <typename ElementType>
+pw::Result<DataFlowSource<ElementType> *> DataFlowSource<ElementType>::lookup(
+    uint32_t dataFlowId) {
+  return DataFlowSourceBase::lookup(dataFlowId, Type::kFixedSize)
+      .transform([](DataFlowSourceBase *base) {
+        return static_cast<DataFlowSource<ElementType> *>(base);
+      });
+}
+
+template <typename ElementType>
 pw::Status DataFlowSource<ElementType>::push(const ElementType &element) const {
   return pushInternal(pw::as_bytes(pw::span(&element, 1))).status();
 }
@@ -98,6 +107,14 @@ inline pw::Result<VariableDataFlowSource> VariableDataFlowSource::createAsync(
                              minByteCount, maxByteCount, name)
       .transform([&callback](uint32_t dataFlowId) {
         return VariableDataFlowSource(dataFlowId, callback);
+      });
+}
+
+inline pw::Result<VariableDataFlowSource *> VariableDataFlowSource::lookup(
+    uint32_t dataFlowId) {
+  return DataFlowSourceBase::lookup(dataFlowId, Type::kVariableSize)
+      .transform([](DataFlowSourceBase *base) {
+        return static_cast<VariableDataFlowSource *>(base);
       });
 }
 

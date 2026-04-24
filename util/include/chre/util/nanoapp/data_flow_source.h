@@ -96,6 +96,12 @@ class DataFlowSourceBase
     : public pw::containers::future::IntrusiveList<DataFlowSourceBase>::Item,
       public NonCopyable {
  public:
+  /** The types of sources. */
+  enum class Type {
+    kFixedSize,
+    kVariableSize,
+  };
+
   /**
    * Destroys the data flow.
    *
@@ -164,6 +170,11 @@ class DataFlowSourceBase
     return *mCallback;
   }
 
+  /** @return The type of this source. */
+  Type type() const {
+    return mType;
+  }
+
  protected:
   // Wraps {@link chreDataFlowCreateAsync()}.
   static pw::Result<uint32_t> createAsyncInternal(
@@ -172,10 +183,17 @@ class DataFlowSourceBase
       uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
       uint32_t maxElementCount, const char *name);
 
-  DataFlowSourceBase(uint32_t dataFlowId, DataFlowSourceCallback &callback);
+  // Looks up a *DataFlowSource instance.
+  static pw::Result<DataFlowSourceBase *> lookup(uint32_t dataFlowId,
+                                                 Type type);
+
+  DataFlowSourceBase(uint32_t dataFlowId, DataFlowSourceCallback &callback,
+                     Type type);
   DataFlowSourceBase(DataFlowSourceBase &&other);
   DataFlowSourceBase &operator=(DataFlowSourceBase &&other);
 
+  // Wrappers for chreDataFlowSource* APIs with different semantics between
+  // fixed and variable size element data flows.
   pw::Result<uint32_t> pushInternal(pw::ConstByteSpan buffer,
                                     bool allOrNothing = true) const;
   pw::Result<pw::ByteSpan> reserveInternal(uint32_t size) const;
@@ -186,6 +204,7 @@ class DataFlowSourceBase
 
   DataFlowSourceCallback *mCallback;
   uint32_t mDataFlowId;
+  Type mType;
 };
 
 /**
@@ -226,6 +245,15 @@ class DataFlowSource : public DataFlowSourceBase {
       uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
       uint32_t minElementCount, uint32_t maxElementCount, const char *name,
       DataFlowSourceCallback &callback);
+
+  /**
+   * Looks up a DataFlowSource instance.
+   *
+   * @param dataFlowId The ID of the data flow.
+   * @return A Result containing a pointer to the source on success, or an error
+   *     status.
+   */
+  static pw::Result<DataFlowSource<ElementType> *> lookup(uint32_t dataFlowId);
 
   DataFlowSource(DataFlowSource &&other)
       : DataFlowSourceBase(std::move(other)) {}
@@ -305,7 +333,7 @@ class DataFlowSource : public DataFlowSourceBase {
 
  private:
   explicit DataFlowSource(uint32_t dataFlowId, DataFlowSourceCallback &callback)
-      : DataFlowSourceBase(dataFlowId, callback) {}
+      : DataFlowSourceBase(dataFlowId, callback, Type::kFixedSize) {}
 };
 
 /**
@@ -342,6 +370,15 @@ class VariableDataFlowSource : public DataFlowSourceBase {
       uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
       uint32_t minByteCount, uint32_t maxByteCount, const char *name,
       DataFlowSourceCallback &callback);
+
+  /**
+   * Looks up a VariableDataFlowSource instance.
+   *
+   * @param dataFlowId The ID of the data flow.
+   * @return A Result containing a pointer to the source on success, or an error
+   *     status.
+   */
+  static pw::Result<VariableDataFlowSource *> lookup(uint32_t dataFlowId);
 
   VariableDataFlowSource(VariableDataFlowSource &&other)
       : DataFlowSourceBase(std::move(other)) {}
@@ -425,7 +462,7 @@ class VariableDataFlowSource : public DataFlowSourceBase {
  private:
   explicit VariableDataFlowSource(uint32_t dataFlowId,
                                   DataFlowSourceCallback &callback)
-      : DataFlowSourceBase(dataFlowId, callback) {}
+      : DataFlowSourceBase(dataFlowId, callback, Type::kVariableSize) {}
 };
 
 }  // namespace chre

@@ -72,6 +72,12 @@ class DataFlowSinkBase
     : public pw::containers::future::IntrusiveList<DataFlowSinkBase>::Item,
       public NonCopyable {
  public:
+  /** The types of sinks. */
+  enum class Type {
+    kFixedSize,
+    kVariableSize,
+  };
+
   /**
    * Disables this nanoapp as a sink of the data flow.
    *
@@ -106,15 +112,26 @@ class DataFlowSinkBase
     return *mCallback;
   }
 
+  /** @return The type of this sink. */
+  Type type() const {
+    return mType;
+  }
+
  protected:
   // Wraps {@link chreDataFlowSinkEnable()}.
   static pw::Status enableInternal(uint64_t hubId, uint32_t dataFlowId);
 
+  // Looks up a *DataFlowSink instance.
+  static pw::Result<DataFlowSinkBase *> lookup(uint64_t hubId,
+                                               uint32_t dataFlowId, Type type);
+
   DataFlowSinkBase(uint64_t hubId, uint32_t dataFlowId,
-                   DataFlowSinkCallback &callback);
+                   DataFlowSinkCallback &callback, Type type);
   DataFlowSinkBase(DataFlowSinkBase &&other);
   DataFlowSinkBase &operator=(DataFlowSinkBase &&other);
 
+  // Wrappers for chreDataFlowSink* APIs with different semantics between fixed
+  // and variable size element data flows.
   pw::Result<uint32_t> getHeadSizeInternal() const;
   pw::Status popInternal(pw::ByteSpan &buffer) const;
   pw::Result<pw::ConstByteSpan> peekInternal(uint32_t size) const;
@@ -125,6 +142,7 @@ class DataFlowSinkBase
   DataFlowSinkCallback *mCallback;
   uint64_t mHubId;
   uint32_t mDataFlowId;
+  Type mType;
 };
 
 /**
@@ -150,6 +168,17 @@ class DataFlowSink : public DataFlowSinkBase {
    */
   static pw::Result<DataFlowSink<ElementType>> create(
       const chreDataFlowSinkInfo &info, DataFlowSinkCallback &callback);
+
+  /**
+   * Looks up a DataFlowSink instance.
+   *
+   * @param hubId The hub ID of the sink.
+   * @param dataFlowId The ID of the data flow.
+   * @return A Result containing a pointer to the sink on success, or an error
+   *     status.
+   */
+  static pw::Result<DataFlowSink<ElementType> *> lookup(uint64_t hubId,
+                                                        uint32_t dataFlowId);
 
   DataFlowSink(DataFlowSink &&other) : DataFlowSinkBase(std::move(other)) {}
   DataFlowSink &operator=(DataFlowSink &&other) {
@@ -224,7 +253,7 @@ class DataFlowSink : public DataFlowSinkBase {
  private:
   DataFlowSink(uint64_t hubId, uint32_t dataFlowId,
                DataFlowSinkCallback &callback)
-      : DataFlowSinkBase(hubId, dataFlowId, callback) {}
+      : DataFlowSinkBase(hubId, dataFlowId, callback, Type::kFixedSize) {}
 };
 
 /**
@@ -246,6 +275,17 @@ class VariableDataFlowSink : public DataFlowSinkBase {
    */
   static pw::Result<VariableDataFlowSink> create(
       const chreDataFlowSinkInfo &info, DataFlowSinkCallback &callback);
+
+  /**
+   * Looks up a VariableDataFlowSink instance.
+   *
+   * @param hubId The hub ID of the sink.
+   * @param dataFlowId The ID of the data flow.
+   * @return A Result containing a pointer to the sink on success, or an error
+   *     status.
+   */
+  static pw::Result<VariableDataFlowSink *> lookup(uint64_t hubId,
+                                                   uint32_t dataFlowId);
 
   VariableDataFlowSink(VariableDataFlowSink &&other)
       : DataFlowSinkBase(std::move(other)) {}
@@ -322,7 +362,7 @@ class VariableDataFlowSink : public DataFlowSinkBase {
  private:
   VariableDataFlowSink(uint64_t hubId, uint32_t dataFlowId,
                        DataFlowSinkCallback &callback)
-      : DataFlowSinkBase(hubId, dataFlowId, callback) {}
+      : DataFlowSinkBase(hubId, dataFlowId, callback, Type::kVariableSize) {}
 };
 
 }  // namespace chre
