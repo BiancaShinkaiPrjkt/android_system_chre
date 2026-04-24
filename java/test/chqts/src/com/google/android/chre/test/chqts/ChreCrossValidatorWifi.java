@@ -21,6 +21,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.location.NanoAppBinary;
+import android.net.MacAddress;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiManager;
 import android.os.SystemClock;
@@ -134,7 +135,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
      * count matching because AP and CHRE scan results might differ slightly due to
      * timing or environment, and CHRE memory limits might drop some results.
      */
-    private final int mExpectedMaxChreResultCanHandle = 100;
+    private static final int EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE = 100;
 
     private final long mNanoAppId;
 
@@ -183,30 +184,34 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
         if (!mInitialWifiEnabled || !mInitialWifiScanningAlwaysEnabled
                 || !mInitialLocationEnabled) {
-            // Wait for settings to propagate
-            // TODO(b/485888531): Move away from sleep to waiting nanoapp response.
-            try {
-                for (int i = 0; i < 10; i++) {
-                    if (mSettingsUtil.isWifiEnabled()
-                            && mSettingsUtil.isWifiScanningAlwaysEnabled()
-                            && mSettingsUtil.isLocationEnabled()) {
-                        break;
-                    }
-                    TimeUnit.SECONDS.sleep(1);
-                }
-            } catch (InterruptedException e) {
-                Assert.fail("Interrupted while waiting for settings to propagate: "
-                        + e.getMessage());
-            }
-            Assert.assertTrue("Settings did not propagate in time",
-                    mSettingsUtil.isWifiEnabled()
-                            && mSettingsUtil.isWifiScanningAlwaysEnabled()
-                            && mSettingsUtil.isLocationEnabled());
+            waitTillSettingsPropagated();
         }
 
         ChreTestUtil.executeShellCommand(
                 InstrumentationRegistry.getInstrumentation(),
                 "cmd wifi set-verbose-logging enabled");
+    }
+
+    private void waitTillSettingsPropagated() {
+        // TODO(b/485888531): Move away from sleep to waiting nanoapp response.
+        try {
+            for (int i = 0; i < 10; i++) {
+                if (mSettingsUtil.isWifiEnabled()
+                        && mSettingsUtil.isWifiScanningAlwaysEnabled()
+                        && mSettingsUtil.isLocationEnabled()) {
+                    break;
+                }
+                TimeUnit.SECONDS.sleep(1);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            Assert.fail("Interrupted while waiting for settings to propagate: "
+                    + e.getMessage());
+        }
+        Assert.assertTrue("Settings did not propagate in time",
+                mSettingsUtil.isWifiEnabled()
+                        && mSettingsUtil.isWifiScanningAlwaysEnabled()
+                        && mSettingsUtil.isLocationEnabled());
     }
 
     /**
@@ -230,19 +235,36 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
      * Validates the WiFi scan results by comparing them with AP results.
      */
     public void validate() throws AssertionError, InterruptedException {
+        checkNanoappVersion();
+        checkWifiCapabilities();
+
+        java.util.concurrent.Future<?> gatherFuture = startGatheringEvents();
+
+        try {
+            configureAndVerifyScanMonitor();
+            startApScanAndVerifyEarlyBatches();
+            waitForVerificationResult();
+        } finally {
+            gatherFuture.cancel(true);
+        }
+    }
+
+    private void checkNanoappVersion() {
         int version = ChreTestUtil.getNanoAppVersion(mContextHubManager, mContextHub, mNanoAppId);
         Log.i(TAG, "Nanoapp version: " + Integer.toHexString(version));
         Assert.assertTrue("Nanoapp version must be >= 0.1.0", version >= 0x00010000);
+    }
 
-        // 1. Get Capabilities
+    private void checkWifiCapabilities() {
         Capabilities capabilities =
                 com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
                         getRpcClient(), "chre.rpc.ChreApiTestService.ChreWifiGetCapabilities");
         Assert.assertNotNull("Failed to get capabilities from CHRE", capabilities);
         mWifiCapabilities.set(capabilities);
         Assume.assumeTrue("CHRE WiFi is not enabled", chreWifiHasCapabilities(capabilities));
+    }
 
-        // 2. Start Gathering Events
+    private java.util.concurrent.Future<?> startGatheringEvents() {
         GatherEventsInput gatherInput = GatherEventsInput.newBuilder()
                 .addEventTypes(CHRE_EVENT_WIFI_ASYNC_RESULT)
                 .addEventTypes(CHRE_EVENT_WIFI_SCAN_RESULT)
@@ -250,7 +272,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 .setTimeoutInNs(30L * 1000 * 1000 * 1000) // 30s
                 .build();
 
-        var gatherFuture = getRpcClient()
+        return getRpcClient()
                 .getMethodClient("chre.rpc.ChreApiTestService.GatherEvents")
                 .invokeServerStreamingFuture(
                         gatherInput,
@@ -264,82 +286,81 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                                         + message.getDataCase());
                             }
                         });
+    }
 
-        try {
-            // 3. Configure Scan Monitor
-            ChreWifiConfigureScanMonitorAsyncInput setupInput =
-                    ChreWifiConfigureScanMonitorAsyncInput.newBuilder()
-                            .setEnable(true)
-                            .build();
-            Status status = com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
-                    getRpcClient(), "chre.rpc.ChreApiTestService.ChreWifiConfigureScanMonitorAsync",
-                    setupInput);
-            Assert.assertTrue("Failed to configure scan monitor", status.getStatus());
+    private void configureAndVerifyScanMonitor() throws InterruptedException {
+        ChreWifiConfigureScanMonitorAsyncInput setupInput =
+                ChreWifiConfigureScanMonitorAsyncInput.newBuilder()
+                        .setEnable(true)
+                        .build();
+        Status status = com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
+                getRpcClient(), "chre.rpc.ChreApiTestService.ChreWifiConfigureScanMonitorAsync",
+                setupInput);
+        Assert.assertTrue("Failed to configure scan monitor", status.getStatus());
 
-            Result configResult = mResultQueue.poll(
-                    AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
-            Assert.assertNotNull("Timeout waiting for scan monitor configuration", configResult);
-            Assert.assertTrue(configResult.mErrorMessage, configResult.mSuccess);
+        Result configResult = mResultQueue.poll(
+                AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
+        Assert.assertNotNull("Timeout waiting for scan monitor configuration", configResult);
+        Assert.assertTrue(configResult.mErrorMessage, configResult.mSuccess);
 
-            // Clear any events that might have been received before/during configuration
-            mResultQueue.clear();
+        // Clear any events that might have been received before/during configuration
+        mResultQueue.clear();
+    }
 
-            // 4. Start AP Scan
-            Assert.assertTrue("Wifi manager start scan failed", mWifiManager.startScan());
-            waitForApScanResults();
+    private void startApScanAndVerifyEarlyBatches() throws InterruptedException {
+        Assert.assertTrue("Wifi manager start scan failed", mWifiManager.startScan());
+        waitForApScanResults();
 
-            synchronized (mChreScanBatches) {
-                List<ScanResult> apResults = mWifiManager.getScanResults();
-                mApScanResultsSnapshot = new ArrayList<>();
-                for (ScanResult result : apResults) {
-                    if (result.getBand() != ScanResult.WIFI_BAND_6_GHZ) {
-                        mApScanResultsSnapshot.add(result);
-                    }
-                }
-                // Verify any batches that arrived before AP results were ready
-                for (int i = 0; i < mChreScanBatches.size(); i++) {
-                    if (mChreScanBatches.get(i).isComplete()) {
-                        verifyBatch(i);
-                    }
+        synchronized (mChreScanBatches) {
+            List<ScanResult> apResults = mWifiManager.getScanResults();
+            mApScanResultsSnapshot = new ArrayList<>();
+            for (ScanResult result : apResults) {
+                if (result.getBand() != ScanResult.WIFI_BAND_6_GHZ) {
+                    mApScanResultsSnapshot.add(result);
                 }
             }
-
-            // 5. Wait for verification
-            // We loop here because we might receive results for older/incomplete batches
-            // before the correct batch arrives. We want to pass if ANY batch succeeds within the
-            // timeout.
-            long deadline = SystemClock.elapsedRealtimeNanos() + TimeUnit.SECONDS.toNanos(
-                    AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC);
-            boolean success = false;
-            String lastError = "No results received";
-
-            while (true) {
-                long remaining = deadline - SystemClock.elapsedRealtimeNanos();
-                if (remaining <= 0) {
-                    break;
-                }
-
-                Result result = mResultQueue.poll(remaining, TimeUnit.NANOSECONDS);
-                if (result != null) {
-                    if (result.mSuccess) {
-                        success = true;
-                        break;
-                    } else {
-                        lastError = result.mErrorMessage;
-                        if (result.mIsFatal) {
-                            Assert.fail("CHRE scan results verification failed (Fatal): "
-                                    + lastError);
-                        }
-                        Log.w(TAG, "Received failed result, keeping waiting: " + lastError);
-                    }
+            // Verify any batches that arrived before AP results were ready
+            for (int i = 0; i < mChreScanBatches.size(); i++) {
+                if (mChreScanBatches.get(i).isComplete()) {
+                    verifyBatch(i);
                 }
             }
-
-            Assert.assertTrue("CHRE scan results verification failed. Last error: " + lastError,
-                    success);
-        } finally {
-            gatherFuture.cancel(true);
         }
+    }
+
+    private void waitForVerificationResult() throws InterruptedException {
+        // We loop here because we might receive results for older/incomplete batches
+        // before the correct batch arrives. We want to pass if ANY batch succeeds within the
+        // timeout.
+        long deadline = SystemClock.elapsedRealtimeNanos() + TimeUnit.SECONDS.toNanos(
+                AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC);
+        boolean success = false;
+        String lastError = "No results received";
+
+        while (true) {
+            long remaining = deadline - SystemClock.elapsedRealtimeNanos();
+            if (remaining <= 0) {
+                break;
+            }
+
+            Result result = mResultQueue.poll(remaining, TimeUnit.NANOSECONDS);
+            if (result != null) {
+                if (result.mSuccess) {
+                    success = true;
+                    break;
+                } else {
+                    lastError = result.mErrorMessage;
+                    if (result.mIsFatal) {
+                        Assert.fail("CHRE scan results verification failed (Fatal): "
+                                + lastError);
+                    }
+                    Log.w(TAG, "Received failed result, keeping waiting: " + lastError);
+                }
+            }
+        }
+
+        Assert.assertTrue("CHRE scan results verification failed. Last error: " + lastError,
+                success);
     }
 
     /**
@@ -461,10 +482,10 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                                            StringBuilder errorMsg) {
         int apCount = apResults.size();
         int chreCount = chreResults.size();
-        int expectedMinCount = Math.min(apCount, mExpectedMaxChreResultCanHandle);
+        int expectedMinCount = Math.min(apCount, EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
 
         Log.i(TAG, "Counts: AP=" + apCount + ", CHRE=" + chreCount + ", MAX="
-                   + mExpectedMaxChreResultCanHandle);
+                   + EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
         if (chreCount < expectedMinCount) {
             errorMsg.append(String.format(Locale.US,
                     "Count too low: AP=%d, CHRE=%d, expected at least %d; ",
@@ -515,7 +536,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                         apResult.BSSID, apResult.SSID, apResult.level,
                         apResult.frequency, apResult.timestamp);
                 Log.i(TAG, "AP BSSID not found in CHRE. AP result -> " + apLog);
-                if (apResults.size() <= mExpectedMaxChreResultCanHandle) {
+                if (apResults.size() <= EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE) {
                     errorMsg.append("AP BSSID not in CHRE: ").append(apResult.BSSID).append("; ");
                     allMatched = false;
                 }
@@ -558,17 +579,20 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
             return venueInfo;
         }
-        for (ScanResult.InformationElement element : result.getInformationElements()) {
-            if (element != null && element.getId() == EID_INTERWORKING) {
-                ByteBuffer payload = element.getBytes();
-                if (payload.limit() == IW_IE_LEN_WITH_VENUE_INFO
-                        || payload.limit() == IW_IE_LEN_WITH_VENUE_INFO_AND_HESSID) {
-                    venueInfo.mVenueGroup = convertBufferByte(payload, 1);
-                    venueInfo.mVenueType = convertBufferByte(payload, 2);
-                    break;
-                } else {
-                    Log.e(TAG, "Ignoring Interworking IE with unexpected length: "
-                            + payload.limit());
+        List<ScanResult.InformationElement> elements = result.getInformationElements();
+        if (elements != null) {
+            for (ScanResult.InformationElement element : elements) {
+                if (element != null && element.getId() == EID_INTERWORKING) {
+                    ByteBuffer payload = element.getBytes();
+                    if (payload.limit() == IW_IE_LEN_WITH_VENUE_INFO
+                            || payload.limit() == IW_IE_LEN_WITH_VENUE_INFO_AND_HESSID) {
+                        venueInfo.mVenueGroup = convertBufferByte(payload, 1);
+                        venueInfo.mVenueType = convertBufferByte(payload, 2);
+                        break;
+                    } else {
+                        Log.e(TAG, "Ignoring Interworking IE with unexpected length: "
+                                + payload.limit());
+                    }
                 }
             }
         }
@@ -590,12 +614,24 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     }
 
     private String bssidBytesToString(byte[] bssid) {
-        StringBuilder sb = new StringBuilder(18);
-        for (byte b : bssid) {
-            if (sb.length() > 0) sb.append(':');
-            sb.append(String.format(Locale.US, "%02x", b & 0xFF));
+        if (bssid == null || bssid.length != 6) {
+            StringBuilder errorMsg = new StringBuilder("Invalid BSSID received from CHRE: ");
+            if (bssid == null) {
+                errorMsg.append("null");
+            } else {
+                errorMsg.append("length ").append(bssid.length).append(" [");
+                for (int i = 0; i < bssid.length; i++) {
+                    if (i > 0) errorMsg.append(":");
+                    errorMsg.append(String.format(Locale.US, "%02x", bssid[i] & 0xFF));
+                }
+                errorMsg.append("]");
+            }
+            String error = errorMsg.toString();
+            Log.e(TAG, error);
+            setFatalErrorStr(error);
+            return "invalid_bssid";
         }
-        return sb.toString();
+        return MacAddress.fromBytes(bssid).toString();
     }
 
     protected void setErrorStr(String errorStr) {
