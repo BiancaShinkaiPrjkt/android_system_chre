@@ -63,4 +63,79 @@ pw::Status DataFlowSinkBase::getState() const {
   return toPwStatus(status);
 }
 
+pw::Status DataFlowSinkBase::popInternal(pw::ByteSpan &buffer) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t numBytes = buffer.size();
+  uint32_t status =
+      chreDataFlowSinkPop(mHubId, mDataFlowId, buffer.data(), &numBytes);
+  if (status == CHRE_STATUS_OK) {
+    buffer = buffer.first(numBytes);
+  }
+  return toPwStatus(status);
+}
+
+pw::Result<pw::ConstByteSpan> DataFlowSinkBase::peekInternal(
+    uint32_t size) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  const void *data = nullptr;
+  uint32_t numBytes = 0;
+  uint32_t status =
+      chreDataFlowSinkPeek(mHubId, mDataFlowId, size, &data, &numBytes);
+  if (status == CHRE_STATUS_OK) {
+    return pw::ConstByteSpan(static_cast<const std::byte *>(data), numBytes);
+  }
+  return toPwStatus(status);
+}
+
+pw::Status DataFlowSinkBase::releaseInternal(uint32_t size) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t status = chreDataFlowSinkRelease(mHubId, mDataFlowId, size);
+  return toPwStatus(status);
+}
+
+pw::Status DataFlowSinkBase::seekInternal(uint32_t offset) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t status = chreDataFlowSinkSeek(mHubId, mDataFlowId, offset);
+  return toPwStatus(status);
+}
+
+pw::Result<uint32_t> DataFlowSinkBase::getOffsetInternal() const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t offset = 0;
+  uint32_t status = chreDataFlowSinkGetOffset(mHubId, mDataFlowId, &offset);
+  if (status == CHRE_STATUS_OK) {
+    return offset;
+  }
+  return toPwStatus(status);
+}
+
+pw::Status DataFlowSinkBase::enableInternal(uint64_t hubId,
+                                            uint32_t dataFlowId) {
+  uint32_t status = chreDataFlowSinkEnable(hubId, dataFlowId);
+  return toPwStatus(status);
+}
+
+pw::Result<uint32_t> DataFlowSinkBase::getHeadSizeInternal() const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t size;
+  uint32_t status =
+      chreDataFlowSinkGetHeadVariableElementSize(mHubId, mDataFlowId, &size);
+  if (status == CHRE_STATUS_OK) {
+    return size;
+  }
+  return toPwStatus(status);
+}
+
 }  // namespace chre

@@ -107,10 +107,20 @@ class DataFlowSinkBase
   }
 
  protected:
+  // Wraps {@link chreDataFlowSinkEnable()}.
+  static pw::Status enableInternal(uint64_t hubId, uint32_t dataFlowId);
+
   DataFlowSinkBase(uint64_t hubId, uint32_t dataFlowId,
                    DataFlowSinkCallback &callback);
   DataFlowSinkBase(DataFlowSinkBase &&other);
   DataFlowSinkBase &operator=(DataFlowSinkBase &&other);
+
+  pw::Result<uint32_t> getHeadSizeInternal() const;
+  pw::Status popInternal(pw::ByteSpan &buffer) const;
+  pw::Result<pw::ConstByteSpan> peekInternal(uint32_t size) const;
+  pw::Status releaseInternal(uint32_t size) const;
+  pw::Status seekInternal(uint32_t offset) const;
+  pw::Result<uint32_t> getOffsetInternal() const;
 
   DataFlowSinkCallback *mCallback;
   uint64_t mHubId;

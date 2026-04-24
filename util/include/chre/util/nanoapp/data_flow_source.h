@@ -165,9 +165,24 @@ class DataFlowSourceBase
   }
 
  protected:
+  // Wraps {@link chreDataFlowCreateAsync()}.
+  static pw::Result<uint32_t> createAsyncInternal(
+      uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
+      uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
+      uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
+      uint32_t maxElementCount, const char *name);
+
   DataFlowSourceBase(uint32_t dataFlowId, DataFlowSourceCallback &callback);
   DataFlowSourceBase(DataFlowSourceBase &&other);
   DataFlowSourceBase &operator=(DataFlowSourceBase &&other);
+
+  pw::Result<uint32_t> pushInternal(pw::ConstByteSpan buffer,
+                                    bool allOrNothing = true) const;
+  pw::Result<pw::ByteSpan> reserveInternal(uint32_t size) const;
+  pw::Status truncateInternal(uint32_t size) const;
+  pw::Status commitInternal(uint32_t size) const;
+  pw::Result<uint32_t> sizeInternal(bool includeReserved) const;
+  pw::Result<uint32_t> capacityInternal() const;
 
   DataFlowSourceCallback *mCallback;
   uint32_t mDataFlowId;

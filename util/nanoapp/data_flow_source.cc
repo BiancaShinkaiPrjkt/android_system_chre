@@ -89,4 +89,93 @@ pw::Status DataFlowSourceBase::configureSink(
   return toPwStatus(status);
 }
 
+pw::Result<uint32_t> DataFlowSourceBase::pushInternal(pw::ConstByteSpan buffer,
+                                                      bool allOrNothing) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t numberOfBytesPushed;
+  uint32_t status =
+      chreDataFlowSourcePush(mDataFlowId, buffer.data(), buffer.size(),
+                             allOrNothing, &numberOfBytesPushed);
+  if (status == CHRE_STATUS_OK) {
+    return numberOfBytesPushed;
+  }
+  return toPwStatus(status);
+}
+
+pw::Result<pw::ByteSpan> DataFlowSourceBase::reserveInternal(
+    uint32_t size) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  void *data = nullptr;
+  uint32_t reservedBytes = 0;
+  uint32_t status =
+      chreDataFlowSourceReserve(mDataFlowId, size, &data, &reservedBytes);
+  if (status == CHRE_STATUS_OK) {
+    return pw::ByteSpan(static_cast<std::byte *>(data), reservedBytes);
+  }
+  return toPwStatus(status);
+}
+
+pw::Status DataFlowSourceBase::commitInternal(uint32_t size) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t status = chreDataFlowSourceCommit(mDataFlowId, size);
+  return toPwStatus(status);
+}
+
+pw::Result<uint32_t> DataFlowSourceBase::sizeInternal(
+    bool includeReserved) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t sizeInBytes = 0;
+  uint32_t status =
+      chreDataFlowSourceGetSize(mDataFlowId, includeReserved, &sizeInBytes);
+  if (status == CHRE_STATUS_OK) {
+    return sizeInBytes;
+  }
+  return toPwStatus(status);
+}
+
+pw::Result<uint32_t> DataFlowSourceBase::capacityInternal() const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  uint32_t capacityInBytes = 0;
+  uint32_t status =
+      chreDataFlowSourceGetCapacity(mDataFlowId, &capacityInBytes);
+  if (status == CHRE_STATUS_OK) {
+    return capacityInBytes;
+  }
+  return toPwStatus(status);
+}
+
+pw::Result<uint32_t> DataFlowSourceBase::createAsyncInternal(
+    uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
+    uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
+    uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
+    uint32_t maxElementCount, const char *name) {
+  uint32_t dataFlowId;
+  uint32_t status = chreDataFlowCreateAsync(
+      sinkDomains, minAverageWriteIntervalNs,
+      maxAverageWriteBandwidthBytesPerSecond, sinkPermissions, elementSize,
+      alignment, minElementCount, maxElementCount, name, &dataFlowId);
+  if (status == CHRE_STATUS_OK) {
+    return dataFlowId;
+  }
+  return toPwStatus(status);
+}
+
+pw::Status DataFlowSourceBase::truncateInternal(uint32_t size) const {
+  if (mDataFlowId == CHRE_DATA_FLOW_ID_INVALID) {
+    return pw::Status::NotFound();
+  }
+  return toPwStatus(
+      chreDataFlowSourceTruncateCurVariableElement(mDataFlowId, size));
+}
+
 }  // namespace chre
