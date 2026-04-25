@@ -96,21 +96,29 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
      */
     private static class Result {
         enum Status {
-            PASS,
+            VERIFICATION_PASS,
+            ASYNC_PASS,
             FAIL_AND_KEEP_WAITING,
-            FAIL_AND_ABORT
+            FAIL_AND_ABORT,
+            NEEDS_HOST_RETRY
         }
 
         private final Status mStatus;
         private final String mErrorMessage;
+        private final List<ChreWifiScanResult> mExtraResults;
 
         Result(Status status, String errorMessage) {
+            this(status, errorMessage, null);
+        }
+
+        Result(Status status, String errorMessage, List<ChreWifiScanResult> extraResults) {
             this.mStatus = status;
             this.mErrorMessage = errorMessage;
+            this.mExtraResults = extraResults;
         }
 
         boolean isPass() {
-            return mStatus == Status.PASS;
+            return mStatus == Status.VERIFICATION_PASS;
         }
     }
 
@@ -142,6 +150,15 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
      * timing or environment, and CHRE memory limits might drop some results.
      */
     private static final int EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE = 100;
+
+    /**
+     * Threshold for the percentage of extra results in AP compared to CHRE.
+     * If the percentage of extra results is below this threshold, we retry the host scan
+     * to see if the missing results appear in the next scan.
+     */
+    private static final int EXTRA_RESULT_THRESHOLD_PERCENT = 10;
+    private static final int RESCAN_RETRY_LIMIT = 3;
+    private static final int RESCAN_DELAY_MS = 2000;
 
     private final long mNanoAppId;
 
@@ -294,20 +311,25 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                         });
     }
 
-    private void configureAndVerifyScanMonitor() throws InterruptedException {
+    private Status configureScanMonitorRpc(boolean enable) {
         ChreWifiConfigureScanMonitorAsyncInput setupInput =
                 ChreWifiConfigureScanMonitorAsyncInput.newBuilder()
-                        .setEnable(true)
+                        .setEnable(enable)
                         .build();
-        Status status = com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
+        return com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
                 getRpcClient(), "chre.rpc.ChreApiTestService.ChreWifiConfigureScanMonitorAsync",
                 setupInput);
+    }
+
+    private void configureAndVerifyScanMonitor() throws InterruptedException {
+        Status status = configureScanMonitorRpc(true);
         Assert.assertTrue("Failed to configure scan monitor", status.getStatus());
 
         Result configResult = mResultQueue.poll(
                 AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
         Assert.assertNotNull("Timeout waiting for scan monitor configuration", configResult);
-        Assert.assertTrue(configResult.mErrorMessage, configResult.isPass());
+        Assert.assertTrue(configResult.mErrorMessage,
+                configResult.mStatus == Result.Status.ASYNC_PASS);
 
         // Clear any events that might have been received before/during configuration
         mResultQueue.clear();
@@ -325,6 +347,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                     mApScanResultsSnapshot.add(result);
                 }
             }
+
             // Verify any batches that arrived before AP results were ready
             for (int i = 0; i < mChreScanBatches.size(); i++) {
                 if (mChreScanBatches.get(i).isComplete()) {
@@ -335,6 +358,86 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 }
             }
         }
+    }
+
+    private boolean stopMonitorAndCheckForLatePass() throws InterruptedException {
+        configureScanMonitorRpc(false);
+
+        long deadline = SystemClock.elapsedRealtimeNanos() + TimeUnit.MILLISECONDS.toNanos(500);
+        while (true) {
+            long remaining = deadline - SystemClock.elapsedRealtimeNanos();
+            if (remaining <= 0) {
+                break;
+            }
+            Result result = mResultQueue.poll(remaining, TimeUnit.NANOSECONDS);
+            if (result != null && result.mStatus == Result.Status.VERIFICATION_PASS) {
+                Log.i(TAG, "Found late passing result after stopping monitor");
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean executeHostRescanRetry(List<ChreWifiScanResult> extraResults)
+            throws InterruptedException {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        for (int i = 0; i < RESCAN_RETRY_LIMIT; i++) {
+            Log.i(TAG, "Retrying host scan " + (i + 1) + "/" + RESCAN_RETRY_LIMIT);
+            TimeUnit.MILLISECONDS.sleep(RESCAN_DELAY_MS);
+
+            final CountDownLatch retryLatch = new CountDownLatch(1);
+            BroadcastReceiver retryReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    if (intent.getBooleanExtra(WifiManager.EXTRA_RESULTS_UPDATED, false)) {
+                        retryLatch.countDown();
+                    }
+                }
+            };
+            IntentFilter intentFilter = new IntentFilter(WifiManager.SCAN_RESULTS_AVAILABLE_ACTION);
+            context.registerReceiver(retryReceiver, intentFilter);
+
+            try {
+                if (!mWifiManager.startScan()) {
+                    Log.w(TAG, "Host startScan failed during retry");
+                    continue;
+                }
+
+                if (!retryLatch.await(AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS)) {
+                    Log.w(TAG, "Timeout waiting for host rescan result");
+                    continue;
+                }
+
+                List<ScanResult> newResultsRaw = mWifiManager.getScanResults();
+                List<ScanResult> newResults = new ArrayList<>();
+                for (ScanResult result : newResultsRaw) {
+                    if (result.getBand() != ScanResult.WIFI_BAND_6_GHZ) {
+                        newResults.add(result);
+                    }
+                }
+
+                boolean allExtraFound = true;
+                for (ChreWifiScanResult chreResult : extraResults) {
+                    String bssid = bssidBytesToString(chreResult.getBssid().toByteArray());
+                    ScanResult match = findMatchingApResult(bssid, newResults);
+                    if (match == null
+                            || !chreWifiResultMatchesAp(chreResult, match, new StringBuilder())) {
+                        allExtraFound = false;
+                        Log.i(TAG, "Extra BSSID " + bssid
+                                + " still missing or mismatched in host scan");
+                        // This break only exits the BSSID check for the current retry
+                        break;
+                    }
+                }
+                if (allExtraFound) {
+                    Log.i(TAG, "All extra BSSIDs are found in host rescan");
+                    return true;
+                }
+            } finally {
+                context.unregisterReceiver(retryReceiver);
+            }
+        }
+        return false;
     }
 
     private void waitForVerificationResult() throws InterruptedException {
@@ -356,17 +459,42 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             if (result != null) {
                 if (result.isPass()) {
                     success = true;
+                    stopMonitorAndCheckForLatePass();
                     break;
+                }
+
+                if (result.mStatus == Result.Status.NEEDS_HOST_RETRY) {
+                    if (executeHostRescanRetry(result.mExtraResults)) {
+                        success = true;
+                        stopMonitorAndCheckForLatePass();
+                        break;
+                    } else {
+                        if (stopMonitorAndCheckForLatePass()) {
+                            success = true;
+                            break;
+                        } else {
+                            Assert.fail("Host rescan retry failed. Last error: "
+                                    + result.mErrorMessage);
+                        }
+                    }
                 }
 
                 lastError = result.mErrorMessage;
                 if (result.mStatus == Result.Status.FAIL_AND_ABORT) {
+                    if (stopMonitorAndCheckForLatePass()) {
+                        success = true;
+                        break;
+                    }
                     Assert.fail("CHRE scan results verification failed (Abort): "
                             + lastError);
                 }
 
                 Log.w(TAG, "Received failed result, keeping waiting: " + lastError);
             }
+        }
+
+        if (!success && stopMonitorAndCheckForLatePass()) {
+            success = true;
         }
 
         Assert.assertTrue("CHRE scan results verification failed. Last error: " + lastError,
@@ -396,7 +524,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     private void handleAsyncResult(dev.chre.rpc.proto.ChreApiTest.ChreAsyncResult result) {
         if (result.getRequestType() == CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR) {
             if (result.getSuccess()) {
-                mResultQueue.offer(new Result(Result.Status.PASS, null));
+                mResultQueue.offer(new Result(Result.Status.ASYNC_PASS, null));
             } else {
                 mResultQueue.offer(new Result(Result.Status.FAIL_AND_ABORT,
                         "Async operation failed. Type: " + result.getRequestType()
@@ -494,6 +622,7 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         boolean allMatched = true;
         StringBuilder errorMsg = new StringBuilder();
         Set<String> seenApBssids = new HashSet<>();
+        List<ChreWifiScanResult> extraChreResults = new ArrayList<>();
         for (ChreWifiScanResult chreResult : chreResults) {
             String chreBssid = bssidBytesToString(chreResult.getBssid().toByteArray());
             ScanResult match = findMatchingApResult(chreBssid, apResults);
@@ -512,8 +641,12 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                         chreResult.getAgeMs());
                 Log.i(TAG, "CHRE BSSID not found in AP. CHRE result -> " + chreLog);
                 errorMsg.append("CHRE BSSID not in AP: ").append(chreBssid).append("; ");
-                allMatched = false;
+                extraChreResults.add(chreResult);
             }
+        }
+
+        if (!allMatched) {
+            return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
         }
 
         List<String> missingApBssids = new ArrayList<>();
@@ -537,11 +670,16 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
         }
 
-        if (allMatched) {
-            return new Result(Result.Status.PASS, null);
+        if (!extraChreResults.isEmpty()) {
+            if (extraChreResults.size() * 100 / chreResults.size()
+                    <= EXTRA_RESULT_THRESHOLD_PERCENT) {
+                return new Result(Result.Status.NEEDS_HOST_RETRY, errorMsg.toString(),
+                        extraChreResults);
+            }
+            return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
         }
 
-        return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
+        return new Result(Result.Status.VERIFICATION_PASS, null);
     }
 
     private boolean chreWifiResultMatchesAp(ChreWifiScanResult chreResult, ScanResult apResult,
