@@ -72,8 +72,7 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
         mNanoAppBinary = binary;
         mNanoAppId = mNanoAppBinary.getNanoAppId();
         Context context = InstrumentationRegistry.getTargetContext();
-        mContextHubManager =
-            (ContextHubManager) context.getSystemService(Context.CONTEXTHUB_SERVICE);
+        mContextHubManager = context.getSystemService(ContextHubManager.class);
         Assert.assertTrue(mContextHubManager != null);
 
         List<ContextHubInfo> info = mContextHubManager.getContextHubs();
