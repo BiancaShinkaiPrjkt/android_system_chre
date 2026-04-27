@@ -73,6 +73,16 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
                    SystemTime::getMonotonicTime().toRawNanoseconds(),
                    SystemTime::getEstimatedHostTimeOffset());
   eventLoopManager->getMemoryManager().logStateToBuffer(mDebugDump);
+
+  EventLoop *eventLoop = &eventLoopManager->getEventLoop();
+  uint32_t index = 0;
+  while (eventLoop != nullptr) {
+    mDebugDump.print(kEventLoopDebugDumpFormatString, index);
+    eventLoop->logStateToBuffer(mDebugDump);
+    eventLoop = eventLoopManager->getNextEventLoop(eventLoop);
+    index++;
+  }
+
 #ifdef CHRE_SENSORS_SUPPORT_ENABLED
   eventLoopManager->getSensorRequestManager().logStateToBuffer(mDebugDump);
 #endif  // CHRE_SENSORS_SUPPORT_ENABLED
@@ -134,7 +144,7 @@ void DebugDumpManager::startFullDebugDumpCollection() {
     mDebugDump.print("--- End CHRE Framework Debug Dump ---\n");
 
     mCurrentDebugDumpEventLoopIndex = 0;
-    handleEventLoopAndNanoappDebugDump();
+    handleNanoappDebugDump();
   }
 }
 
@@ -158,13 +168,9 @@ void DebugDumpManager::sendDebugDumps() {
   mCollectingDebugDumps = false;
 }
 
-void DebugDumpManager::handleEventLoopAndNanoappDebugDump() {
+void DebugDumpManager::handleNanoappDebugDump() {
   EventLoop *eventLoop = getCurrentEventLoop();
   CHRE_ASSERT(eventLoop != nullptr);
-
-  mDebugDump.print(kEventLoopDebugDumpFormatString,
-                   mCurrentDebugDumpEventLoopIndex);
-  eventLoop->logStateToBuffer(mDebugDump);
 
   mDebugDump.print("\n--- Nanoapps on Event Loop %" PRIu32 " ---",
                    mCurrentDebugDumpEventLoopIndex);
@@ -180,7 +186,7 @@ void DebugDumpManager::handleEventLoopAndNanoappDebugDump() {
             CHRE_REQUIRES(getMultiThreadingApiMutex()) {
               EventLoopManagerSingleton::get()
                   ->getDebugDumpManager()
-                  .handleEventLoopAndNanoappDebugDump();
+                  .handleNanoappDebugDump();
             };
     EventLoopManagerSingleton::get()->deferCallback(
         SystemCallbackType::PerformEventLoopAndNanoappDebugDump,
