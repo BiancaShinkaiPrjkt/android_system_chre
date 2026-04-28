@@ -56,6 +56,13 @@
 #endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 #endif  // CHRE_BLE_SOCKET_TX_MULTIBUF_METADATA_SIZE
 
+// For platforms leveraging the implementation of PlatformBtSocketBase in
+// platform/shared, this controls whether the platform implements the
+// onSocketCreatedOrDestroyed() hook.
+#ifndef CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+#define CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED 0
+#endif  // CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+
 // CHRE optionally supports the use of multiple eventloops, etc.
 #ifndef CHRE_MULTI_THREADING_ENABLED
 #define CHRE_MULTI_THREADING_ENABLED 0

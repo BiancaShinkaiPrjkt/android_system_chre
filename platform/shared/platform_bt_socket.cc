@@ -28,7 +28,7 @@ namespace chre {
 PlatformBtSocketBase::PlatformBtSocketBase(
     const BleL2capCocSocketData &socketData,
     PlatformBtSocketResources &platformBtSocketResources)
-    : mId(socketData.socketId), mSocketType(SocketType::L2CAP_LE_COC) {
+    : PlatformBtSocketBase(socketData.socketId, SocketType::L2CAP_LE_COC) {
   if (socketData.rxConfig.mps == 0) {
     LOGE("Rx MPS cannot be 0");
     return;
@@ -87,7 +87,7 @@ PlatformBtSocketBase::PlatformBtSocketBase(
 PlatformBtSocketBase::PlatformBtSocketBase(
     const BtRfcommChannelSocketData &socketData,
     PlatformBtSocketResources &platformBtSocketResources)
-    : mId(socketData.socketId), mSocketType(SocketType::RFCOMM_CHANNEL) {
+    : PlatformBtSocketBase(socketData.socketId, SocketType::RFCOMM_CHANNEL) {
   if (socketData.rxConfig.maxFrameSize == 0) {
     LOGE("Rx Max Frame Size cannot be 0");
     return;
