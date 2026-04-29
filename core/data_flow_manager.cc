@@ -905,9 +905,12 @@ void DataFlowManager::onDataFlowSinkUnregistered(
     FATAL_ERROR_OOM();
     return;
   }
-  *event = {.hubId = unregistration.endpoint.messageHubId,
-            .endpointId = unregistration.endpoint.endpointId,
-            .dataFlowId = unregistration.dataFlowId.id};
+  event->hubId = unregistration.endpoint.messageHubId;
+  event->endpointId = unregistration.endpoint.endpointId;
+  event->dataFlowId = unregistration.dataFlowId.id;
+  event->elementSize = nanoappDataFlow->properties.elementSize;
+  event->alignment = nanoappDataFlow->properties.alignment;
+  event->messageFromEndpointData = nullptr;
 
   EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_DATA_FLOW_SINK_STOPPED, event.release(), freeEventDataCallback,

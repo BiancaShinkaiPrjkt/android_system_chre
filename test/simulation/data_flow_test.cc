@@ -201,6 +201,10 @@ class DataFlowTestApp : public TestNanoapp {
         if (mValidateSourceOnSinkEvents) {
           EXPECT_EQ(info->hubId, mExpectedSourceHubId);
           EXPECT_EQ(info->endpointId, mExpectedSourceEndpointId);
+          EXPECT_EQ(info->dataFlowId, mDataFlowId);
+          EXPECT_EQ(info->elementSize, 10);
+          EXPECT_EQ(info->alignment, 4);
+          EXPECT_EQ(info->messageFromEndpointData, nullptr);
         }
         TestEventQueueSingleton::get()->pushEvent(
             CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
