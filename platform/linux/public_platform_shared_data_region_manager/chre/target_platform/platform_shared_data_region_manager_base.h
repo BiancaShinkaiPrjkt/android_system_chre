@@ -66,9 +66,6 @@ class PlatformSharedDataRegionManagerBase {
     mNumCallsToDeallocateRegion = 0;
   }
 
-  // TODO: Test should just track that all the allocated regions are deallocated
-  // when done
-
   /**
    * Sets whether sink endpoints on the given hub need a separate metadata
    * region. Visible for testing.
@@ -91,6 +88,22 @@ class PlatformSharedDataRegionManagerBase {
     mUseNewRegionEachTime = useNewRegionEachTime;
   }
 
+  /**
+   * Invalidates a region with the given ID. Visible for testing.
+   *
+   * @param regionId The ID of the region to invalidate.
+   */
+  void invalidateRegion(int32_t regionId);
+
+  /**
+   * Returns the last allocated region ID. Visible for testing.
+   *
+   * @return The last allocated region ID.
+   */
+  int32_t getLastAllocatedRegionId() const {
+    return mLastAllocatedRegionId;
+  }
+
  protected:
   //! The current cookie for async allocation requests.
   uintptr_t mCookie = 0xDEADBEEF;
@@ -103,6 +116,9 @@ class PlatformSharedDataRegionManagerBase {
 
   //! The next region ID to use for a region.
   int32_t mNextRegionId = 1;
+
+  //! The last allocated region ID.
+  int32_t mLastAllocatedRegionId = -1;
 
   //! Whether sink endpoints on the given hub need a separate metadata region.
   bool mSinkOnHubRequiresSeparateMetadataRegion = false;

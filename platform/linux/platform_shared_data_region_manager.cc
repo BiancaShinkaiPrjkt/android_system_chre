@@ -85,6 +85,7 @@ PlatformSharedDataRegionManager::allocateDataFlowRegionAsync(
       reinterpret_cast<void *>(cookie), callback,
       reinterpret_cast<void *>(regionId));
   ++mNumCallsToAllocateRegion;
+  mLastAllocatedRegionId = regionId;
   return cookie;
 }
 
@@ -131,6 +132,12 @@ void PlatformSharedDataRegionManagerBase::setAllocatorRegion(
 
 void PlatformSharedDataRegionManagerBase::clearAllocatorRegion() {
   gAllocatorRegion = std::nullopt;
+}
+
+void PlatformSharedDataRegionManagerBase::invalidateRegion(int32_t regionId) {
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .handleRegionInvalidated(regionId);
 }
 
 }  // namespace chre
