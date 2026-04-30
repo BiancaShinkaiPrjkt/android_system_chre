@@ -608,7 +608,7 @@ pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
                         kBlockCapacity, mCurrBlockIndex, size)) {
     PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
                           /*doOneTimeTransitionOps=*/true,
-                          /*writeIndex=*/std::nullopt));
+                          /*writeIndex=*/nullptr));
   }
   mReserved += size;
   return pw::ByteSpan(begin, size);
@@ -641,7 +641,7 @@ pw::Status ProducerBase::truncate(size_t size) {
   advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, /*correction=*/nullptr,
                             size, /*data=*/std::nullopt,
                             /*doOneTimeTransitionOps=*/false,
-                            /*writeIndex=*/std::nullopt);
+                            /*writeIndex=*/nullptr);
   return pw::OkStatus();
 }
 
@@ -717,11 +717,9 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
       if (mBlockCount < mMaxBlockCountTarget && !mExpansionCount &&
           !mUnavailableFromSkip && mCurrBlock != mNoSkipBlock &&
           !mShouldNotSkipFromCurrBlock) {
-        auto maximum = kMaxCapacity - mAvailable;
         auto needed = count - mAvailable;
-        auto request = needed >= maximum
-                           ? mMaxBlockCountTarget - mBlockCount
-                           : (needed + kBlockCapacity - 1) / kBlockCapacity;
+        auto request = std::min((needed + kBlockCapacity - 1) / kBlockCapacity,
+                                mMaxBlockCountTarget - mBlockCount);
         if (auto status = allocateAndInsertBlocks(request); !status.ok()) {
           // If the allocation of all blocks failed due to insufficient memory,
           // but the current capacity is sufficient to handle the request,
@@ -756,9 +754,7 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
 }
 
 pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
-  if (mBlockCount + count > mMaxBlockCountTarget) {
-    return pw::Status::OutOfRange();
-  }
+  PW_ASSERT(mBlockCount + count <= mMaxBlockCountTarget);
   // Seek forward from the current write / reservation index to find where we
   // can insert the new block(s). Ideally this is the nearest block boundary,
   // but otherwise, a skip index will be set right before the position of a
@@ -791,31 +787,30 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
     ::chre::AtomicUint32Ref(tail->nextBlockOffsetBytes)
         .store(mCurrBlock->nextBlockOffsetBytes);
     if (!blockBoundary) {
-      // Subsequent blocks if any will be inserted at a block boundary.
-      blockBoundary = true;
       // We are skipping from the middle of a block to the new block, so set
       // the skip index appropriately.
       ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).store(blockIndex);
-      // Free availability for expansion due to adding new blocks, starting with
-      // the distance to the skip index.
-      mExpansionFreeAvailability = mAvailable;
-      // Calculate the reduction to available space due to skipping from the
-      // current block. This applies until the producer returns to the skipped
-      // block, as it is blocked on the slowest non-overwritable consumers
-      // actually moving through the skipped portion of that block.
-      mUnavailableFromSkip = ringDiff(mCurrBlock->baseIndex,
-                                      mCurrBlock->skipIndex, kBlockCapacity);
-      PW_LOG_DEBUG(
-          "ProducerBase::allocateAndInsertBlocks: Allocated %zu blocks at %u, "
-          "skip %zu, count %zu",
-          allocatedCount, mDesc->writeIndex, mUnavailableFromSkip, mBlockCount);
     }
     ::chre::AtomicUint32Ref(mCurrBlock->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head));
   }
+  if (!blockBoundary) {
+    // Free availability for expansion due to adding new blocks, starting with
+    // the distance to the skip index.
+    mExpansionFreeAvailability = mAvailable + allocatedCount * kBlockCapacity;
+    // Calculate the reduction to available space due to skipping from the
+    // current block. This applies until the producer returns to the skipped
+    // block, as it is blocked on the slowest non-overwritable consumers
+    // actually moving through the skipped portion of that block.
+    mUnavailableFromSkip =
+        ringDiff(mCurrBlock->baseIndex, mCurrBlock->skipIndex, kBlockCapacity);
+    mExpansionCount = allocatedCount;
+  }
   mAvailable += allocatedCount * kBlockCapacity;
-  mExpansionFreeAvailability += allocatedCount * kBlockCapacity;
-  mExpansionCount += allocatedCount;
+  PW_LOG_DEBUG(
+      "ProducerBase::allocateAndInsertBlocks: Allocated %zu blocks at %u, "
+      "skip %zu, count %zu",
+      allocatedCount, mDesc->writeIndex, mUnavailableFromSkip, mBlockCount);
   return pw::OkStatus();
 }
 
@@ -827,15 +822,15 @@ pw::Status ProducerBase::advanceWriteIndex(
   uint32_t blockIndex = (writeIndex + correction) % kBlockCapacity;
   PW_TRY(advanceBlockIndexWithData(block, blockIndex, &correction, count, data,
                                    /*doOneTimeTransitionOps=*/data.has_value(),
-                                   writeIndex));
+                                   &writeIndex));
   // Update the write index in queue metadata.
-  return updateWriteIndex(block, writeIndex + count, correction);
+  return updateWriteIndex(block, writeIndex, correction);
 }
 
 pw::Status ProducerBase::advanceBlockIndexWithData(
     BlockHeader *&block, uint32_t &index, uint32_t *correction, uint32_t count,
     std::optional<pw::ConstByteSpan> data, bool doOneTimeTransitionOps,
-    std::optional<uint32_t> writeIndex) {
+    uint32_t *writeIndex) {
   auto pending = count;
   while (pending > 0) {
     uint32_t advance = pending;
@@ -865,7 +860,7 @@ pw::Status ProducerBase::advanceBlockIndexWithData(
 pw::Status ProducerBase::enterNextBlock(BlockHeader *&block,
                                         uint32_t *correction, uint32_t &index,
                                         bool doOneTimeTransitionOps,
-                                        std::optional<uint32_t> writeIndex) {
+                                        const uint32_t *writeIndex) {
   if (doOneTimeTransitionOps) {
     updateBlockListAtBoundary();
   }
@@ -923,8 +918,22 @@ pw::Status ProducerBase::enterNextBlock(BlockHeader *&block,
 }
 
 pw::Status ProducerBase::updateBlockListAtBoundary() {
-  if (mUnavailableFromSkip > 0) {
-    // Do not update the block list while handling a skip.
+  // Check if block list modifications should be skipped.
+  if (mUnavailableFromSkip > 0 || mNoSkipBlock || mShouldNotSkipFromCurrBlock ||
+      mShouldNotSkipFromNextBlock) {
+    if (mNoSkipBlock == mCurrBlock && !mSetNoSkipBlock) {
+      // We have wrapped back around to the no-skip block and are leaving it. It
+      // is safe to skip from this block again (on the next pass).
+      mNoSkipBlock = nullptr;
+    }
+    mSetNoSkipBlock = false;
+    if (mShouldNotSkipFromNextBlock) {
+      // Apply a one block delay for skipping after clearing the skip index.
+      mShouldNotSkipFromCurrBlock = true;
+    } else {
+      mShouldNotSkipFromCurrBlock = false;
+    }
+    mShouldNotSkipFromNextBlock = false;
     return pw::OkStatus();
   }
   if (mBlockCount < mMinBlockCountTarget) {
@@ -958,25 +967,9 @@ pw::Status ProducerBase::updateBlockListAtBoundary() {
                        mBlockCount - mMaxBlockCountTarget);
     }
     PW_TRY(unlinkAndDeallocateBlocks(count));
+    // Ensure any overwritten consumers are correctly flagged.
+    mRecheckAvailable = true;
   }
-  if (mNoSkipBlock == mCurrBlock && !mSetNoSkipBlock) {
-    // We have wrapped back around to the no-skip block and are leaving it. It
-    // is safe to skip from this block again (on the next pass).
-    mNoSkipBlock = nullptr;
-  }
-  if (mShouldNotSkipFromNextBlock) {
-    // Apply a one block delay for skipping after clearing the skip index.
-    mShouldNotSkipFromCurrBlock = true;
-  } else {
-    mShouldNotSkipFromCurrBlock = false;
-  }
-  // Unset these every time we move into a new block (during the one-time only
-  // steps).
-  mSetNoSkipBlock = false;
-  mShouldNotSkipFromNextBlock = false;
-  // We should look through the consumers to ensure that any overwrites are
-  // correctly flagged.
-  mRecheckAvailable = true;
   return pw::OkStatus();
 }
 
@@ -1761,19 +1754,23 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
     return;
   }
   newData.readInBlock = data.readInBlock;
+  auto effectiveReadIndex =
+      ::chre::AtomicUint32Ref(mDesc->readIndex).load() + advanceOverReadIndex;
   if (data.skipIndex == newData.skipIndex &&
       data.baseIndex == newData.baseIndex) {
+    // The following condition catches this specific case: this consumer was
+    // up-to-date with the producer at the base of a block, after which the
+    // producer skipped. The consumer did not load the header again until
+    // after the producer had made it all the way around the queue, returning
+    // to the same block and clearing the skip index. Now the skip and base
+    // indices match, but the next block is new. So we infer that the consumer
+    // should skip immediately to the new next block.
     if (data.nextBlockOffset != newData.nextBlockOffset &&
-        blockIndex == data.baseIndex && newData.blockCount > data.blockCount) {
-      // This specifically catches the following case: this consumer was
-      // up-to-date with the producer at the base of a block, after which the
-      // producer skipped. The consumer did not load the header again until
-      // after the producer had made it all the way around the queue, returning
-      // to the same block and clearing the skip index. Now the skip and base
-      // indices match, but the next block is new. So we infer that the consumer
-      // should skip immediately to the new next block. The final condition is
-      // used to check that an expansion occurred, not a contraction, since both
-      // cases would change the next block offset.
+        blockIndex == data.baseIndex &&
+        // Check that an expansion has occurred, guarding against a case where
+        // shrinking the queue at the block boundary changed the
+        // nextBlockOffset.
+        newData.blockCount > data.blockCount) {
       data.skipIndex = newData.baseIndex;
       data.nextBlockOffset = newData.nextBlockOffset;
       data.rejectUpdate = true;
@@ -1819,9 +1816,7 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
     // behind. However, if the current read index (including the advance from
     // peek) is equal to the stored write index in the block header, it
     // indicates we should follow the producer over the skip index.
-    if (newData.writeIndexFromDesc ==
-        ::chre::AtomicUint32Ref(mDesc->readIndex).load() +
-            advanceOverReadIndex) {
+    if (newData.writeIndexFromDesc == effectiveReadIndex) {
       data = newData;
     } else {
       data.rejectUpdate = true;
@@ -2098,10 +2093,23 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
   PW_TRY(updateFirstElementIndex());  // Enable consumers to seek to an element.
   internal::VariableElementHeader hdr{.sizeBytes =
                                           static_cast<int32_t>(element.size())};
-  advanceWriteIndex(sizeof(hdr), pw::as_bytes(pw::span(&hdr, 1)));
-  advanceWriteIndex(hdr.sizeBytes, element);
-  advanceWriteIndex(kTotalSize - element.size() - sizeof(hdr),
-                    /*data=*/std::nullopt);
+  // Copy the header and element into the queue, then advance the write index
+  // over both along with any alignment padding at the end.
+  uint32_t writeIndex = ::chre::AtomicUint32Ref(mDesc->writeIndex).load();
+  uint32_t correction = mDesc->indexCorrection;
+  PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                   sizeof(hdr), pw::as_bytes(pw::span(&hdr, 1)),
+                                   /*doOneTimeTransitionOps=*/true,
+                                   &writeIndex));
+  PW_TRY(advanceBlockIndexWithData(
+      mCurrBlock, mCurrBlockIndex, &correction, element.size(), element,
+      /*doOneTimeTransitionOps=*/true, &writeIndex));
+  PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                   kTotalSize - element.size() - sizeof(hdr),
+                                   /*data=*/std::nullopt,
+                                   /*doOneTimeTransitionOps=*/true,
+                                   &writeIndex));
+  PW_TRY(updateWriteIndex(mCurrBlock, writeIndex, correction));
   // Notify consumers as required.
   mDataNotifier->onWrite(*this);
   return pw::OkStatus();
@@ -2123,9 +2131,11 @@ pw::Status VariableDataProducer::updateFirstElementIndex() {
   return pw::OkStatus();
 }
 
-pw::Status VariableDataProducer::enterNextBlock(
-    internal::BlockHeader *&block, uint32_t *correction, uint32_t &index,
-    bool doOneTimeTransitionOps, std::optional<uint32_t> writeIndex) {
+pw::Status VariableDataProducer::enterNextBlock(internal::BlockHeader *&block,
+                                                uint32_t *correction,
+                                                uint32_t &index,
+                                                bool doOneTimeTransitionOps,
+                                                const uint32_t *writeIndex) {
   PW_TRY(Base::enterNextBlock(block, correction, index, doOneTimeTransitionOps,
                               writeIndex));
   auto *varDataBlock = reinterpret_cast<internal::VariableDataBlock *>(block);
@@ -2238,20 +2248,28 @@ pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
   ScopedEpochUpdate epochUpdate(*this);
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkStateInternal());
-  PW_TRY(maybeLoadCurrHeader());
-  if (buffer.size() < static_cast<size_t>(mCurrentHdr->sizeBytes)) {
+  PW_TRY_ASSIGN(auto size, getHeadSizeInternal());
+  if (buffer.size() < size) {
     PW_LOG_ERROR(
         "VariableDataConsumer::pop: Buffer size %zu is smaller than "
-        "element size %" PRIu32,
-        buffer.size(), mCurrentHdr->sizeBytes);
+        "element size %zu",
+        buffer.size(), size);
     return pw::Status::InvalidArgument();
   }
-  buffer = buffer.subspan(0, mCurrentHdr->sizeBytes);
+  buffer = buffer.subspan(0, size);
+  if (size > mAvailable) {
+    PW_LOG_ERROR(
+        "VariableDataConsumer::pop: Available %zu is smaller than "
+        "element size %zu",
+        mAvailable, size);
+    disableAndNotify();
+    return pw::Status::Internal();
+  }
   PW_TRY(Base::popNoNotify(buffer));
   // Move the read index to the start of the next element, notifying the
   // producer if required.
   constexpr size_t kAlignment = alignof(internal::VariableElementHeader);
-  auto offset = mCurrentHdr->sizeBytes & (kAlignment - 1);
+  auto offset = size & (kAlignment - 1);
   auto adjustment = offset ? kAlignment - offset : 0;
   PW_TRY(Base::releaseNoNotify(adjustment));
   maybeNotifyOnRead();
@@ -2259,9 +2277,7 @@ pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
   return pw::OkStatus();
 }
 
-pw::Status VariableDataConsumer::resync(size_t offset) {
-  ScopedEpochUpdate epochUpdate(*this);
-  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+pw::Status VariableDataConsumer::resyncInternal(size_t offset) {
   mCurrentHdr.reset();
   PW_TRY(checkStateInternal());
   PW_TRY(updateAvailable());
@@ -2313,7 +2329,7 @@ pw::Status VariableDataConsumer::overwriteFastForward(size_t offset) {
   }
   clearFlags();
   // We're in a good state now. Just resync().
-  return resync(offset);
+  return resyncInternal(offset);
 }
 
 pw::Result<UntypedProducer> UntypedProducer::createLocal(

@@ -836,7 +836,7 @@ class VariableDataProducer : protected internal::ProducerBase {
    */
   pw::Status enterNextBlock(internal::BlockHeader *&block, uint32_t *correction,
                             uint32_t &index, bool doOneTimeTransitionOps,
-                            std::optional<uint32_t> writeIndex) override;
+                            const uint32_t *writeIndex) override;
 
   internal::InitBlockFn getInitBlockFn() override {
     return internal::initVariableDataBlock;
@@ -875,9 +875,11 @@ class VariableDataConsumer : protected internal::ConsumerBase {
       std::optional<size_t> overwriteResetOffset = std::nullopt);
 
   // Moveable.
-  VariableDataConsumer(VariableDataConsumer &&other) : Base(std::move(other)) {}
+  VariableDataConsumer(VariableDataConsumer &&other)
+      : Base(std::move(other)), mCurrentHdr(other.mCurrentHdr) {}
   VariableDataConsumer &operator=(VariableDataConsumer &&other) {
     Base::operator=(std::move(other));
+    mCurrentHdr = other.mCurrentHdr;
     return *this;
   }
 
@@ -966,7 +968,11 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    *   queue
    * - see checkState() for other possible errors
    */
-  pw::Status resync(size_t offset);
+  pw::Status resync(size_t offset) {
+    ScopedEpochUpdate epochUpdate(*this);
+    ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+    return resyncInternal(offset);
+  }
 
   // See {@link internal::ConsumerBase} for documentation.
   using Base::empty;
@@ -991,6 +997,9 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * there are no elements.
    */
   pw::Status releaseNoNotify();
+
+  /** Implementation of release() without public API guards. */
+  pw::Status resyncInternal(size_t offset);
 
   /**
    * Specialized overwrite fast-forwarding for variable-data queues.

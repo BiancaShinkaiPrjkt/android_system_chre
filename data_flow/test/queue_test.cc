@@ -20,6 +20,7 @@
 #include <mutex>
 #include <numeric>
 #include <optional>
+#include <random>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -2396,6 +2397,254 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     PW_LOG_INFO(
         "Consumer thread %d exiting, last popped %d, overwrite count %d", index,
         state.lastPopped, state.overwriteCount);
+  };
+
+  std::vector<std::thread> threads;
+  threads.emplace_back(producerThreadFunc);
+  for (int i = 0; i < 6; ++i) {
+    threads.emplace_back(consumerThreadFunc, i);
+  }
+
+  // Run the test for 5 seconds before signaling all of the threads to exit.
+  std::this_thread::sleep_for(std::chrono::seconds(5));
+  stopTest.store(true, std::memory_order_relaxed);
+
+  {
+    std::lock_guard lock(producerState.lock);
+    producerState.notified = true;
+    producerState.cv.notify_all();
+  }
+  for (int i = 0; i < 6; ++i) {
+    std::lock_guard lock(consumerStates[i].lock);
+    consumerStates[i].notified = true;
+    consumerStates[i].cv.notify_all();
+  }
+
+  for (auto &t : threads) {
+    t.join();
+  }
+}
+
+TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
+  struct {
+    std::mutex lock;
+    std::condition_variable cv;
+    size_t bytesWritten = 0;
+    std::atomic<int> data = 0;
+    bool notified = false;
+  } producerState;
+
+  struct ConsumerState {
+    std::mutex lock;
+    std::condition_variable cv;
+    bool notified = false;
+    bool isNoNotify = false;
+    bool isOverwritable = false;
+    std::optional<VariableDataConsumer> consumer;
+    size_t bytesRead = 0;
+    int lastPopped = -1;
+    int overwriteCount = 0;
+    int lastRestored = -1;
+    int lastOverwritten = -1;
+  };
+  ConsumerState consumerStates[6];
+
+  RemoteNotifyFn producerNotifyFn =
+      [&consumerStates](const RemoteEndpointId &id) {
+        int index = id.aidlId.endpointId - 1;
+        if (index >= 0 && index < 6) {
+          std::lock_guard lock(consumerStates[index].lock);
+          consumerStates[index].notified = true;
+          consumerStates[index].cv.notify_one();
+        }
+      };
+
+  RemoteNotifyArgs prodArgs = {.fn = std::move(producerNotifyFn),
+                               .id = getId(0)};
+  initRemoteVarDataProducer(std::move(prodArgs));
+  mVarDataProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 1);
+
+  auto getConsumerNotifyFn = [&producerState]() -> RemoteNotifyFn {
+    return [&producerState](const RemoteEndpointId & /*id*/) {
+      std::lock_guard<std::mutex> lock(producerState.lock);
+      producerState.notified = true;
+      producerState.cv.notify_one();
+    };
+  };
+
+  for (int i = 0; i < 6; ++i) {
+    ConsumerPolicyBuilder policy;
+    if (i % 2 == 0) {
+      policy.setOverwritable();
+      consumerStates[i].isOverwritable = true;
+    } else {
+      policy.setNonOverwritable();
+    }
+
+    if (i / 2 == 0) {
+      policy.setStreaming();
+    } else if (i / 2 == 1) {
+      policy.setHighWaterMark(kVarDataBlockCapacity);
+    } else {
+      policy.setNeverNotify();
+      consumerStates[i].isNoNotify = true;
+    }
+
+    RemoteNotifyArgs consArgs = {.fn = getConsumerNotifyFn(),
+                                 .id = getId(i + 1)};
+    auto maybeConsumer =
+        createRemoteVarDataConsumer(std::move(consArgs), policy);
+    ASSERT_EQ(maybeConsumer.status(), pw::OkStatus());
+    consumerStates[i].consumer.emplace(std::move(*maybeConsumer));
+  }
+
+  std::atomic<bool> stopTest = false;
+
+  auto producerThreadFunc = [&]() {
+    auto kMaxBlockCount = kBaseMaxBlockCount + 4;
+    size_t max_size = mVarDataProducer->capacity();
+
+    while (!stopTest.load(std::memory_order_relaxed)) {
+      static thread_local std::mt19937 gen(42);
+      std::uniform_int_distribution<size_t> dist(4, max_size);
+      size_t size = dist(gen);
+
+      std::vector<uint8_t> buffer(size);
+      uint32_t seq = producerState.data.load();
+      std::memcpy(buffer.data(), &seq, sizeof(seq));
+      for (size_t i = sizeof(seq); i < size; ++i) {
+        buffer[i] = static_cast<uint8_t>(seq % 256);
+      }
+
+      if (auto status = mVarDataProducer->push(pw::as_bytes(pw::span(buffer)));
+          !status.ok()) {
+        ASSERT_EQ(status, pw::Status::Unavailable());
+        std::unique_lock<std::mutex> lock(producerState.lock);
+        producerState.cv.wait(lock, [&producerState, &stopTest]() {
+          return producerState.notified ||
+                 stopTest.load(std::memory_order_relaxed);
+        });
+        producerState.notified = false;
+      } else {
+        producerState.bytesWritten += size;
+        producerState.data++;
+      }
+
+      auto maxBlockCountTarget = mVarDataProducer->getMaxBlockCountTarget();
+      if (producerState.data % (1 << 17) == 0 &&
+          maxBlockCountTarget < kMaxBlockCount) {
+        mVarDataProducer->setMaxBlockCountTarget(maxBlockCountTarget + 1);
+        PW_LOG_INFO("Increased max block target count: %zu -> %zu",
+                    maxBlockCountTarget,
+                    mVarDataProducer->getMaxBlockCountTarget());
+      }
+    }
+    PW_LOG_INFO("Producer thread exiting, push count %d, bytes written %zu",
+                producerState.data.load(), producerState.bytesWritten);
+  };
+
+  auto popLoop = [](ConsumerState &state) {
+    while (true) {
+      auto headSizeResult = state.consumer->getHeadSize();
+      if (!headSizeResult.ok()) {
+        if (state.isOverwritable &&
+            headSizeResult.status() == pw::Status::DataLoss()) {
+          state.overwriteCount++;
+          if (state.lastPopped != -1) {
+            state.lastOverwritten = state.lastPopped;
+          }
+          state.lastPopped = -1;
+          continue;
+        }
+        EXPECT_EQ(headSizeResult.status(), pw::Status::Unavailable());
+        return headSizeResult.status() == pw::Status::Unavailable();
+      }
+      size_t size = headSizeResult.value();
+      if (size > kBaseMaxBlockCount * kVarDataBlockCapacity) {
+        EXPECT_LE(size, kBaseMaxBlockCount * kVarDataBlockCapacity);
+        return false;
+      }
+
+      std::vector<uint8_t> buffer(size);
+      pw::ByteSpan span = pw::as_writable_bytes(pw::span(buffer));
+      auto popResult = state.consumer->pop(span);
+      if (!popResult.ok()) {
+        if (state.isOverwritable && popResult == pw::Status::DataLoss()) {
+          state.overwriteCount++;
+          if (state.lastPopped != -1) {
+            state.lastOverwritten = state.lastPopped;
+          }
+          state.lastPopped = -1;
+          continue;
+        }
+        EXPECT_EQ(popResult, pw::OkStatus());
+        return false;
+      }
+      state.bytesRead += size;
+
+      uint32_t seq;
+      std::memcpy(&seq, buffer.data(), sizeof(seq));
+      if (state.lastPopped == -1) {
+        state.lastRestored = state.lastPopped = seq;
+      } else {
+        EXPECT_EQ(seq, state.lastPopped + 1);
+        if (seq != state.lastPopped + 1) {
+          return false;
+        }
+        state.lastPopped++;
+      }
+
+      for (size_t i = sizeof(seq); i < size; ++i) {
+        EXPECT_EQ(buffer[i], static_cast<uint8_t>(seq % 256));
+        if (buffer[i] != static_cast<uint8_t>(seq % 256)) {
+          return false;
+        }
+      }
+    }
+  };
+
+  auto consumerThreadFunc = [&](int index) {
+    auto &state = consumerStates[index];
+    while (!stopTest.load(std::memory_order_relaxed)) {
+      if (state.isNoNotify) {
+        if (!popLoop(state)) {
+          PW_LOG_ERROR(
+              "Consumer thread %d exiting due to error, last popped %d, "
+              "overwrite count %d, state: %d, producer near: %d, last "
+              "overwritten: %d, last restored: %d, bytes read: %zu",
+              index, state.lastPopped, state.overwriteCount,
+              state.consumer->checkState().code(), producerState.data.load(),
+              state.lastOverwritten, state.lastRestored, state.bytesRead);
+          return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      } else {
+        {
+          std::unique_lock<std::mutex> lock(state.lock);
+          state.cv.wait(lock, [&]() {
+            return state.notified || stopTest.load(std::memory_order_relaxed);
+          });
+          state.notified = false;
+        }
+        if (!popLoop(state)) {
+          PW_LOG_ERROR(
+              "Consumer thread %d exiting due to error, last popped %d, "
+              "overwrite count %d, state: %d, producer near: %d, last "
+              "overwritten: %d, last restored: %d, bytes read: %zu",
+              index, state.lastPopped, state.overwriteCount,
+              state.consumer->checkState().code(), producerState.data.load(),
+              state.lastOverwritten, state.lastRestored, state.bytesRead);
+          return;
+        }
+      }
+    }
+    PW_LOG_INFO(
+        "Consumer thread %d exiting, last popped %d, overwrite count %d, "
+        "producer near: %d, last overwritten: %d, last restored: %d, bytes "
+        "read: %zu",
+        index, state.lastPopped, state.overwriteCount,
+        producerState.data.load(), state.lastOverwritten, state.lastRestored,
+        state.bytesRead);
   };
 
   std::vector<std::thread> threads;

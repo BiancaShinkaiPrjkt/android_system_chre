@@ -556,15 +556,16 @@ class ProducerBase {
    * on push() or reserve() but not on commit() as that would cause the
    * operation to be done twice). This includes converting the skip index to a
    * base index in the next block and block list updates at the block boundary.
-   * @param writeIndex [optional] If present, whenever leaving a block with the
-   * skip index set, updates the write index within the block to enable a
-   * following consumer to follow the skip index as appropriate.
+   * @param writeIndex [optional] If not null, updates the pointee as the index
+   * is advanced. When skipping to the next block, the updated write index is
+   * written in the previous block header to enable a following consumer to
+   * follow the skip index.
    */
   pw::Status advanceBlockIndexWithData(BlockHeader *&block, uint32_t &index,
                                        uint32_t *correction, uint32_t count,
                                        std::optional<pw::ConstByteSpan> data,
                                        bool doOneTimeTransitionOps,
-                                       std::optional<uint32_t> writeIndex);
+                                       uint32_t *writeIndex);
 
   /**
    * Enters the next block, updating all of the given parameters.
@@ -574,14 +575,15 @@ class ProducerBase {
    * updated on each block transition.
    * @param [out] index Stores the starting index in the next block.
    * @param doOneTimeTransitionOps See advanceBlockIndexWithData() for details.
-   * @param writeIndex [optional] If present, whenever leaving a block with the
-   * skip index set, updates the write index within the block to enable a
-   * following consumer to follow the skip index as appropriate.
+   * @param writeIndex [optional] If not null, updates the pointee as the index
+   * is advanced. When skipping to the next block, the updated write index is
+   * written in the previous block header to enable a following consumer to
+   * follow the skip index.
    */
   virtual pw::Status enterNextBlock(BlockHeader *&block, uint32_t *correction,
                                     uint32_t &index,
                                     bool doOneTimeTransitionOps,
-                                    std::optional<uint32_t> writeIndex);
+                                    const uint32_t *writeIndex);
 
   /**
    * Updates the block list when moving from one block to another.
