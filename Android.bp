@@ -692,6 +692,21 @@ cc_library_headers {
 }
 
 cc_library_headers {
+    name: "chre_nanoapp_headers",
+    vendor: true,
+    header_libs: ["chre_api"],
+    export_header_lib_headers: ["chre_api"],
+    export_include_dirs: [
+        "util/include",
+        "platform/shared/include",
+        "platform/shared/nanoapp/include",
+        "platform/include",
+        "platform/android/include",
+    ],
+    host_supported: true,
+}
+
+cc_library_headers {
     name: "chre_host_common_headers",
     vendor: true,
     export_include_dirs: [
