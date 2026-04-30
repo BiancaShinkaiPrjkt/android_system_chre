@@ -487,9 +487,8 @@ HalClientManager::HalClientManager(
   // Parses the file to construct a mapping from process names to client ids.
   Json::Value mappings;
   if (!getClientMappingsFromFile(mClientMappingFilePath, mappings)) {
-    // TODO(b/247124878): When the device was firstly booted up the file doesn't
-    //   exist which is expected. Consider to create a default file to avoid
-    //   confusions.
+    // The client ID mapping file does not exist on the first boot, which is
+    // expected. See b/247124878 for context.
     LOGW("Unable to find and read %s.", mClientMappingFilePath.c_str());
   } else {
     for (Json::ArrayIndex i = 0; i < mappings.size(); i++) {
