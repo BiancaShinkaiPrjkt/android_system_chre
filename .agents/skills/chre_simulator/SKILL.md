@@ -11,7 +11,7 @@ This skill provides instructions for compiling and running the CHRE simulator.
 To compile the CHRE simulator, use the `run_sim.sh` script with the `-b` flag.
 
 ```bash
-ANDROID_BUILD_TOP=../../ ./run_sim.sh -b
+ANDROID_BUILD_TOP=`realpath ../..` ./run_sim.sh -b
 ```
 
 Note: `ANDROID_BUILD_TOP` must be set correctly pointing to the root of the Android tree. If you are in `system/chre`, `../../` is usually correct.
@@ -21,7 +21,7 @@ Note: `ANDROID_BUILD_TOP` must be set correctly pointing to the root of the Andr
 To compile and run the simulator, execute `run_sim.sh` without the `-b` flag.
 
 ```bash
-ANDROID_BUILD_TOP=../../ ./run_sim.sh
+ANDROID_BUILD_TOP=`realpath ../..` ./run_sim.sh
 ```
 
 This will build the simulator and then run the `libchre` executable.
