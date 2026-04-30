@@ -22,14 +22,35 @@
 
 /**
  * @file
- * This file defines the API for CHRE data flows, which are designed for
- * efficient high-throughput data transmission between a single source
- * and multiple sinks, which may include nanoapps and other endpoints. These
- * data flows enable the transfer of large amounts of data with minimal data
- * copies, leveraging shared memory regions. Data flows are uinquely identified
- * by the message hub ID of the source and the data flow ID. They provide a
- * mechanism for nanoapps to exchange data streams, supporting various new data
- * alert and overwrite policies to suit different batching use cases.
+ * Data flows provide an efficient, platform-abstracted way to transfer high-
+ * bandwidth or high-frequency data between nanoapps and other endpoints in
+ * the system, which may be apps on the host, other nanoapps, etc.
+ *
+ * A data flow connects a single "source" and one or more "sinks." Data flows,
+ * which are uniquely identified by the hub ID of the source and the data flow
+ * ID, contain a collection of ordered elements, which can either be fixed-size
+ * or variable-sized (specified when the data flow is created). To support
+ * different batching use cases, sources can flexibly configure how the system
+ * should notify sinks of new data availability, and whether to allow old data
+ * to be dropped when the data flow fills up with data that has not been
+ * consumed by a sink.
+ *
+ * Nanoapps can interact with data flows using either a copying model or a zero-
+ * copy model for maximum performance.
+ *
+ * For a source nanoapp (sender):
+ *  - Copying: chreDataFlowSourcePush() copies data from a nanoapp-provided
+ *    buffer into the data flow.
+ *  - Zero-copy: chreDataFlowSourceReserve() provides a pointer directly into
+ *    the data flow's memory, allowing the nanoapp to write data once.
+ *    chreDataFlowSourceCommit() then makes the data available to sinks.
+ *
+ * For a sink nanoapp (receiver):
+ *  - Copying: chreDataFlowSinkPop() copies data from the data flow into a
+ *    buffer provided by the nanoapp.
+ *  - Zero-copy: chreDataFlowSinkPeek() provides a direct view (pointer) into
+ *    the data flow's memory. Once the nanoapp has finished processing the data,
+ *    it calls chreDataFlowSinkRelease() to advance its position in the flow.
  *
  * Here is an example of a source nanoapp that creates a data flow and adds a
  * sink nanoapp:
