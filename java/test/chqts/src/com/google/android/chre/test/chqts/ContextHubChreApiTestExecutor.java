@@ -44,6 +44,7 @@ import dev.pigweed.pw_rpc.Service;
 public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
 
     public static final long CHRE_API_TEST_NANOAPP_ID = 0x476f6f675400000dL;
+    public static final long CHRE_API_TEST2_NANOAPP_ID = 0x476f6f675400000eL;
     private final List<NanoAppBinary> mNanoAppBinaries;
     private final AtomicBoolean mChreReset = new AtomicBoolean(false);
     protected final Context mContext = InstrumentationRegistry.getTargetContext();

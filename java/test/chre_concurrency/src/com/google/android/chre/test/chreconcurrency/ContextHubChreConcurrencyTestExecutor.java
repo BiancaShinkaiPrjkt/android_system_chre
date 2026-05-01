@@ -73,6 +73,14 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
     }
 
     /**
+     * Constructs an executor for statically linked (preloaded) nanoapps.
+     * Defaults to using the CHRE_API_TEST_NANOAPP_ID and CHRE_API_TEST2_NANOAPP_ID.
+     */
+    public ContextHubChreConcurrencyTestExecutor() {
+        super(Arrays.asList(CHRE_API_TEST_NANOAPP_ID, CHRE_API_TEST2_NANOAPP_ID), true);
+    }
+
+    /**
      * Tests for accelerometer data concurrency.
      */
     public void runAccelerometerConcurrencyTest() throws Exception {
