@@ -65,16 +65,13 @@ define BUILD_TEMPLATE
 
 # Target Objects ###############################################################
 
-# Remove duplicates
-COMMON_SRCS := $(sort $(COMMON_SRCS))
-
 # Source files.
-$(1)_CC_SRCS = $$(filter %.cc, $(COMMON_SRCS) $(8))
-$(1)_CPP_SRCS = $$(filter %.cpp, $(COMMON_SRCS) $(8))
-$(1)_C_SRCS = $$(filter %.c, $(COMMON_SRCS) $(8))
-$(1)_S_SRCS = $$(filter %.S, $(COMMON_SRCS) $(8))
+$(1)_CC_SRCS = $$(filter %.cc, $$(sort $(COMMON_SRCS) $(8)))
+$(1)_CPP_SRCS = $$(filter %.cpp, $$(sort $(COMMON_SRCS) $(8)))
+$(1)_C_SRCS = $$(filter %.c, $$(sort $(COMMON_SRCS) $(8)))
+$(1)_S_SRCS = $$(filter %.S, $$(sort $(COMMON_SRCS) $(8)))
 
-$(1)_HP_CC_SRCS = $$(filter %.cc, $(16))
+$(1)_HP_CC_SRCS = $$(filter %.cc, $$(sort $(16)))
 
 # If there are duplicate files in TARGET_VARIANT_HP_SRCS and COMMON_SRCS,
 # remove the duplicates from COMMON_SRCS and only include them as part of the
