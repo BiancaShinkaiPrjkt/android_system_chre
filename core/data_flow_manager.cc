@@ -94,12 +94,12 @@ uint32_t DataFlowManager::createDataFlowAsync(
   }
 
   BlockConfig config = calculateBlockConfig(minElementCount, maxElementCount);
-  uint32_t size = config.blockCapacity * config.maxBlockCount *
-                  (elementSize == 0 ? 1 : elementSize);
+  uint32_t minCapacity = config.blockCapacity * config.maxBlockCount *
+                         (elementSize == 0 ? 1 : elementSize);
   pw::Result<uintptr_t> maybeCookie =
       EventLoopManagerSingleton::get()
           ->getSharedDataRegionManager()
-          .allocateDataFlowRegionAsync(sinkDomains, size,
+          .allocateDataFlowRegionAsync(sinkDomains, minCapacity,
                                        minAverageWriteIntervalNs,
                                        maxAverageWriteBandwidthBytesPerSecond);
   if (!maybeCookie.ok()) {
@@ -113,7 +113,7 @@ uint32_t DataFlowManager::createDataFlowAsync(
   dataFlow.properties.dataFlowId = mNextDataFlowId++;
   dataFlow.properties.sinkDomains = sinkDomains;
   dataFlow.properties.sinkPermissions = sinkPermissions;
-  dataFlow.properties.dataFlowSize = size;
+  dataFlow.properties.minCapacity = minCapacity;
   dataFlow.properties.elementSize = elementSize;
   dataFlow.properties.alignment = alignment;
   dataFlow.properties.minElementCount = minElementCount;
@@ -703,7 +703,7 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
   auto event = MakeUnique<chreDataFlowCreatedInfo>();
   event->status = toChreStatus(status);
   event->dataFlowId = foundDataFlow->properties.dataFlowId;
-  event->size = foundDataFlow->properties.dataFlowSize;
+  event->minCapacity = foundDataFlow->properties.minCapacity;
   event->sinkDomains = foundDataFlow->properties.sinkDomains;
   event->permissions = foundDataFlow->properties.sinkPermissions;
   EventLoopManagerSingleton::get()->postEventOrDie(

@@ -403,7 +403,7 @@ class DataFlowManager : public NonCopyable {
     uint32_t dataFlowId;
     uint32_t sinkDomains;
     uint32_t sinkPermissions;
-    uint32_t dataFlowSize;
+    uint32_t minCapacity;
     uint32_t elementSize;
     uint32_t alignment;
     uint32_t minElementCount;

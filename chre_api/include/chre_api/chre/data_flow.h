@@ -209,8 +209,14 @@ struct chreDataFlowCreatedInfo {
   /** The data flow ID of the data flow that was created. */
   uint32_t dataFlowId;
 
-  /** The total size of the data flow in bytes. */
-  uint32_t size;
+  /**
+   * The minimum capacity of the data flow in bytes. This may be greater than
+   * the requested minimum capacity (minElementCount * elementSize or just
+   * minElementCount for CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) in
+   * chreDataFlowCreateAsync(), for example if the platform rounds it up to an
+   * implementation-specific block size.
+   */
+  uint32_t minCapacity;
 
   /**
    * The supportable domains of the sinks of this data flow, a bitmask of

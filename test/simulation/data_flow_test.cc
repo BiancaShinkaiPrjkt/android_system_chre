@@ -159,7 +159,7 @@ class DataFlowTestApp : public TestNanoapp {
       case CHRE_EVENT_DATA_FLOW_CREATED: {
         auto *info = static_cast<const chreDataFlowCreatedInfo *>(eventData);
         EXPECT_EQ(info->status, CHRE_STATUS_OK);
-        EXPECT_EQ(info->size, mExpectedSize);
+        EXPECT_EQ(info->minCapacity, mExpectedMinCapacity);
         EXPECT_EQ(info->sinkDomains, mExpectedSinkDomains);
         EXPECT_EQ(info->permissions, mExpectedPermissions);
         EXPECT_EQ(info->dataFlowId, mDataFlowId);
@@ -214,7 +214,7 @@ class DataFlowTestApp : public TestNanoapp {
         auto *event = static_cast<const TestEvent *>(eventData);
         switch (event->type) {
           case TEST_CREATE_FIXED_DATA_FLOW: {
-            mExpectedSize = 100;
+            mExpectedMinCapacity = 100;
             mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
             mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
 
@@ -229,7 +229,7 @@ class DataFlowTestApp : public TestNanoapp {
             break;
           }
           case TEST_CREATE_FIXED_DATA_FLOW_2: {
-            mExpectedSize = 100;
+            mExpectedMinCapacity = 100;
             mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
             mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
 
@@ -244,7 +244,7 @@ class DataFlowTestApp : public TestNanoapp {
             break;
           }
           case TEST_CREATE_DATA_FLOW_TO_HOST: {
-            mExpectedSize = 100;
+            mExpectedMinCapacity = 100;
             mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE;
             mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
 
@@ -259,7 +259,7 @@ class DataFlowTestApp : public TestNanoapp {
             break;
           }
           case TEST_CREATE_VARIABLE_DATA_FLOW: {
-            mExpectedSize = 100;
+            mExpectedMinCapacity = 100;
             mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
             mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
 
@@ -542,7 +542,7 @@ class DataFlowTestApp : public TestNanoapp {
  private:
   uint32_t &mDataFlowId;
   SessionId *mSessionId;
-  uint32_t mExpectedSize = 0;
+  uint32_t mExpectedMinCapacity = 0;
   uint32_t mExpectedSinkDomains = 0;
   uint32_t mExpectedPermissions = 0;
 
