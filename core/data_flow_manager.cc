@@ -25,6 +25,7 @@
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
 #include "chre/core/shared_data_region_manager.h"
+#include "chre/platform/assert.h"
 #include "chre/platform/context.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/util/status.h"
@@ -68,6 +69,7 @@ uint32_t DataFlowManager::createDataFlowAsync(
     uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
     uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
     uint32_t maxElementCount, const char *name, uint32_t *dataFlowId) {
+  validateContext();
   if (name == nullptr || dataFlowId == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -131,6 +133,7 @@ uint32_t DataFlowManager::createDataFlowAsync(
 
 uint32_t DataFlowManager::destroyDataFlow(Nanoapp *nanoapp,
                                           uint32_t dataFlowId) {
+  validateContext();
   NanoappDataFlow *dataFlow = nullptr;
   uint32_t status =
       getNanoappDataFlow(dataFlowId, nanoapp->getInstanceId(), &dataFlow);
@@ -145,6 +148,7 @@ uint32_t DataFlowManager::destroyDataFlow(Nanoapp *nanoapp,
 uint32_t DataFlowManager::sourceAddSinkAsync(
     Nanoapp *nanoapp, uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
     const struct chreDataFlowSinkPolicy *sinkPolicy) {
+  validateContext();
   return sourceAddSinkAsyncCommon(nanoapp, hubId, endpointId, dataFlowId,
                                   sinkPolicy, /* hasMessage= */ false,
                                   /* message= */ nullptr, /* messageSize= */ 0,
@@ -158,6 +162,7 @@ uint32_t DataFlowManager::sourceAddSinkOverSessionAsync(
     const struct chreDataFlowSinkPolicy *sinkPolicy, void *message,
     size_t messageSize, uint32_t messageType, uint16_t sessionId,
     uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
+  validateContext();
   return sourceAddSinkAsyncCommon(nanoapp, hubId, endpointId, dataFlowId,
                                   sinkPolicy, /* hasMessage= */ true, message,
                                   messageSize, messageType, sessionId,
@@ -167,6 +172,7 @@ uint32_t DataFlowManager::sourceAddSinkOverSessionAsync(
 uint32_t DataFlowManager::sourceConfigureSink(
     Nanoapp *nanoapp, uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
     const struct chreDataFlowSinkPolicy *sinkPolicy) {
+  validateContext();
   NanoappDataFlow *foundDataFlow = nullptr;
   android::contexthub::data_flow::ConsumerPolicyBuilder policyBuilder;
   RemoteEndpointId remoteId{
@@ -210,6 +216,7 @@ uint32_t DataFlowManager::sourceConfigureSink(
 uint32_t DataFlowManager::sourceReserve(Nanoapp *nanoapp, uint32_t dataFlowId,
                                         uint32_t numBytes, void **data,
                                         uint32_t *reservedBytes) {
+  validateContext();
   if (data == nullptr || reservedBytes == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -249,6 +256,7 @@ uint32_t DataFlowManager::sourceReserve(Nanoapp *nanoapp, uint32_t dataFlowId,
 
 uint32_t DataFlowManager::sourceCommit(Nanoapp *nanoapp, uint32_t dataFlowId,
                                        uint32_t numBytes) {
+  validateContext();
   NanoappDataFlow *foundDataFlow = nullptr;
   uint32_t status =
       getNanoappDataFlow(dataFlowId, nanoapp->getInstanceId(), &foundDataFlow);
@@ -284,6 +292,7 @@ uint32_t DataFlowManager::sourceCommit(Nanoapp *nanoapp, uint32_t dataFlowId,
 uint32_t DataFlowManager::variableSourceTruncate(Nanoapp *nanoapp,
                                                  uint32_t dataFlowId,
                                                  uint32_t size) {
+  validateContext();
   NanoappDataFlow *foundDataFlow = nullptr;
   uint32_t status =
       getNanoappDataFlow(dataFlowId, nanoapp->getInstanceId(), &foundDataFlow);
@@ -307,6 +316,7 @@ uint32_t DataFlowManager::sourcePush(Nanoapp *nanoapp, uint32_t dataFlowId,
                                      const void *data, uint32_t numBytes,
                                      bool allOrNothing,
                                      uint32_t *numberOfBytesPushed) {
+  validateContext();
   if (data == nullptr || numberOfBytesPushed == nullptr || numBytes == 0) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -366,6 +376,7 @@ uint32_t DataFlowManager::sourcePush(Nanoapp *nanoapp, uint32_t dataFlowId,
 
 uint32_t DataFlowManager::sourceGetSize(Nanoapp *nanoapp, uint32_t dataFlowId,
                                         bool includeReserved, uint32_t *size) {
+  validateContext();
   if (size == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -401,6 +412,7 @@ uint32_t DataFlowManager::sourceGetSize(Nanoapp *nanoapp, uint32_t dataFlowId,
 uint32_t DataFlowManager::sourceGetCapacity(Nanoapp *nanoapp,
                                             uint32_t dataFlowId,
                                             uint32_t *capacity) {
+  validateContext();
   if (capacity == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -435,6 +447,7 @@ uint32_t DataFlowManager::sourceGetCapacity(Nanoapp *nanoapp,
 
 uint32_t DataFlowManager::sinkEnable(Nanoapp *nanoapp, uint64_t hubId,
                                      uint32_t dataFlowId) {
+  validateContext();
   auto *sink = findNanoappSinkWithInstanceId(hubId, dataFlowId,
                                              nanoapp->getInstanceId());
   if (sink == nullptr) {
@@ -459,6 +472,7 @@ uint32_t DataFlowManager::sinkEnable(Nanoapp *nanoapp, uint64_t hubId,
 
 uint32_t DataFlowManager::sinkDisable(Nanoapp *nanoapp, uint64_t hubId,
                                       uint32_t dataFlowId) {
+  validateContext();
   auto *sink = findNanoappSinkWithInstanceId(hubId, dataFlowId,
                                              nanoapp->getInstanceId());
   if (sink == nullptr || !sink->isActive) {
@@ -470,6 +484,7 @@ uint32_t DataFlowManager::sinkDisable(Nanoapp *nanoapp, uint64_t hubId,
 
 uint32_t DataFlowManager::sinkGetState(Nanoapp *nanoapp, uint64_t hubId,
                                        uint32_t dataFlowId) {
+  validateContext();
   auto *sink = findNanoappSinkWithInstanceId(hubId, dataFlowId,
                                              nanoapp->getInstanceId());
   if (sink == nullptr || !sink->isActive) {
@@ -492,6 +507,7 @@ uint32_t DataFlowManager::sinkPeek(Nanoapp *nanoapp, uint64_t hubId,
                                    uint32_t dataFlowId,
                                    uint32_t numRequestedBytes,
                                    const void **data, uint32_t *numBytes) {
+  validateContext();
   if (data == nullptr || numBytes == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -527,6 +543,7 @@ uint32_t DataFlowManager::sinkPeek(Nanoapp *nanoapp, uint64_t hubId,
 
 uint32_t DataFlowManager::sinkRelease(Nanoapp *nanoapp, uint64_t hubId,
                                       uint32_t dataFlowId, uint32_t numBytes) {
+  validateContext();
   auto *sink = findNanoappSinkWithInstanceId(hubId, dataFlowId,
                                              nanoapp->getInstanceId());
   if (sink == nullptr || !sink->isActive) {
@@ -553,6 +570,7 @@ uint32_t DataFlowManager::sinkRelease(Nanoapp *nanoapp, uint64_t hubId,
 uint32_t DataFlowManager::sinkPop(Nanoapp *nanoapp, uint64_t hubId,
                                   uint32_t dataFlowId, void *data,
                                   uint32_t *numBytes) {
+  validateContext();
   if (data == nullptr || numBytes == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -587,6 +605,7 @@ uint32_t DataFlowManager::sinkPop(Nanoapp *nanoapp, uint64_t hubId,
 
 uint32_t DataFlowManager::sinkSeek(Nanoapp *nanoapp, uint64_t hubId,
                                    uint32_t dataFlowId, uint32_t offset) {
+  validateContext();
   auto *sink = findNanoappSinkWithInstanceId(hubId, dataFlowId,
                                              nanoapp->getInstanceId());
   if (sink == nullptr || !sink->isActive) {
@@ -612,6 +631,7 @@ uint32_t DataFlowManager::sinkSeek(Nanoapp *nanoapp, uint64_t hubId,
 
 uint32_t DataFlowManager::sinkGetOffset(Nanoapp *nanoapp, uint64_t hubId,
                                         uint32_t dataFlowId, uint32_t *offset) {
+  validateContext();
   if (offset == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -642,6 +662,7 @@ uint32_t DataFlowManager::variableSinkGetHeadSize(Nanoapp *nanoapp,
                                                   uint64_t hubId,
                                                   uint32_t dataFlowId,
                                                   uint32_t *size) {
+  validateContext();
   if (size == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
@@ -673,6 +694,7 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
     uintptr_t cookie, pw::Status status, int32_t regionId,
     const android::contexthub::data_flow::AllocatorRegion &region,
     android::contexthub::data_flow::MemoryAccess *memoryAccess) {
+  validateContext();
   NanoappDataFlow *foundDataFlow = nullptr;
   for (NanoappDataFlow &dataFlow : mDataFlows) {
     if (dataFlow.cookie.has_value() && *dataFlow.cookie == cookie) {
@@ -717,6 +739,7 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
 
 void DataFlowManager::onRegisterDataFlowSink(
     DataFlowSinkRegistration &&registration) {
+  validateContext();
   if (mSinks.full()) {
     EventLoopManagerSingleton::get()
         ->getChreMessageHubManager()
@@ -874,6 +897,7 @@ void DataFlowManager::onRegisterDataFlowSink(
 
 void DataFlowManager::onDataFlowSinkUnregistered(
     const DataFlowSinkUnregistration &unregistration) {
+  validateContext();
   auto *nanoappDataFlow = findNanoappDataFlow(unregistration.dataFlowId);
   if (!nanoappDataFlow) {
     LOGW("Received data flow sink unregistration for unknown hub ID 0x%" PRIx64
@@ -918,6 +942,7 @@ void DataFlowManager::onDataFlowSinkUnregistered(
 }
 
 void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
+  validateContext();
   for (auto it = mSinks.begin(); it != mSinks.end();) {
     if (it->sourceHubId == dataFlowId.hubId &&
         it->dataFlowId == dataFlowId.id) {
@@ -942,6 +967,7 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
 void DataFlowManager::onDataFlowAlert(
     const DataFlowId &dataFlowId,
     const DynamicVector<Endpoint> &receiverEndpoints) {
+  validateContext();
   for (const Endpoint &endpoint : receiverEndpoints) {
     uint16_t instanceId;
     if (auto *source = findNanoappDataFlow(dataFlowId); source) {
@@ -973,6 +999,7 @@ void DataFlowManager::onDataFlowAlert(
 }
 
 void DataFlowManager::onNanoappUnload(uint16_t instanceId, uint64_t appId) {
+  validateContext();
   for (size_t i = 0; i < mDataFlows.size();) {
     if (mDataFlows[i].nanoappInstanceId == instanceId) {
       destroyDataFlowInternal(&mDataFlows[i]);
@@ -1124,6 +1151,13 @@ void DataFlowManager::sendDataFlowAlertToRemoteSink(uint32_t dataFlowId,
       ->getChreMessageHubManager()
       .getMessageHub()
       .reportDataFlowAlert(alert);
+}
+
+void DataFlowManager::validateContext() const {
+  CHRE_ASSERT_LOG(
+      inEventLoopThread(),
+      "Public DataFlowManager API must be called from inside an event "
+      "loop thread");
 }
 
 pw::Status DataFlowManager::createProducer(NanoappDataFlow &dataFlow) {

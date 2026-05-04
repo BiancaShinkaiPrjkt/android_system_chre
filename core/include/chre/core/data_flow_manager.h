@@ -583,6 +583,9 @@ class DataFlowManager : public NonCopyable {
                                             uint64_t sinkHubId,
                                             uint64_t sinkEndpointId);
 
+  //! Asserts that this function is called on a CHRE event loop thread.
+  void validateContext() const;
+
   //! Creates the producer for the given data flow.
   //! @param dataFlow The active data flow for which to create a producer.
   //! @return pw::OkStatus() on success.
