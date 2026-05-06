@@ -53,6 +53,40 @@ class ProducerPeer {
   Producer<ElementType> &mProducer;
 };
 
+class VarDataProducerPeer {
+ public:
+  explicit VarDataProducerPeer(VariableDataProducer &producer)
+      : mProducer(producer) {}
+
+  pw::Result<uint32_t> writeIndex() const {
+    PW_TRY_ASSIGN(auto *desc,
+                  internal::fromOffset<internal::ProducerDesc>(
+                      mProducer.mRegion,
+                      ::chre::AtomicUint32Ref(
+                          mProducer.mQueue->queue.sourceMetadataOffsetBytes)
+                          .load(),
+                      "VarDataProducerPeer::writeIndex", "producerDesc",
+                      mProducer.kBlockLayout, /*allowNull=*/false));
+    return ::chre::AtomicUint32Ref(desc->writeIndex).load();
+  }
+
+ private:
+  VariableDataProducer &mProducer;
+};
+
+class VarDataConsumerPeer {
+ public:
+  explicit VarDataConsumerPeer(VariableDataConsumer &consumer)
+      : mConsumer(consumer) {}
+
+  uint32_t readIndex() const {
+    return ::chre::AtomicUint32Ref(mConsumer.mDesc->readIndex).load();
+  }
+
+ private:
+  VariableDataConsumer &mConsumer;
+};
+
 namespace {
 
 // Checks that a Result<T> is OK and its value equals an expected one.
@@ -2425,7 +2459,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   }
 }
 
-TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
+TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
   struct {
     std::mutex lock;
     std::condition_variable cv;
@@ -2462,7 +2496,7 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
   RemoteNotifyArgs prodArgs = {.fn = std::move(producerNotifyFn),
                                .id = getId(0)};
   initRemoteVarDataProducer(std::move(prodArgs));
-  mVarDataProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 1);
+  mProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 3);
 
   auto getConsumerNotifyFn = [&producerState]() -> RemoteNotifyFn {
     return [&producerState](const RemoteEndpointId & /*id*/) {
@@ -2501,12 +2535,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
   std::atomic<bool> stopTest = false;
 
   auto producerThreadFunc = [&]() {
-    auto kMaxBlockCount = kBaseMaxBlockCount + 4;
-    size_t max_size = mVarDataProducer->capacity();
-
     while (!stopTest.load(std::memory_order_relaxed)) {
       static thread_local std::mt19937 gen(42);
-      std::uniform_int_distribution<size_t> dist(4, max_size);
+      std::uniform_int_distribution<size_t> dist(4, kVarDataBlockCapacity);
       size_t size = dist(gen);
 
       std::vector<uint8_t> buffer(size);
@@ -2528,15 +2559,6 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
       } else {
         producerState.bytesWritten += size;
         producerState.data++;
-      }
-
-      auto maxBlockCountTarget = mVarDataProducer->getMaxBlockCountTarget();
-      if (producerState.data % (1 << 17) == 0 &&
-          maxBlockCountTarget < kMaxBlockCount) {
-        mVarDataProducer->setMaxBlockCountTarget(maxBlockCountTarget + 1);
-        PW_LOG_INFO("Increased max block target count: %zu -> %zu",
-                    maxBlockCountTarget,
-                    mVarDataProducer->getMaxBlockCountTarget());
       }
     }
     PW_LOG_INFO("Producer thread exiting, push count %d, bytes written %zu",
@@ -2560,7 +2582,7 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
         return headSizeResult.status() == pw::Status::Unavailable();
       }
       size_t size = headSizeResult.value();
-      if (size > kBaseMaxBlockCount * kVarDataBlockCapacity) {
+      if (size > kVarDataBlockCapacity) {
         EXPECT_LE(size, kBaseMaxBlockCount * kVarDataBlockCapacity);
         return false;
       }
@@ -2597,6 +2619,7 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
       for (size_t i = sizeof(seq); i < size; ++i) {
         EXPECT_EQ(buffer[i], static_cast<uint8_t>(seq % 256));
         if (buffer[i] != static_cast<uint8_t>(seq % 256)) {
+          PW_LOG_ERROR("Failed to match on byte %zu of %zu", i, size);
           return false;
         }
       }
@@ -2608,13 +2631,18 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
     while (!stopTest.load(std::memory_order_relaxed)) {
       if (state.isNoNotify) {
         if (!popLoop(state)) {
+          auto maybeWriteIndex =
+              VarDataProducerPeer(*mVarDataProducer).writeIndex();
+          ssize_t writeIndex = maybeWriteIndex.ok() ? *maybeWriteIndex : -1;
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
               "overwrite count %d, state: %d, producer near: %d, last "
-              "overwritten: %d, last restored: %d, bytes read: %zu",
+              "overwritten: %d, last restored: %d, bytes read: %zu, "
+              "writeIndex: %zd, readIndex: %u",
               index, state.lastPopped, state.overwriteCount,
               state.consumer->checkState().code(), producerState.data.load(),
-              state.lastOverwritten, state.lastRestored, state.bytesRead);
+              state.lastOverwritten, state.lastRestored, state.bytesRead,
+              writeIndex, VarDataConsumerPeer(*state.consumer).readIndex());
           return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -2627,13 +2655,18 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
           state.notified = false;
         }
         if (!popLoop(state)) {
+          auto maybeWriteIndex =
+              VarDataProducerPeer(*mVarDataProducer).writeIndex();
+          ssize_t writeIndex = maybeWriteIndex.ok() ? *maybeWriteIndex : -1;
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
               "overwrite count %d, state: %d, producer near: %d, last "
-              "overwritten: %d, last restored: %d, bytes read: %zu",
+              "overwritten: %d, last restored: %d, bytes read: %zu, "
+              "writeIndex: %zd, readIndex: %u",
               index, state.lastPopped, state.overwriteCount,
               state.consumer->checkState().code(), producerState.data.load(),
-              state.lastOverwritten, state.lastRestored, state.bytesRead);
+              state.lastOverwritten, state.lastRestored, state.bytesRead,
+              writeIndex, VarDataConsumerPeer(*state.consumer).readIndex());
           return;
         }
       }

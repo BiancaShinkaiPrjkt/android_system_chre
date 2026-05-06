@@ -1084,7 +1084,7 @@ class ConsumerBase {
   virtual pw::Status overwriteFastForward(size_t offset);
 
   /** Syncs to the producer. */
-  pw::Status syncToProducer();
+  virtual pw::Status syncToProducer();
 
   /**
    * Possibly updates the block header data for moving through the queue.
@@ -1120,6 +1120,9 @@ class ConsumerBase {
 
   /** Clears the producer flags. */
   void clearFlags();
+
+  /** Reload producer flags during overwrite. */
+  pw::Status reloadFlagsInFastForward();
 
   // Members fixed on construction.
   Region mRegion;

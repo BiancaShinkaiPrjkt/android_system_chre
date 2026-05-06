@@ -815,6 +815,8 @@ class VariableDataProducer : protected internal::ProducerBase {
   using Base::size;
 
  protected:
+  friend class VarDataProducerPeer;
+
   VariableDataProducer(const AllocatorRegion &region,
                        internal::QueuePrivate &queue, size_t blockCapacity,
                        size_t maxBlockCount, size_t minBlockCount,
@@ -937,7 +939,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
     PW_TRY(checkStateInternal());
     PW_TRY(releaseNoNotify());
     maybeNotifyOnRead();
-    return pw::OkStatus();
+    return checkStateInternal();
   }
 
   /**
@@ -980,6 +982,8 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   using Base::size;
 
  protected:
+  friend class VarDataConsumerPeer;
+
   VariableDataConsumer(const Region &region, internal::Queue &queue,
                        internal::ConsumerDesc &desc,
                        RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
@@ -1011,6 +1015,12 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * conditions.
    */
   pw::Status overwriteFastForward(size_t offset) override;
+
+  /** syncToProducer() override that resets state specific to this type. */
+  pw::Status syncToProducer() override {
+    mCurrentHdr.reset();
+    return Base::syncToProducer();
+  }
 
   std::optional<internal::VariableElementHeader> mCurrentHdr = std::nullopt;
 };

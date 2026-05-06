@@ -1417,9 +1417,12 @@ pw::Status ConsumerBase::initialize(
     // block list state.
     PW_TRY(syncToProducer());
   } else {
-    mHeadBlock.readInBlock =
-        ringDiff((mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity,
-                 mHeadBlock.baseIndex, kBlockCapacity);
+    uint32_t blockIndex =
+        (mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity;
+    if (blockIndex != mHeadBlock.baseIndex) {
+      mHeadBlock.readInBlock =
+          ringDiff(blockIndex, mHeadBlock.baseIndex, kBlockCapacity);
+    }
     if (flagValue == ProducerFlags::kOverwrite) {
       PW_TRY(handleOverwrite());
     }
@@ -1523,7 +1526,7 @@ pw::Status ConsumerBase::releaseInternal(size_t count) {
   PW_TRY(checkStateInternal());
   PW_TRY(releaseNoNotify(count));
   maybeNotifyOnRead();
-  return pw::OkStatus();
+  return checkStateInternal();
 }
 
 pw::Status ConsumerBase::releaseNoNotify(size_t count) {
@@ -1546,8 +1549,7 @@ pw::Status ConsumerBase::releaseNoNotify(size_t count) {
       mPeeked.reset();
     }
   }
-  PW_TRY(advanceReadIndex(count, /*buf=*/std::nullopt));
-  return checkStateInternal();
+  return advanceReadIndex(count, /*buf=*/std::nullopt).status();
 }
 
 pw::Status ConsumerBase::popInternal(pw::ByteSpan data) {
@@ -1621,13 +1623,13 @@ pw::Status ConsumerBase::checkAvailable(size_t count) {
 
 pw::Result<size_t> ConsumerBase::advanceReadIndex(
     size_t count, std::optional<pw::ByteSpan> buf, bool stopOnNextBlock) {
-  uint32_t totalAdvance = 0;
   auto readIndex = ::chre::AtomicUint32Ref(mDesc->readIndex).load();
   uint32_t blockIndex = (readIndex + mDesc->indexCorrection) % kBlockCapacity;
   auto correction = mDesc->indexCorrection;
-  updateBlockHeaderData(mHeadBlock, blockIndex, totalAdvance);
+  updateBlockHeaderData(mHeadBlock, blockIndex, /*advanceOverReadIndex=*/0);
   // Loop through the contiguous regions, copying out data and tracking index
   // corrections as the read index moves between blocks.
+  uint32_t totalAdvance = 0;
   while (totalAdvance < count) {
     uint32_t advance = count - totalAdvance;
     const auto *dataPtr =
@@ -1644,10 +1646,9 @@ pw::Result<size_t> ConsumerBase::advanceReadIndex(
       PW_TRY_ASSIGN(auto *nextBlock,
                     blockFromOffset("ConsumerBase::advanceReadIndex",
                                     "nextBlock", mHeadBlock.nextBlockOffset));
-      auto nextBase = ::chre::AtomicUint32Ref(nextBlock->baseIndex).load();
-      correction = getIndexCorrection(readIndex + totalAdvance, nextBase,
-                                      kBlockCapacity);
       mHeadBlock = loadBlockHeader(*nextBlock);
+      correction = getIndexCorrection(readIndex + totalAdvance,
+                                      mHeadBlock.baseIndex, kBlockCapacity);
       blockIndex = mHeadBlock.baseIndex;
       if (stopOnNextBlock) {
         break;
@@ -1677,7 +1678,6 @@ pw::Status ConsumerBase::handleOverwrite() {
   }
   // Update mAvailable to determine how much to fast-forward.
   PW_TRY(updateAvailable());
-  auto available = mAvailable;
   // Cap the offset from the write index to half the current queue capacity.
   // This avoids fast-forwarding by such a small amount that the consumer gets
   // overwritten again quickly.
@@ -1685,12 +1685,13 @@ pw::Status ConsumerBase::handleOverwrite() {
   if (mAvailable <= offset) {
     // This suggests that the consumer already fast-forwarded or synced, but was
     // overwritten again, possibly due to a producer reservation or when
-    // unlinking excess blocks. Set the offset to the available count.
-    PW_LOG_WARN(
+    // unlinking excess blocks. We can't know if the consumer is actually in a
+    // safe place, so just sync to the producer.
+    PW_LOG_DEBUG(
         "ConsumerBase::handleOverwrite: available data %zu <= than requested "
-        "fast-forward offset %zu",
+        "fast-forward offset %zu, syncing to producer",
         mAvailable, offset);
-    offset = mAvailable;
+    return syncToProducer();
   }
   PW_TRY(overwriteFastForward(offset));
   // If the epoch changed since we attempted to fast forward, the fast forward
@@ -1699,10 +1700,6 @@ pw::Status ConsumerBase::handleOverwrite() {
       mBlockListEpoch) {
     return syncToProducer();
   }
-  PW_LOG_DEBUG(
-      "ConsumerBase::handleOverwrite: Advanced by %zu of %zu available to "
-      "%" PRIu32,
-      available - offset, available, mDesc->readIndex);
   return pw::OkStatus();
 }
 
@@ -1881,6 +1878,18 @@ void ConsumerBase::clearFlags() {
   ::chre::AtomicUint32Ref(mDesc->sinkFlags)
       .store(static_cast<uint32_t>(ConsumerFlags::kFlagsCleared) | counter);
   mCurrentFlags = static_cast<uint32_t>(ProducerFlags::kNone) | counter;
+}
+
+pw::Status ConsumerBase::reloadFlagsInFastForward() {
+  auto latestFlags = ::chre::AtomicUint32Ref(mDesc->sourceFlags).load();
+  if (getProducerFlags(latestFlags) != internal::ProducerFlags::kOverwrite) {
+    // We've encountered a different exceptional state. Return now so the next
+    // API call can handle the new flags.
+    clearFlags();
+    return pw::Status::DataLoss();
+  }
+  mCurrentFlags = latestFlags;
+  return pw::OkStatus();
 }
 
 void logOffsetError(const char *methodName, const char *variableName) {
@@ -2120,13 +2129,12 @@ pw::Status VariableDataProducer::updateFirstElementIndex() {
                 getTailBlock("VariableDataProducer::updateFirstElementIndex"));
   auto *tailBlock =
       reinterpret_cast<internal::VariableDataBlockHeader *>(tailBlockBase);
-  if (static_cast<uint32_t>(tailBlock->firstElementIndex) == kBlockCapacity) {
+  if (::chre::AtomicUint32Ref(tailBlock->firstElementIndex).load() ==
+      kBlockCapacity) {
     // Only set the first element index if this is the first variable size
     // element to be written into this block (on this pass through the block).
-    tailBlock->firstElementIndex =
-        (::chre::AtomicUint32Ref(mDesc->writeIndex).load() +
-         mDesc->indexCorrection) %
-        kBlockCapacity;
+    ::chre::AtomicUint32Ref(tailBlock->firstElementIndex)
+        .store(getTailBlockIndex());
   }
   return pw::OkStatus();
 }
@@ -2138,8 +2146,10 @@ pw::Status VariableDataProducer::enterNextBlock(internal::BlockHeader *&block,
                                                 const uint32_t *writeIndex) {
   PW_TRY(Base::enterNextBlock(block, correction, index, doOneTimeTransitionOps,
                               writeIndex));
-  auto *varDataBlock = reinterpret_cast<internal::VariableDataBlock *>(block);
-  varDataBlock->header.firstElementIndex = kBlockCapacity;
+  auto *varDataBlock =
+      reinterpret_cast<internal::VariableDataBlockHeader *>(block);
+  ::chre::AtomicUint32Ref(varDataBlock->firstElementIndex)
+      .store(kBlockCapacity);
   return pw::OkStatus();
 }
 
@@ -2281,7 +2291,6 @@ pw::Status VariableDataConsumer::resyncInternal(size_t offset) {
   mCurrentHdr.reset();
   PW_TRY(checkStateInternal());
   PW_TRY(updateAvailable());
-  mCurrentHdr.reset();
   if (offset > mAvailable) {
     PW_LOG_WARN(
         "VariableDataConsumer::resync: offset %zu exceeds available data %zu. "
@@ -2293,7 +2302,7 @@ pw::Status VariableDataConsumer::resyncInternal(size_t offset) {
     PW_TRY(releaseNoNotify());
     maybeNotifyOnRead();
   }
-  return pw::OkStatus();
+  return checkStateInternal();
 }
 
 pw::Status VariableDataConsumer::maybeLoadCurrHeader() {
@@ -2301,35 +2310,68 @@ pw::Status VariableDataConsumer::maybeLoadCurrHeader() {
 }
 
 pw::Status VariableDataConsumer::overwriteFastForward(size_t offset) {
+  mCurrentHdr.reset();
   // Fast-forward through blocks until we reach an identifiable element boundary
   // past where the producer has overwritten.
-  while (mAvailable > offset) {
+  bool foundElement = false;
+  while (!foundElement) {
+    // Load the latest flags so we clear them on this fast forward.
+    PW_TRY(reloadFlagsInFastForward());
     PW_TRY_ASSIGN(auto advance,
                   advanceReadIndex(mAvailable, /*buf=*/std::nullopt,
                                    /*stopOnNextBlock=*/true));
-    mAvailable -= advance;
+    auto *varDataBlock = reinterpret_cast<internal::VariableDataBlockHeader *>(
+        mHeadBlock.header);
     uint32_t firstElementIndex =
-        reinterpret_cast<internal::VariableDataBlock *>(mHeadBlock.header)
-            ->header.firstElementIndex;
-    if (firstElementIndex != kBlockCapacity && mAvailable < capacity()) {
-      auto diff = internal::ringDiff(
-          firstElementIndex,
-          ::chre::AtomicUint32Ref(mHeadBlock.header->baseIndex).load(),
-          kBlockCapacity);
-      PW_TRY_ASSIGN(advance, advanceReadIndex(diff, /*buf=*/std::nullopt));
-      mAvailable -= advance;
-      break;
+        ::chre::AtomicUint32Ref(varDataBlock->firstElementIndex).load();
+    // Check the position of the producer to ensure that we can keep catching up
+    // if it has continued to write new data.
+    PW_TRY(updateAvailable());
+    if (mAvailable == 0) {
+      return pw::OkStatus();
+    }
+    if (mAvailable < capacity() && firstElementIndex != kBlockCapacity) {
+      // Try to sync to the first valid element boundary we encounter.
+      if (firstElementIndex != mHeadBlock.baseIndex) {
+        auto diff = internal::ringDiff(firstElementIndex, mHeadBlock.baseIndex,
+                                       kBlockCapacity);
+        PW_TRY_ASSIGN(advance, advanceReadIndex(diff, /*buf=*/std::nullopt));
+        if (advance != diff) {
+          // Failed to advance to the expected element boundary.
+          return syncToProducer();
+        }
+        mAvailable -= advance;
+      }
+      // Check that we haven't been overwritten in the meantime.
+      if (::chre::AtomicUint32Ref(mDesc->sourceFlags).load() != mCurrentFlags) {
+        return syncToProducer();
+      }
+      foundElement = true;
     }
   }
-  // If the epoch changed since we attempted to fast forward, the fast forward
-  // is invalidated. Sync to the producer.
+  // Sync to the producer if the epoch changed, invalidating the fast forward.
   if (::chre::AtomicUint32Ref(mQueue->blockListEpoch).load() !=
       mBlockListEpoch) {
     return syncToProducer();
   }
+  // Clear flags here so that calls to checkStateInternal() within
+  // releaseNoNotify() don't re-check these flags and fail within this
+  // operation.
   clearFlags();
-  // We're in a good state now. Just resync().
-  return resyncInternal(offset);
+  // Fast-forward through elements until the offset is reached.
+  while (mAvailable > offset) {
+    if (::chre::AtomicUint32Ref(mDesc->sourceFlags).load() != mCurrentFlags) {
+      // We've been overwritten again. Just sync to the producer.
+      return syncToProducer();
+    }
+    PW_TRY(releaseNoNotify());
+    PW_TRY(updateAvailable());
+  }
+  if (::chre::AtomicUint32Ref(mDesc->sourceFlags).load() != mCurrentFlags) {
+    // We've been overwritten again. Just sync to the producer.
+    return syncToProducer();
+  }
+  return pw::OkStatus();
 }
 
 pw::Result<UntypedProducer> UntypedProducer::createLocal(
