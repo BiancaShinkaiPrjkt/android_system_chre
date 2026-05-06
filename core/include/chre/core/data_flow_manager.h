@@ -26,11 +26,14 @@
 #include "chre/core/shared_data_region_manager.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/non_copyable.h"
+#include "chre/util/pigweed/default_pw_allocator.h"
 #include "chre/util/system/message_common.h"
 #include "chre_api/chre/data_flow.h"
 #include "chre_api/chre/msg.h"
 #include "data_flow/queue.h"
 #include "data_flow/untyped_queue.h"
+#include "pw_allocator/allocator.h"
+#include "pw_containers/intrusive_list.h"
 #include "pw_containers/vector.h"
 #include "pw_status/status.h"
 
@@ -420,7 +423,7 @@ class DataFlowManager : public NonCopyable {
   };
 
   //! A data flow owned by a nanoapp.
-  struct NanoappDataFlow {
+  struct NanoappDataFlow : public pw::IntrusiveList<NanoappDataFlow>::Item {
     //! The properties of the data flow.
     DataFlowProperties properties;
 
@@ -452,7 +455,8 @@ class DataFlowManager : public NonCopyable {
   };
 
   //! A region tracking struct for dedicated sink metadata regions.
-  struct SinkMetadataRegion {
+  struct SinkMetadataRegion
+      : public pw::IntrusiveList<SinkMetadataRegion>::Item {
     android::contexthub::data_flow::AllocatorRegion region;
     chre::message::Endpoint sinkId;
     int32_t regionId;
@@ -465,14 +469,16 @@ class DataFlowManager : public NonCopyable {
   };
 
   //! Pending sink metadata region allocation.
-  struct PendingSinkRegionAllocation {
+  struct PendingSinkRegionAllocation
+      : public pw::IntrusiveList<PendingSinkRegionAllocation>::Item {
     DynamicVector<PendingSinkRegistration> registrations;
     uintptr_t cookie;
     uint16_t sourceNanoappInstanceId;
   };
 
   //! A data flow sink registered by a nanoapp.
-  struct NanoappDataFlowSink {
+  struct NanoappDataFlowSink
+      : public pw::IntrusiveList<NanoappDataFlowSink>::Item {
     //! The hub ID of the source.
     uint64_t sourceHubId;
 
@@ -732,23 +738,25 @@ class DataFlowManager : public NonCopyable {
   SinkMetadataRegion *findSinkMetadataRegion(message::Endpoint sinkId);
 
   //! Sink metadata regions managed for external endpoints.
-  pw::Vector<SinkMetadataRegion, kMaxSinkMetadataRegions> mSinkMetadataRegions;
+  pw::IntrusiveList<SinkMetadataRegion> mSinkMetadataRegions;
 
   //! Pending registrations waiting for a sink metadata region block.
-  pw::Vector<PendingSinkRegionAllocation, kMaxPendingSinkRegionAllocations>
-      mPendingSinkRegionAllocations;
+  pw::IntrusiveList<PendingSinkRegionAllocation> mPendingSinkRegionAllocations;
 
   //! The data flows owned by nanoapps.
-  pw::Vector<NanoappDataFlow, kMaxDataFlows> mDataFlows;
+  pw::IntrusiveList<NanoappDataFlow> mDataFlows;
 
   //! The sinks registered for data flows.
-  pw::Vector<NanoappDataFlowSink, kMaxDataFlows> mSinks;
+  pw::IntrusiveList<NanoappDataFlowSink> mSinks;
 
   //! The next available data flow ID. CHRE_DATA_FLOW_ID_INVALID is 0.
   uint32_t mNextDataFlowId = 1;
 
   //! The data notifier used for nanoapp producers.
   android::contexthub::data_flow::DataNotifier mDataNotifier;
+
+  //! Allocator for CHRE.
+  DefaultPwAllocator mAllocator;
 };
 
 }  // namespace chre
