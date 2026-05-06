@@ -20,6 +20,7 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/util/lock_guard.h"
+#include "chre/util/nested_data_ptr.h"
 #include "chre/util/unique_ptr.h"
 
 namespace chre {
@@ -147,8 +148,16 @@ void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
       });
 }
 
-void SharedDataRegionManager::handleRegionInvalidated(int32_t /*regionId*/) {
-  // TODO(b/457453613): Implement this.
+void SharedDataRegionManager::handleRegionInvalidated(int32_t regionId) {
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::SharedDataRegionInvalidated,
+      NestedDataPtr<int32_t>(regionId),
+      [](uint16_t /*type*/, void *data, void * /*extraData*/) {
+        NestedDataPtr<int32_t> regionId(data);
+        EventLoopManagerSingleton::get()
+            ->getDataFlowManager()
+            .handleAllocatedRegionInvalidated(regionId);
+      });
 }
 
 }  // namespace chre

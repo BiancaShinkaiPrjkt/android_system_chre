@@ -210,6 +210,13 @@ class DataFlowTestApp : public TestNanoapp {
             CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
         break;
       }
+      case CHRE_EVENT_DATA_FLOW_INVALIDATED: {
+        auto *info = static_cast<const chreDataFlowInvalidated *>(eventData);
+        EXPECT_EQ(info->dataFlowId, mDataFlowId);
+        TestEventQueueSingleton::get()->pushEvent(
+            CHRE_EVENT_DATA_FLOW_INVALIDATED);
+        break;
+      }
       case CHRE_EVENT_TEST_EVENT: {
         auto *event = static_cast<const TestEvent *>(eventData);
         switch (event->type) {
@@ -1507,6 +1514,93 @@ TEST_F(DataFlowTest, NanoappUnloadCleansUpSinks) {
     cv.wait(lock, [&] { return unregisteredReceived; });
     EXPECT_TRUE(unregisteredReceived);
   }
+}
+
+TEST_F(DataFlowTest, PrimaryRegionInvalidated) {
+  uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(true);
+
+  TestNanoappInfo info = {.name = "DataFlowTest", .id = 0x1234};
+  uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+  ASSERT_NE(getNanoappByAppId(appId), nullptr);
+
+  sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+
+  // Invalidate the primary region (ID 1).
+  int32_t lastAllocatedRegionId = EventLoopManagerSingleton::get()
+                                      ->getSharedDataRegionManager()
+                                      .getLastAllocatedRegionId();
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .invalidateRegion(lastAllocatedRegionId);
+
+  waitForEvent(CHRE_EVENT_DATA_FLOW_INVALIDATED);
+
+  // Clean up.
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(false);
+}
+
+TEST_F(DataFlowTest, SinkMetadataRegionInvalidated) {
+  uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(true);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(true);
+
+  TestNanoappInfo info = {.name = "DataFlowTest", .id = 0x1234};
+  uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+  ASSERT_NE(getNanoappByAppId(appId), nullptr);
+
+  sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+
+  // Set up mock message hub for the sink.
+  auto hubCallback =
+      pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+  std::optional<EndpointInfo> endpointInfo = EndpointInfo(
+      kTestEndpointId, "test_endpoint", 1, EndpointType::HOST_NATIVE, 0);
+  EXPECT_CALL(*hubCallback, getEndpointInfo(kTestEndpointId))
+      .WillRepeatedly(Return(endpointInfo));
+
+  auto messageHub = MessageRouterSingleton::get()->registerMessageHubV2(
+      {.id = kTestHubId,
+       .name = "HOST_HUB",
+       .sharedDataCapabilities = {.dataFlowsSupported = true}},
+      hubCallback);
+  ASSERT_TRUE(messageHub.has_value());
+
+  // Add sink. This should allocate a region for metadata.
+  sendEventToNanoappAndWait(appId, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+
+  // Invalidate the sink metadata region.
+  int32_t lastAllocatedRegionId = EventLoopManagerSingleton::get()
+                                      ->getSharedDataRegionManager()
+                                      .getLastAllocatedRegionId();
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .invalidateRegion(lastAllocatedRegionId);
+
+  waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
+
+  // Clean up.
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(false);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(false);
 }
 
 // TODO(b/457453613): Test two data flows with same name fails.

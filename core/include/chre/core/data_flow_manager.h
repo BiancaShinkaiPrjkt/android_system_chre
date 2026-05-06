@@ -350,6 +350,14 @@ class DataFlowManager : public NonCopyable {
       android::contexthub::data_flow::MemoryAccess *memoryAccess);
 
   /**
+   * Handles a notification that a shared data region is invalid. This function
+   * will cleanup now-invalid regions that were allocated by this manager.
+   *
+   * @param regionId The ID of the region that was invalidated.
+   */
+  void handleAllocatedRegionInvalidated(int32_t regionId);
+
+  /**
    * Handles the registration of a nanoapp as the sink for a data flow.
    *
    * @param registration The registration to handle.
@@ -688,6 +696,13 @@ class DataFlowManager : public NonCopyable {
   //! @param sink The sink to remove.
   //! @param appId The app ID of the nanoapp that is the sink.
   void removeSink(NanoappDataFlowSink &sink, uint64_t appId);
+
+  //! Helper function to destroy a sink and its metadata region, then notify the
+  //! source nanoapp and router.
+  //! @param nanoappDataFlow The data flow containing the sink.
+  //! @param endpoint The endpoint identifying the sink.
+  void destroySink(NanoappDataFlow *nanoappDataFlow,
+                   message::Endpoint endpoint);
 
   //! Helper function to destroy a data flow and its associated resources.
   //! @param dataFlow Pointer to the data flow to destroy. Must be an element of
