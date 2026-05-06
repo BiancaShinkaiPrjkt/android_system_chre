@@ -34,6 +34,7 @@ AIDL_GEN_SRCS += $(patsubst %.aidl, \
 ifneq ($(AIDL_GEN_SRCS),)
 COMMON_CFLAGS += -I$(AIDL_GEN_PATH)/$(AIDL_ROOT)
 COMMON_SRCS += $(AIDL_GEN_SRCS)
+COMMON_ORDER_ONLY_SRCS += $(AIDL_GEN_SRCS)
 endif
 
 ifeq ($(AIDL_TOOL),)

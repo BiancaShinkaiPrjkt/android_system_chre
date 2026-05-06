@@ -124,6 +124,9 @@ NANOPB_FLAGS += $(addprefix --proto_path=, $(abspath $(NANOPB_INCLUDES)))
 
 COMMON_SRCS += $(NANOPB_GEN_SRCS)
 
+# Ensure we generate nanopb sources before attempting to compile other files
+COMMON_ORDER_ONLY_SRCS += $(NANOPB_GEN_SRCS)
+
 NANOPB_PROTOC = $(NANOPB_PREFIX)/generator/protoc-gen-nanopb
 
 $(NANOPB_GEN_PATH)/%.$(NANOPB_EXTENSION).c \
@@ -236,6 +239,9 @@ endif
 COMMON_CFLAGS += -I$(PW_RPC_GEN_PATH)/$(PROTOBUF_DIR)/src
 
 COMMON_SRCS += $(PW_RPC_GEN_SRCS)
+
+# Ensure we generate PW RPC sources before compiling other files
+COMMON_ORDER_ONLY_SRCS += $(PW_RPC_GEN_SRCS)
 
 # PW RPC library ###############################################################
 

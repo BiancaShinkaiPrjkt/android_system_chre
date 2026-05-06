@@ -135,6 +135,18 @@ variables prefixed with the platform name (for example, `SIM_SRCS` for platform
 sources used with the simulator build target), and not `COMMON_SRCS` or other
 common variables, to avoid affecting other build targets.
 
+
+## Order-Only Dependencies
+
+When dealing with generated source files (e.g. from NanoPB, Pigweed RPC, or AIDL),
+compilers might attempt to build standard source files that include headers from
+these generators before the code generation step has finished. Since compiler-generated
+dependency tracking (like `-MMD`) only works after the first successful compilation,
+it does not prevent this initial race condition.
+
+To avoid compilation failures due to missing generated headers, any source files
+produced by code generators must be added to the `COMMON_ORDER_ONLY_SRCS` variable.
+
 ## Build Artifacts
 
 At the end of a successful build, the following are generated in the `out`
