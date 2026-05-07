@@ -1,5 +1,5 @@
 ---
-name: nanoapp_development
+name: chre-nanoapp-development
 description: A skill for developing nanoapps in CHRE
 ---
 # Nanoapp Development
