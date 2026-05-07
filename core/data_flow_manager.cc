@@ -742,12 +742,13 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
 void DataFlowManager::handleAllocatedRegionInvalidated(int32_t regionId) {
   LOGW("A shared data region has been invalidated with region ID: %" PRId32,
        regionId);
-  for (size_t i = 0; i < mDataFlows.size();) {
-    NanoappDataFlow &dataFlow = mDataFlows[i];
+  for (auto iter = mDataFlows.begin(); iter != mDataFlows.end();) {
+    NanoappDataFlow &dataFlow = *iter;
     if (dataFlow.regionId == regionId) {
       uint16_t nanoappInstanceId = dataFlow.nanoappInstanceId;
       uint32_t dataFlowId = dataFlow.properties.dataFlowId;
 
+      ++iter;
       destroyDataFlowInternal(&dataFlow);
 
       auto event = MakeUnique<chreDataFlowInvalidated>();
@@ -758,23 +759,20 @@ void DataFlowManager::handleAllocatedRegionInvalidated(int32_t regionId) {
       EventLoopManagerSingleton::get()->postEventOrDie(
           CHRE_EVENT_DATA_FLOW_INVALIDATED, event.release(),
           freeEventDataCallback, nanoappInstanceId);
-
-      // destroyDataFlowInternal erases from mDataFlows, so 'i' now points to
-      // the next element.
     } else {
-      for (size_t j = 0; j < dataFlow.sinkIdsWithMetadataRegions.size();) {
-        const Endpoint &sinkId = dataFlow.sinkIdsWithMetadataRegions[j];
+      for (size_t i = 0; i < dataFlow.sinkIdsWithMetadataRegions.size();) {
+        const Endpoint &sinkId = dataFlow.sinkIdsWithMetadataRegions[i];
         SinkMetadataRegion *sinkRegion = findSinkMetadataRegion(sinkId);
         CHRE_ASSERT(sinkRegion != nullptr);
         if (sinkRegion->regionId == regionId) {
           destroySink(&dataFlow, sinkId);
-          dataFlow.sinkIdsWithMetadataRegions.erase(j);
+          dataFlow.sinkIdsWithMetadataRegions.erase(i);
           break;  // Only one matching sink in the list
         } else {
-          ++j;
+          ++i;
         }
       }
-      ++i;
+      ++iter;
     }
   }
 }
