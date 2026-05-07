@@ -737,6 +737,13 @@ class DataFlowManager : public NonCopyable {
   //! Helper to lookup a SinkMetadataRegion.
   SinkMetadataRegion *findSinkMetadataRegion(message::Endpoint sinkId);
 
+  //! Removes an item from the intrusive list and deletes it.
+  template <typename T>
+  void deleteItemFromList(pw::IntrusiveList<T> &list, T &item) {
+    CHRE_ASSERT(list.remove(item));
+    mAllocator.Delete(&item);
+  }
+
   //! Sink metadata regions managed for external endpoints.
   pw::IntrusiveList<SinkMetadataRegion> mSinkMetadataRegions;
 

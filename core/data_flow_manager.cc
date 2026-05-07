@@ -734,8 +734,7 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
       foundDataFlow->nanoappInstanceId);
 
   if (!status.ok()) {
-    CHRE_ASSERT(mDataFlows.remove(*foundDataFlow));
-    mAllocator.Delete(foundDataFlow);
+    deleteItemFromList(mDataFlows, *foundDataFlow);
   }
 }
 
@@ -998,8 +997,7 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
           CHRE_EVENT_DATA_FLOW_STOPPED, event.release(), freeEventDataCallback,
           sink.nanoappInstanceId);
 
-      CHRE_ASSERT(mSinks.remove(sink));
-      mAllocator.Delete(&sink);
+      deleteItemFromList(mSinks, sink);
     }
   }
 }
@@ -1065,8 +1063,7 @@ void DataFlowManager::onNanoappUnload(uint16_t instanceId, uint64_t appId) {
     PendingSinkRegionAllocation &alloc = *iter;
     ++iter;
     if (alloc.sourceNanoappInstanceId == instanceId) {
-      CHRE_ASSERT(mPendingSinkRegionAllocations.remove(alloc));
-      mAllocator.Delete(&alloc);
+      deleteItemFromList(mPendingSinkRegionAllocations, alloc);
     } else {
       for (size_t j = 0; j < alloc.registrations.size();) {
         if (alloc.registrations[j].registration.sinkId.messageHubId ==
@@ -1079,8 +1076,7 @@ void DataFlowManager::onNanoappUnload(uint16_t instanceId, uint64_t appId) {
       }
 
       if (alloc.registrations.empty()) {
-        CHRE_ASSERT(mPendingSinkRegionAllocations.remove(alloc));
-        mAllocator.Delete(&alloc);
+        deleteItemFromList(mPendingSinkRegionAllocations, alloc);
       }
     }
   }
@@ -1543,8 +1539,7 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       }
     }
 
-    CHRE_ASSERT(mPendingSinkRegionAllocations.remove(pendingAlloc));
-    mAllocator.Delete(&pendingAlloc);
+    deleteItemFromList(mPendingSinkRegionAllocations, pendingAlloc);
 
     if (successfulRegistration) {
       LOGI("Sink metadata region allocated for endpoint (%" PRIx64 ", %" PRIx64
@@ -1647,8 +1642,7 @@ void DataFlowManager::removeSink(NanoappDataFlowSink &sink, uint64_t appId) {
           {.dataFlowId = {.hubId = sink.sourceHubId, .id = sink.dataFlowId},
            .endpoint =
                Endpoint(ChreMessageHubManager::kChreMessageHubId, appId)});
-  CHRE_ASSERT(mSinks.remove(sink));
-  mAllocator.Delete(&sink);
+  deleteItemFromList(mSinks, sink);
 }
 
 void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
@@ -1731,8 +1725,7 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
   auto sinksWithMetadataRegions =
       std::move(dataFlow->sinkIdsWithMetadataRegions);
 
-  CHRE_ASSERT(mDataFlows.remove(*dataFlow));
-  mAllocator.Delete(dataFlow);
+  deleteItemFromList(mDataFlows, *dataFlow);
 
   EventLoopManagerSingleton::get()
       ->getSharedDataRegionManager()
@@ -1794,8 +1787,7 @@ void DataFlowManager::decrementSinkMetadataRegionRefCount(Endpoint sinkId) {
             ->getSharedDataRegionManager()
             .decrementAllocatedRegionRefCount(region->regionId)) {
       // Only erase the region if the region was deallocated.
-      CHRE_ASSERT(mSinkMetadataRegions.remove(*region));
-      mAllocator.Delete(region);
+      deleteItemFromList(mSinkMetadataRegions, *region);
     }
   }
 }
