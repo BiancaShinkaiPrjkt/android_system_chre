@@ -190,6 +190,7 @@ void WifiRequestManager::dispatchQueuedConfigureScanMonitorRequests() {
 }
 
 void WifiRequestManager::handleConfigureScanMonitorTimeout() {
+  mConfigureScanMonitorTimeoutHandle = CHRE_TIMER_INVALID;
   if (mPendingScanMonitorRequests.empty()) {
     LOGE("Configure Scan Monitor timer timed out with no pending request.");
   } else {
@@ -330,6 +331,7 @@ bool WifiRequestManager::sendRangingRequest(PendingRangingRequest &request) {
 }
 
 void WifiRequestManager::handleRangingRequestTimeout() {
+  mRequestRangingTimeoutHandle = CHRE_TIMER_INVALID;
   if (mPendingRangingRequests.empty()) {
     LOGE("Request ranging timer timed out with no pending request.");
   } else {
@@ -482,6 +484,7 @@ void WifiRequestManager::handleScanMonitorStateChange(bool enabled,
                                                       uint8_t errorCode) {
   EventLoopManagerSingleton::get()->cancelDelayedCallback(
       mConfigureScanMonitorTimeoutHandle);
+  mConfigureScanMonitorTimeoutHandle = CHRE_TIMER_INVALID;
   struct CallbackState {
     bool enabled;
     uint8_t errorCode;
@@ -529,6 +532,7 @@ void WifiRequestManager::handleRangingEvent(
     uint8_t errorCode, struct chreWifiRangingEvent *event) {
   EventLoopManagerSingleton::get()->cancelDelayedCallback(
       mRequestRangingTimeoutHandle);
+  mRequestRangingTimeoutHandle = CHRE_TIMER_INVALID;
   auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
     uint8_t cbErrorCode = NestedDataPtr<uint8_t>(extraData);
     EventLoopManagerSingleton::get()
