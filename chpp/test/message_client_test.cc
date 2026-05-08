@@ -167,6 +167,7 @@ class TestChppMsgEndpointCallbacks : public IChppMsgEndpointCallbacks {
   void onMessageReceived(pw::UniquePtr<std::byte[]> &&data,
                          uint32_t messageType, uint32_t messagePermissions,
                          uint16_t sessionId) override;
+  void onReset() override;
 };
 
 namespace {
@@ -269,6 +270,10 @@ void TestChppMsgEndpointCallbacks::onMessageReceived(
     }
   }
   gMessageVerified = result;
+}
+
+void TestChppMsgEndpointCallbacks::onReset() {
+  CHPP_LOGI("%s", __func__);
 }
 
 TEST_F(MessageClientTests, DiscoveryTest) {

@@ -130,6 +130,7 @@ class TestChppMsgEndpointApi : public IChppMsgEndpointApi {
   bool sendMessage(pw::UniquePtr<std::byte[]> &&data, uint32_t messageType,
                    uint32_t messagePermissions, uint16_t sessionId,
                    uint64_t fromEndpointId) override;
+  void handleEndpointReset() override;
 } gTestChppMsgEndpointApi;
 
 bool TestChppMsgEndpointApi::publishServices(
@@ -244,6 +245,10 @@ bool TestChppMsgEndpointApi::sendMessage(pw::UniquePtr<std::byte[]> &&data,
   gTestCallbacks->onMessageReceived(std::move(data), messageType,
                                     messagePermissions, sessionId);
   return result;
+}
+
+void TestChppMsgEndpointApi::handleEndpointReset() {
+  CHPP_LOGI("%s", __func__);
 }
 
 void chrePalMsgSendNotification(ChppMsgCommands command,

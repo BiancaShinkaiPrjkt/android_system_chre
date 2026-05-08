@@ -93,6 +93,11 @@ struct chppMsgEndpointCallbacks {
   void (*onMessageReceived)(pw::UniquePtr<std::byte[]> &&data,
                             uint32_t messageType, uint32_t messagePermissions,
                             uint16_t sessionId);
+
+  /**
+   * Callback when the other side resets.
+   */
+  void (*onReset)(void);
 };
 
 struct chppMsgEndpointApi {
@@ -249,6 +254,11 @@ struct chppMsgEndpointApi {
   bool (*sendMessage)(pw::UniquePtr<std::byte[]> &&data, uint32_t messageType,
                       uint32_t messagePermissions, uint16_t sessionId,
                       uint64_t fromEndpointId);
+
+  /**
+   * Handle an endpoint reset.
+   */
+  void (*handleEndpointReset)(void);
 };
 
 // C++ implementation
@@ -317,6 +327,11 @@ class IChppMsgEndpointCallbacks {
                                  uint32_t messageType,
                                  uint32_t messagePermissions,
                                  uint16_t sessionId) = 0;
+
+  /**
+   * Callback when the other side resets.
+   */
+  virtual void onReset() = 0;
 
   virtual ~IChppMsgEndpointCallbacks() = default;
 };
@@ -459,6 +474,11 @@ class IChppMsgEndpointApi {
   virtual bool sendMessage(pw::UniquePtr<std::byte[]> &&data,
                            uint32_t messageType, uint32_t messagePermissions,
                            uint16_t sessionId, uint64_t fromEndpointId) = 0;
+
+  /**
+   * Handle an endpoint reset.
+   */
+  virtual void handleEndpointReset() = 0;
 
   virtual ~IChppMsgEndpointApi() = default;
 };

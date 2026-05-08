@@ -109,6 +109,7 @@ class ChppMsgEndpointCallbacks : public IChppMsgEndpointCallbacks {
   void onMessageReceived(pw::UniquePtr<std::byte[]> &&data,
                          uint32_t messageType, uint32_t messagePermissions,
                          uint16_t sessionId) override;
+  void onReset() override;
 };
 
 /************************************************
@@ -314,11 +315,12 @@ static enum ChppAppErrorCode chppMsgServiceClose(
  *
  * @param serviceContext Maintains status for each service instance.
  */
-static void chppMsgServiceNotifyReset(void * /* serviceContext */) {
-  // TODO(b/453756093) handle firmware resets.
-  // This is called if firmware resets. In case that happens, we should
-  // probably close any opened sessions and unpublish services.
-  // Will need additional API support from the message router.
+static void chppMsgServiceNotifyReset(void *serviceContext) {
+  struct ChppMsgServiceState *messageServiceContext =
+      (struct ChppMsgServiceState *)serviceContext;
+  if (messageServiceContext->api != nullptr) {
+    messageServiceContext->api->handleEndpointReset();
+  }
 }
 
 /************************************************
@@ -606,6 +608,12 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
   }
 }
 
+void ChppMsgEndpointCallbacks::onReset() {
+  CHPP_LOGI("%s", __func__);
+  // Do nothing. onReset should be called automatically on the other side when
+  // this service resets by the reset handler.
+}
+
 /************************************************
  *  Public Functions
  ***********************************************/
@@ -613,7 +621,7 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
 void chppRegisterMessageService(struct ChppAppState *appContext) {
   static ChppMsgEndpointCallbacks chppMsgEndpointCallbacks;
 
-  // registerChppMessageEndpoint will generates an endpoint ID
+  // registerChppMsgEndpoint will generates an endpoint ID
   gMsgServiceContext.api =
       registerChppMsgEndpoint(appContext, &chppMsgEndpointCallbacks);
 

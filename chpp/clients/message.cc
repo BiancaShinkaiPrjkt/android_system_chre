@@ -332,10 +332,10 @@ static void chppMsgClientNotifyReset(void *clientContext) {
   chppClientCloseOpenRequests(&messageClientContext->client, &kMsgClientConfig,
                               false /* clearOnly */);
 
-  // TODO(b/453756093) handle CHRE/AOC resets.
-  // This is called if CHRE/AOC resets. In case that happens, we should
-  // probably close any opened/re-open sessions and re-publish services.
-  //
+  if (gCallbacks != nullptr && gCallbacks->onReset != nullptr) {
+    gCallbacks->onReset();
+  }
+
   if (messageClientContext->client.openState != CHPP_OPEN_STATE_OPENED &&
       !messageClientContext->client.pseudoOpen) {
     CHPP_LOGW("Message client reset but wasn't open");
