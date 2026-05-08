@@ -633,15 +633,14 @@ uint32_t chreDataFlowDestroy(uint32_t dataFlowId);
  * @return one of chreStatus:
  *  - CHRE_STATUS_OK if this nanoapp will receive the
  *    CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE event with a status indicating
- *    the request was successful.
+ *    whether the request was successful.
  *  - CHRE_STATUS_INVALID_ARGUMENT if sinkPolicy is NULL, if the new data alert
  *    policy is invalid, or if the hub or endpoint ID are invalid.
  *  - CHRE_STATUS_FAILED_PRECONDITION if the sink cannot be added to the
  *    data flow because it cannot access the domain in which the data flow was
  *    created or if the data flow is not active.
  *  - CHRE_STATUS_PERMISSION_DENIED if the source does not own the data
- *    flow or if the sink does not have permission to access the domain of the
- *    data flow.
+ *    flow or if the sink does not have permission to access the data flow.
  *  - CHRE_STATUS_NOT_FOUND if the data flow does not exist.
  *  - CHRE_STATUS_RESOURCE_EXHAUSTED if the sink cannot be created due to
  *    insufficient memory or resources.
@@ -1066,8 +1065,8 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
  *
  * If the data flow has variable-size elements, this function will pop the next
  * element into the buffer. The buffer must be large enough to hold the
- * element (see {@link chreDataFlowVariableSinkGetHeadSize()}). If larger than
- * the element size, numBytes will be updated to the size of the element.
+ * element (see {@link chreDataFlowSinkGetHeadVariableElementSize()}). If larger
+ * than the element size, numBytes will be updated to the size of the element.
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow on which to pop data.
@@ -1159,8 +1158,7 @@ uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read.
- *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL or the data flow does not
- *    have variable-size elements.
+ *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL.
  *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow does not contain
  *    variable-size elements.
  *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.

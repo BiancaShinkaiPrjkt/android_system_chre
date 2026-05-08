@@ -68,7 +68,18 @@ class DataFlowManager : public NonCopyable {
    * @param[out] dataFlowId Pointer to a uint32_t that will contain the ID of
    * the data flow on success.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK if the data flow was successfully created.
+   *  - CHRE_STATUS_ALREADY_EXISTS if a data flow with the same name already
+   *    exists.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if any of the arguments are invalid or if
+   *    the name is NULL or dataFlowId is NULL.
+   *  - CHRE_STATUS_RESOURCE_EXHAUSTED if the data flow cannot be created due to
+   *    insufficient memory.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the requested domains cannot be
+   *    supported by the platform.
+   *  - CHRE_STATUS_PERMISSION_DENIED if this source nanoapp does not have the
+   *    sinkPermissions.
    */
   uint32_t createDataFlowAsync(Nanoapp *nanoapp, uint32_t sinkDomains,
                                uint64_t minAverageWriteIntervalNs,
@@ -84,7 +95,11 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp destroying the data flow.
    * @param dataFlowId The ID of the data flow to destroy.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK if the data flow was successfully destroyed.
+   *  - CHRE_STATUS_NOT_FOUND if the data flow does not exist.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
    */
   uint32_t destroyDataFlow(Nanoapp *nanoapp, uint32_t dataFlowId);
 
@@ -97,7 +112,20 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param sinkPolicy The policy for the sink.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if this nanoapp will receive the
+   *    CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE event with a status indicating
+   *    whether the request was successful.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if sinkPolicy is NULL, if the new data
+   *    alert policy is invalid, or if the hub or endpoint ID are invalid.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the sink cannot be added to the
+   *    data flow because it cannot access the domain in which the data flow was
+   *    created or if the data flow is not active.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the source does not own the data
+   *    flow or if the sink does not have permission to access the data flow.
+   *  - CHRE_STATUS_NOT_FOUND if the data flow does not exist.
+   *  - CHRE_STATUS_RESOURCE_EXHAUSTED if the sink cannot be created due to
+   *    insufficient memory or resources.
    */
   uint32_t sourceAddSinkAsync(Nanoapp *nanoapp, uint64_t hubId,
                               uint64_t endpointId, uint32_t dataFlowId,
@@ -118,7 +146,25 @@ class DataFlowManager : public NonCopyable {
    * @param messagePermissions The permissions for the message.
    * @param freeCallback The callback to free the message.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successfully queued for processing.
+   *    The nanoapp will receive a CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE
+   *    event with a status indicating whether the sink was successfully created
+   *    and notified or an error status otherwise after getting confirmation
+   *    from the remote endpoint.
+   *  - CHRE_STATUS_ALREADY_EXISTS if a sink already exists on the data flow.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if sinkPolicy is NULL, if the new data
+   *    alert policy is invalid, if the hub or endpoint ID are invalid, or if
+   *    the constraints specified in chreMsgSend() are not met for message,
+   *    messageSize, and messageType.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the sink cannot be added to the
+   *    data flow because it cannot access the domain in which the data flow was
+   *    created or if the data flow is not active.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the source does not own the data
+   *    flow.
+   *  - CHRE_STATUS_NOT_FOUND if the data flow does not exist.
+   *  - CHRE_STATUS_RESOURCE_EXHAUSTED if the sink cannot be created due to
+   *    insufficient memory or resources.
    */
   uint32_t sourceAddSinkOverSessionAsync(
       Nanoapp *nanoapp, uint64_t hubId, uint64_t endpointId,
@@ -136,7 +182,15 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param sinkPolicy The policy for the sink.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful. The sink is configured
+   *    immediately.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if sinkPolicy is NULL, if the new data
+   *    alert policy is invalid, or if the hub or endpoint ID are invalid.
+   *  - CHRE_STATUS_NOT_FOUND if the data flow or the sink does not exist.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the source does not own the data
+   *    flow.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if data flow is not active.
    */
   uint32_t sourceConfigureSink(Nanoapp *nanoapp, uint64_t hubId,
                                uint64_t endpointId, uint32_t dataFlowId,
@@ -151,7 +205,15 @@ class DataFlowManager : public NonCopyable {
    * @param[out] data A pointer to the reserved data.
    * @param[out] reservedBytes The actual number of bytes reserved.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK on success.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if numBytes is not a multiple of the
+   *    element size for only a fixed-size data flow or if data or reservedBytes
+   *    is NULL.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow is not active.
+   *  - CHRE_STATUS_UNAVAILABLE if there is not enough available capacity.
    */
   uint32_t sourceReserve(Nanoapp *nanoapp, uint32_t dataFlowId,
                          uint32_t numBytes, void **data,
@@ -162,9 +224,18 @@ class DataFlowManager : public NonCopyable {
    *
    * @param nanoapp The nanoapp committing the space.
    * @param dataFlowId The ID of the data flow.
-   * @param numBytes The number of bytes to commit.
+   * @param numBytes The number of bytes to commit. Ignored for variable-sized
+   * elements.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if numBytes is not a multiple of the
+   *    element size for only a fixed-size data flow or if numBytes is greater
+   *    than the number of bytes reserved for writing.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if data flow is not active or if there
+   *    is no active reservation.
    */
   uint32_t sourceCommit(Nanoapp *nanoapp, uint32_t dataFlowId,
                         uint32_t numBytes);
@@ -176,7 +247,15 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param size The size to truncate to.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK on success.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if size is greater than the current size of
+   *    the reservation.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if there is no active reservation, if
+   *    the data flow is not active, or if the data flow does not have
+   *    variable-size elements.
    */
   uint32_t variableSourceTruncate(Nanoapp *nanoapp, uint32_t dataFlowId,
                                   uint32_t size);
@@ -191,7 +270,17 @@ class DataFlowManager : public NonCopyable {
    * @param allOrNothing Whether to push all or nothing.
    * @param[out] numberOfBytesPushed The number of bytes actually pushed.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK on success.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
+   *  - CHRE_STATUS_UNAVAILABLE if the data flow is full and allOrNothing is
+   *    true.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if there is an active reservation or if
+   *    the data flow is not active.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if numBytes is 0 or not a multiple of the
+   *    element size for only a fixed-size data flow, if data or
+   *    numberOfBytesPushed is NULL.
    */
   uint32_t sourcePush(Nanoapp *nanoapp, uint32_t dataFlowId, const void *data,
                       uint32_t numBytes, bool allOrNothing,
@@ -205,7 +294,12 @@ class DataFlowManager : public NonCopyable {
    * @param includeReserved Whether to include reserved space.
    * @param[out] size The size of the data flow.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK on success.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow is not active.
    */
   uint32_t sourceGetSize(Nanoapp *nanoapp, uint32_t dataFlowId,
                          bool includeReserved, uint32_t *size);
@@ -217,7 +311,12 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param[out] capacity The capacity of the data flow.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK on success.
+   *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+   *    nanoapp.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if capacity is NULL.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow is not active.
    */
   uint32_t sourceGetCapacity(Nanoapp *nanoapp, uint32_t dataFlowId,
                              uint32_t *capacity);
@@ -229,7 +328,12 @@ class DataFlowManager : public NonCopyable {
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the sink is enabled.
+   *  - CHRE_STATUS_ALREADY_EXISTS if this nanoapp is already a sink of the
+   *    data flow.
+   *  - CHRE_STATUS_NOT_FOUND if the source did not create a sink for this
+   *    nanoapp.
    */
   uint32_t sinkEnable(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId);
 
@@ -240,7 +344,10 @@ class DataFlowManager : public NonCopyable {
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the sink is disabled.
+   *  - CHRE_STATUS_NOT_FOUND if this nanoapp is not a sink of the data
+   *    flow.
    */
   uint32_t sinkDisable(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId);
 
@@ -251,7 +358,15 @@ class DataFlowManager : public NonCopyable {
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
    *
-   * @return one of chreStatus codes.
+   * @return The state of the sink, one of chreStatus.
+   *  - CHRE_STATUS_OK if the sink is enabled.
+   *  - CHRE_STATUS_ABORTED if the data flow has been destroyed.
+   *  - CHRE_STATUS_NOT_FOUND if this nanoapp is not an active sink of the
+   *    data flow.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position. This
+   *    status is purely informational. The data flow is still usable, but this
+   *    sink nanoapp's position has been moved forward. This status remains
+   *    until the sink reads data from the data flow.
    */
   uint32_t sinkGetState(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId);
 
@@ -265,7 +380,15 @@ class DataFlowManager : public NonCopyable {
    * @param[out] data A pointer to the data.
    * @param[out] numBytes The actual number of bytes peeked.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful, i.e. if numRequestedBytes
+   *    are available to consume.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if numRequestedBytes is not a multiple of
+   *    the element size.
+   *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+   *  - CHRE_STATUS_UNAVAILABLE if the available data in the data flow is less
+   *    than numRequestedBytes.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
   uint32_t sinkPeek(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId,
                     uint32_t numRequestedBytes, const void **data,
@@ -277,9 +400,15 @@ class DataFlowManager : public NonCopyable {
    * @param nanoapp The nanoapp releasing the data.
    * @param hubId The ID of the hub hosting the sink.
    * @param dataFlowId The ID of the data flow.
-   * @param numBytes The number of bytes to release.
+   * @param numBytes The number of bytes to release. Ignored for variable-sized
+   * elements.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful.
+   *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+   *  - CHRE_STATUS_INVALID_ARGUMENT for fixed-size elements if numBytes is not
+   *    a multiple of the element size.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
   uint32_t sinkRelease(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId,
                        uint32_t numBytes);
@@ -293,7 +422,17 @@ class DataFlowManager : public NonCopyable {
    * @param[out] data A pointer to the data.
    * @param[in,out] numBytes The number of bytes to pop.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if the popped number of bytes is not a
+   *    multiple of the element size for a fixed-size data flow, if data or
+   *    numBytes is NULL, or if the provided buffer is too small to hold the
+   *    next element in a variable-size data flow.
+   *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+   *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read or if
+   *    the flow contains fixed-size elements and numBytes exceeds the number of
+   *    available elements.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
   uint32_t sinkPop(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId,
                    void *data, uint32_t *numBytes);
@@ -306,7 +445,14 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param offset The offset to seek to.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful and the sink was
+   *    seeked to the specified offset.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if the offset is not a multiple of the
+   *    element size for a fixed-size data flow, or if the offset is greater
+   *    than the current size of the data flow.
+   *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
   uint32_t sinkSeek(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId,
                     uint32_t offset);
@@ -319,7 +465,11 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param[out] offset The offset.
    *
-   * @return one of chreStatus codes.
+   * @return one of chreStatus:
+   *  - CHRE_STATUS_OK if the request was successful and offset was populated.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if offset is NULL.
+   *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
   uint32_t sinkGetOffset(Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId,
                          uint32_t *offset);
@@ -332,7 +482,14 @@ class DataFlowManager : public NonCopyable {
    * @param dataFlowId The ID of the data flow.
    * @param[out] size The size of the head element.
    *
-   * @return one of chreStatus codes.
+   * @return One of chreStatus:
+   *  - CHRE_STATUS_OK on success.
+   *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+   *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read.
+   *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL.
+   *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow does not contain
+   *    variable-size elements.
+   *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
   uint32_t variableSinkGetHeadSize(Nanoapp *nanoapp, uint64_t hubId,
                                    uint32_t dataFlowId, uint32_t *size);
