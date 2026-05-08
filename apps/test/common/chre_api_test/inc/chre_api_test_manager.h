@@ -411,7 +411,7 @@ class ChreApiTestService final
   bool handleChreAsyncResult(const chreAsyncResult *event);
 
   /**
-   * Initializes the global gGeneralEventsMessage for a WiFi scan event.
+   * Initializes mGeneralEventsMessage for a WiFi scan event.
    *
    * @param event       The data received in the event.
    * @return            A reference to the initialized ChreWifiScanEvent proto.
@@ -540,6 +540,11 @@ class ChreApiTestService final
   uint32_t mEventTypeCount;
   uint32_t mEventExpectedCount;
   uint32_t mEventSentCount;
+
+  /**
+   * General events message.
+   */
+  chre_rpc_GeneralEventsMessage mGeneralEventsMessage;
 
   /**
    * Reference to the parent manager instance. This reference must remain

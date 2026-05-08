@@ -39,8 +39,6 @@ constexpr uint32_t kChreBleAdvertisementReportMaxCount = 10;
 constexpr uint32_t kChreWifiScanResultMaxCount = 10;
 constexpr uint32_t kChreAudioDataEventMaxSampleBufferSize = 200;
 
-chre_rpc_GeneralEventsMessage gGeneralEventsMessage;
-
 /**
  * Helper function to construct a CHRE BLE socket disconnection event
  * protobuf message with a successful status for a given socket ID.
@@ -117,11 +115,10 @@ void ChreApiTestService::sendFailureAndFinishCloseWriter<
         &writer) {
   CHRE_ASSERT(writer.has_value());
 
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = false;
-  sendFinishAndCloseWriter(writer, gGeneralEventsMessage);
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = false;
+  sendFinishAndCloseWriter(writer, mGeneralEventsMessage);
 }
-
 // Start ChreApiTestService RPC generated functions
 
 pw::Status ChreApiTestService::ChreBleGetCapabilities(
@@ -584,12 +581,12 @@ void ChreApiTestService::fillChreWifiScanResult(
 
 chre_rpc_ChreWifiScanEvent &ChreApiTestService::initChreWifiScanEventMessage(
     const chreWifiScanEvent *event) {
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = true;
-  gGeneralEventsMessage.which_data =
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = true;
+  mGeneralEventsMessage.which_data =
       chre_rpc_GeneralEventsMessage_chreWifiScanEvent_tag;
 
-  auto &protoEvent = gGeneralEventsMessage.data.chreWifiScanEvent;
+  auto &protoEvent = mGeneralEventsMessage.data.chreWifiScanEvent;
   protoEvent.totalNumResults = event->resultTotal;
   protoEvent.eventIndex = event->eventIndex;
   protoEvent.version = event->version;
@@ -618,7 +615,7 @@ bool ChreApiTestService::handleChreWifiScanEvent(
   if (totalResults == 0) {
     auto &protoEvent = initChreWifiScanEventMessage(event);
     protoEvent.results_count = 0;
-    sendPartialGeneralEventToHost(gGeneralEventsMessage);
+    sendPartialGeneralEventToHost(mGeneralEventsMessage);
   } else {
     while (resultsRemaining > 0) {
       auto &protoEvent = initChreWifiScanEventMessage(event);
@@ -632,7 +629,7 @@ bool ChreApiTestService::handleChreWifiScanEvent(
                                event->results[resultIdx++]);
       }
 
-      sendPartialGeneralEventToHost(gGeneralEventsMessage);
+      sendPartialGeneralEventToHost(mGeneralEventsMessage);
       resultsRemaining -= numResultsToSend;
     }
   }
@@ -643,25 +640,25 @@ bool ChreApiTestService::handleChreWifiScanEvent(
 bool ChreApiTestService::handleChreAudioDataEvent(
     const chreAudioDataEvent *data) {
   // send the metadata
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.data.chreAudioDataMetadata.version = data->version;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.reserved =
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.data.chreAudioDataMetadata.version = data->version;
+  mGeneralEventsMessage.data.chreAudioDataMetadata.reserved =
       0;  // Must be set to 0 always
-  gGeneralEventsMessage.data.chreAudioDataMetadata.handle = data->handle;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.timestamp = data->timestamp;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.sampleRate =
+  mGeneralEventsMessage.data.chreAudioDataMetadata.handle = data->handle;
+  mGeneralEventsMessage.data.chreAudioDataMetadata.timestamp = data->timestamp;
+  mGeneralEventsMessage.data.chreAudioDataMetadata.sampleRate =
       data->sampleRate;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.sampleCount =
+  mGeneralEventsMessage.data.chreAudioDataMetadata.sampleCount =
       data->sampleCount;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.format = data->format;
-  gGeneralEventsMessage.status = true;
-  gGeneralEventsMessage.which_data =
+  mGeneralEventsMessage.data.chreAudioDataMetadata.format = data->format;
+  mGeneralEventsMessage.status = true;
+  mGeneralEventsMessage.which_data =
       chre_rpc_GeneralEventsMessage_chreAudioDataMetadata_tag;
-  sendPartialGeneralEventToHost(gGeneralEventsMessage);
+  sendPartialGeneralEventToHost(mGeneralEventsMessage);
 
   // send the samples
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = false;
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = false;
 
   uint32_t totalSamples = data->sampleCount;
   uint32_t maxSamplesPerMessage =
@@ -675,35 +672,35 @@ bool ChreApiTestService::handleChreAudioDataEvent(
   uint32_t numSamplesToSend = MIN(maxSamplesPerMessage, totalSamples);
   uint32_t sampleIdx = 0;
   for (int id = 0; numSamplesToSend > 0; id++) {
-    gGeneralEventsMessage.data.chreAudioDataSamples.id =
+    mGeneralEventsMessage.data.chreAudioDataSamples.id =
         static_cast<uint32_t>(id);
 
     // assign data
     if (data->format == CHRE_AUDIO_DATA_FORMAT_8_BIT_U_LAW) {
-      gGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
+      mGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
           static_cast<pb_size_t>(numSamplesToSend);
-      std::memcpy(gGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
+      std::memcpy(mGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
                   &data->samplesULaw8[sampleIdx], numSamplesToSend);
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreAudioDataSamples_tag;
     } else if (data->format == CHRE_AUDIO_DATA_FORMAT_16_BIT_SIGNED_PCM) {
       // send double the bytes since each sample is 2B
-      gGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
+      mGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
           static_cast<pb_size_t>(numSamplesToSend * 2);
-      std::memcpy(gGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
+      std::memcpy(mGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
                   &data->samplesS16[sampleIdx], numSamplesToSend * 2);
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreAudioDataSamples_tag;
     } else {
       LOGE("Chre audio data event: format %" PRIu8 " unknown", data->format);
       return false;
     }
 
-    sendPartialGeneralEventToHost(gGeneralEventsMessage);
+    sendPartialGeneralEventToHost(mGeneralEventsMessage);
 
     sampleIdx += numSamplesToSend;
     if (samplesRemainingAfterSend > maxSamplesPerMessage) {
@@ -768,39 +765,39 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
   LOGD("Gather events Received matching event with type: %" PRIu16, eventType);
 
   bool messageSent = false;
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = false;
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = false;
   switch (eventType) {
     case CHRE_EVENT_SENSOR_ACCELEROMETER_DATA: {
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreSensorThreeAxisData_tag;
 
       const auto *data =
           static_cast<const struct chreSensorThreeAxisData *>(eventData);
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.baseTimestamp =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.baseTimestamp =
           data->header.baseTimestamp;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.sensorHandle =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.sensorHandle =
           data->header.sensorHandle;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.readingCount =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.readingCount =
           data->header.readingCount;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.accuracy =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.accuracy =
           data->header.accuracy;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.reserved =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.reserved =
           data->header.reserved;
 
       uint32_t numReadings =
           MIN(data->header.readingCount, kThreeAxisDataReadingsMaxCount);
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.readings_count =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.readings_count =
           static_cast<pb_size_t>(numReadings);
       for (uint32_t i = 0; i < numReadings; ++i) {
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i]
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i]
             .timestampDelta = data->readings[i].timestampDelta;
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].x =
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].x =
             data->readings[i].x;
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].y =
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].y =
             data->readings[i].y;
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].z =
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].z =
             data->readings[i].z;
       }
       break;
@@ -808,109 +805,109 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
     case CHRE_EVENT_SENSOR_SAMPLING_CHANGE: {
       const auto *data =
           static_cast<const struct chreSensorSamplingStatusEvent *>(eventData);
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.sensorHandle =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.sensorHandle =
           data->sensorHandle;
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.interval =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.interval =
           data->status.interval;
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.latency =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.latency =
           data->status.latency;
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.enabled =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.enabled =
           data->status.enabled;
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreSensorSamplingStatusEvent_tag;
       break;
     }
     case CHRE_EVENT_HOST_ENDPOINT_NOTIFICATION: {
       const auto *data =
           static_cast<const struct chreHostEndpointNotification *>(eventData);
-      gGeneralEventsMessage.data.chreHostEndpointNotification.hostEndpointId =
+      mGeneralEventsMessage.data.chreHostEndpointNotification.hostEndpointId =
           data->hostEndpointId;
-      gGeneralEventsMessage.data.chreHostEndpointNotification.notificationType =
+      mGeneralEventsMessage.data.chreHostEndpointNotification.notificationType =
           data->notificationType;
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreHostEndpointNotification_tag;
       break;
     }
     case CHRE_EVENT_BLE_ADVERTISEMENT: {
       const auto *data =
           static_cast<const struct chreBleAdvertisementEvent *>(eventData);
-      gGeneralEventsMessage.data.chreBleAdvertisementEvent.reserved =
+      mGeneralEventsMessage.data.chreBleAdvertisementEvent.reserved =
           data->reserved;
 
       uint32_t numReports =
           MIN(kChreBleAdvertisementReportMaxCount, data->numReports);
-      gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports_count =
+      mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports_count =
           static_cast<pb_size_t>(numReports);
       for (uint32_t i = 0; i < numReports; ++i) {
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .timestamp = data->reports[i].timestamp;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .eventTypeAndDataStatus = data->reports[i].eventTypeAndDataStatus;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .addressType = data->reports[i].addressType;
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .address.size = CHRE_BLE_ADDRESS_LEN;
         std::memcpy(
-            gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+            mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
                 .address.bytes,
             data->reports[i].address, CHRE_BLE_ADDRESS_LEN);
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .primaryPhy = data->reports[i].primaryPhy;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .secondaryPhy = data->reports[i].secondaryPhy;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .advertisingSid = data->reports[i].advertisingSid;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .txPower = data->reports[i].txPower;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .periodicAdvertisingInterval =
             data->reports[i].periodicAdvertisingInterval;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i].rssi =
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i].rssi =
             data->reports[i].rssi;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .directAddressType = data->reports[i].directAddressType;
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .directAddress.size = CHRE_BLE_ADDRESS_LEN;
         std::memcpy(
-            gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+            mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
                 .directAddress.bytes,
             data->reports[i].directAddress, CHRE_BLE_ADDRESS_LEN);
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .data.size = data->reports[i].dataLength;
         std::memcpy(
-            gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+            mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
                 .data.bytes,
             data->reports[i].data, data->reports[i].dataLength);
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .reserved = data->reports[i].reserved;
       }
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreBleAdvertisementEvent_tag;
       break;
     }
     case CHRE_EVENT_AUDIO_SAMPLING_CHANGE: {
       const auto *data =
           static_cast<const struct chreAudioSourceStatusEvent *>(eventData);
-      gGeneralEventsMessage.data.chreAudioSourceStatusEvent.handle =
+      mGeneralEventsMessage.data.chreAudioSourceStatusEvent.handle =
           data->handle;
-      gGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.enabled =
+      mGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.enabled =
           data->status.enabled;
-      gGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.suspended =
+      mGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.suspended =
           data->status.suspended;
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreAudioSourceStatusEvent_tag;
       break;
     }
@@ -947,27 +944,27 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
     return;
   }
 
-  if (!gGeneralEventsMessage.status) {
+  if (!mGeneralEventsMessage.status) {
     LOGW("GatherEvents: unable to create message for event with type: %" PRIu16,
          eventType);
     return;
   }
 
-  sendGeneralEventToHost(gGeneralEventsMessage);
+  sendGeneralEventToHost(mGeneralEventsMessage);
 }
 
 bool ChreApiTestService::handleChreAsyncResult(const chreAsyncResult *event) {
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = true;
-  gGeneralEventsMessage.which_data =
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = true;
+  mGeneralEventsMessage.which_data =
       chre_rpc_GeneralEventsMessage_chreAsyncResult_tag;
-  gGeneralEventsMessage.data.chreAsyncResult.requestType = event->requestType;
-  gGeneralEventsMessage.data.chreAsyncResult.success = event->success;
-  gGeneralEventsMessage.data.chreAsyncResult.errorCode = event->errorCode;
-  gGeneralEventsMessage.data.chreAsyncResult.reserved = event->reserved;
-  gGeneralEventsMessage.data.chreAsyncResult.cookie =
+  mGeneralEventsMessage.data.chreAsyncResult.requestType = event->requestType;
+  mGeneralEventsMessage.data.chreAsyncResult.success = event->success;
+  mGeneralEventsMessage.data.chreAsyncResult.errorCode = event->errorCode;
+  mGeneralEventsMessage.data.chreAsyncResult.reserved = event->reserved;
+  mGeneralEventsMessage.data.chreAsyncResult.cookie =
       reinterpret_cast<uintptr_t>(event->cookie);
-  return sendGeneralEventToHost(gGeneralEventsMessage);
+  return sendGeneralEventToHost(mGeneralEventsMessage);
 }
 
 void ChreApiTestService::handleTimerEvent(const void *cookie) {
