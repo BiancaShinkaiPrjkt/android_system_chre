@@ -679,6 +679,13 @@ class SensorRequestManager : public NonCopyable {
   void dispatchNextSensorRequest(Sensor &sensor, uint32_t sensorHandle);
 
   /**
+   * Sets the timeout timer for an in-flight asynchronous configure request.
+   *
+   * @param sensorHandle The handle of the sensor.
+   */
+  void setConfigureTimeoutTimer(uint32_t sensorHandle);
+
+  /**
    * Posts a CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE event to a nanoapp.
    *
    * @param sensorHandle The handle of the sensor.

@@ -172,6 +172,11 @@ class Sensor : public PlatformSensor {
   void cancelPendingFlushRequestTimer();
 
   /**
+   * Cancels the pending timeout timer associated with a configure request.
+   */
+  void cancelPendingConfigureRequestTimer();
+
+  /**
    * Sets the timer handle used to time out an active flush request for this
    * sensor.
    *
@@ -179,6 +184,16 @@ class Sensor : public PlatformSensor {
    */
   void setFlushRequestTimerHandle(TimerHandle handle) {
     mFlushRequestTimerHandle = handle;
+  }
+
+  /**
+   * Sets the timer handle used to time out an active configure request for this
+   * sensor.
+   *
+   * @param handle Timer handle for the current configure request.
+   */
+  void setConfigureRequestTimerHandle(TimerHandle handle) {
+    mConfigureRequestTimerHandle = handle;
   }
 
   /**
@@ -377,6 +392,9 @@ class Sensor : public PlatformSensor {
 
   //! The timeout timer handle for the current flush request.
   TimerHandle mFlushRequestTimerHandle = CHRE_TIMER_INVALID;
+
+  //! The timeout timer handle for the current configure request.
+  TimerHandle mConfigureRequestTimerHandle = CHRE_TIMER_INVALID;
 
   //! True if a flush request is pending for this sensor.
   AtomicBool mFlushRequestPending;

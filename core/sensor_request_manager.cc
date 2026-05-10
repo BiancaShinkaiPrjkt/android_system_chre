@@ -274,6 +274,8 @@ void SensorRequestManager::dispatchNextSensorRequest(Sensor &sensor,
                                      nanoappInstanceId,
                                      sensor.getTargetGroupMask());
         }
+      } else {
+        setConfigureTimeoutTimer(sensorHandle);
       }
     }
     if (!sensor.isRequestInFlight()) {
@@ -682,6 +684,7 @@ void SensorRequestManager::handleSensorConfigureAsyncEventSync(
     LOGE("No pending async configure request for sensor handle %" PRIu32,
          sensorHandle);
   } else {
+    sensor.cancelPendingConfigureRequestTimer();
     uint16_t nanoappInstanceId = inFlightReq->request.getInstanceId();
     const SensorRequest &oldMaxRequest =
         inFlightReq->prevSensorMaximalRequest.value();
@@ -712,6 +715,26 @@ void SensorRequestManager::handleSensorConfigureAsyncEventSync(
   }
 
   dispatchNextSensorRequest(sensor, sensorHandle);
+}
+
+void SensorRequestManager::setConfigureTimeoutTimer(uint32_t sensorHandle) {
+  if (sensorHandle < mSensors.size()) {
+    Sensor &sensor = mSensors[sensorHandle];
+    auto callback = [](uint16_t /*type*/, void *data, void * /*extraData*/) {
+      LOGE("Configure request timed out");
+      NestedDataPtr<uint32_t> cbSensorHandle(data);
+      EventLoopManagerSingleton::get()
+          ->getSensorRequestManager()
+          .handleSensorConfigureAsyncEventSync(cbSensorHandle,
+                                               CHRE_ERROR_TIMEOUT);
+    };
+
+    sensor.setConfigureRequestTimerHandle(
+        EventLoopManagerSingleton::get()->setDelayedCallback(
+            SystemCallbackType::SensorConfigureTimeout,
+            NestedDataPtr<uint32_t>(sensorHandle), callback,
+            Nanoseconds(CHRE_SENSOR_CONFIGURE_COMPLETE_TIMEOUT_NS)));
+  }
 }
 
 void SensorRequestManager::handleSensorConfigureAsyncEvent(
@@ -999,22 +1022,23 @@ bool SensorRequestManager::configureSensorAsync(
                                  sensor.getTargetGroupMask());
     }
   } else {
-    // TODO(b/435245131): Implement a timeout mechanism for async configure
-    // requests to prevent the sensor from being wedged permanently if the
-    // platform drops the response.
     success = sensor.addSensorRequest(request, cookie);
     if (!success) {
       LOG_OOM();
     } else if (!sensor.isRequestInFlight()) {
       success = setSensorRequest(nanoapp, sensorHandle, request,
                                  /* isAsyncRequest= */ true);
-      if (success && !sensor.isRequestInFlight()) {
-        // This means that our request was no-op. Send the configure complete
-        // event to the nanoapp immediately.
-        sensor.popNextPendingRequest();
-        postConfigureCompleteEvent(sensorHandle, CHRE_ERROR_NONE, cookie,
-                                   nanoappInstanceId,
-                                   sensor.getTargetGroupMask());
+      if (success) {
+        if (!sensor.isRequestInFlight()) {
+          // This means that our request was no-op. Send the configure complete
+          // event to the nanoapp immediately.
+          sensor.popNextPendingRequest();
+          postConfigureCompleteEvent(sensorHandle, CHRE_ERROR_NONE, cookie,
+                                     nanoappInstanceId,
+                                     sensor.getTargetGroupMask());
+        } else {
+          setConfigureTimeoutTimer(sensorHandle);
+        }
       }
     }
   }

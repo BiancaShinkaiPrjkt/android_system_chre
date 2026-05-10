@@ -38,6 +38,9 @@ void Sensor::moveFrom(Sensor &other) {
   mFlushRequestTimerHandle = other.mFlushRequestTimerHandle;
   other.mFlushRequestTimerHandle = CHRE_TIMER_INVALID;
 
+  mConfigureRequestTimerHandle = other.mConfigureRequestTimerHandle;
+  other.mConfigureRequestTimerHandle = CHRE_TIMER_INVALID;
+
   mFlushRequestPending = other.mFlushRequestPending.exchange(false);
 
   mLastEvent = other.mLastEvent;
@@ -104,6 +107,14 @@ void Sensor::cancelPendingFlushRequestTimer() {
     EventLoopManagerSingleton::get()->cancelDelayedCallback(
         mFlushRequestTimerHandle);
     mFlushRequestTimerHandle = CHRE_TIMER_INVALID;
+  }
+}
+
+void Sensor::cancelPendingConfigureRequestTimer() {
+  if (mConfigureRequestTimerHandle != CHRE_TIMER_INVALID) {
+    EventLoopManagerSingleton::get()->cancelDelayedCallback(
+        mConfigureRequestTimerHandle);
+    mConfigureRequestTimerHandle = CHRE_TIMER_INVALID;
   }
 }
 
