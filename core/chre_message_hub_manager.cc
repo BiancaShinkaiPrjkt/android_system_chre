@@ -329,14 +329,18 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
     // guarantees about when the callback is invoked.
     LOGE("Mixing null and non-null message and free callback is not allowed");
   } else {
-    pw::UniquePtr<std::byte[]> messageData =
-        mAllocator.MakeUniqueArrayWithCallback(
-            reinterpret_cast<std::byte *>(message), messageSize,
-            MessageFreeCallbackData{.freeCallback = freeCallback,
-                                    .nanoappId = fromEndpointId});
-    if (messageData == nullptr) {
-      LOG_OOM();
-    } else {
+    pw::UniquePtr<std::byte[]> messageData = nullptr;
+    if (message != nullptr) {
+      messageData = mAllocator.MakeUniqueArrayWithCallback(
+          reinterpret_cast<std::byte *>(message), messageSize,
+          MessageFreeCallbackData{.freeCallback = freeCallback,
+                                  .nanoappId = fromEndpointId});
+      if (messageData == nullptr) {
+        LOG_OOM();
+      }
+    }
+
+    if (message == nullptr || messageData != nullptr) {
       success = mChreMessageHub.sendMessage(std::move(messageData), messageType,
                                             messagePermissions, sessionId,
                                             fromEndpointId);
