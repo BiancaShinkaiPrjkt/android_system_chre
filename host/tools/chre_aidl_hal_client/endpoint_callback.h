@@ -17,6 +17,12 @@
 #ifndef ANDROID_CHRE_AIDL_HAL_CLIENT_SESSION_BASED_MESSAGING_H
 #define ANDROID_CHRE_AIDL_HAL_CLIENT_SESSION_BASED_MESSAGING_H
 
+#include <condition_variable>
+#include <future>
+#include <map>
+#include <mutex>
+#include <queue>
+#include <unordered_set>
 #include <vector>
 
 #include <aidl/android/hardware/contexthub/BnContextHubCallback.h>
@@ -27,6 +33,7 @@
 #include <aidl/android/hardware/contexthub/IContextHubCallback.h>
 #include <aidl/android/hardware/contexthub/NanoappBinary.h>
 #include <android/binder_process.h>
+#include "synchronized_queue.h"
 
 namespace android::chre::chre_aidl_hal_client {
 
@@ -80,7 +87,6 @@ class EndpointCallback : public BnEndpointCallback {
 
   ScopedAStatus onMessageDeliveryStatusReceived(
       int32_t in_sessionId, const MessageDeliveryStatus &in_msgStatus) override;
-
   ScopedAStatus onEndpointSessionOpenRequest(
       int32_t in_sessionId, const EndpointId &in_destination,
       const EndpointId &in_initiator,
@@ -97,6 +103,98 @@ class EndpointCallback : public BnEndpointCallback {
   ScopedAStatus onDataFlowOffloadEndpointUnregistered(
       const DataFlowId &in_dataFlowId, const EndpointId &in_endpointId,
       const std::vector<EndpointId> &in_destinationIds) override;
+
+  /**
+   * @brief Checks if a session exists for the given host and nanoapp.
+   */
+  int32_t getSessionId(uint16_t hostId, uint64_t appId) const {
+    auto it = mSessions.find({hostId, appId});
+    return (it != mSessions.end()) ? it->second : -1;
+  }
+
+  /**
+   * @brief Adds a session to the tracking map.
+   */
+  void addSession(uint16_t hostId, uint64_t appId, int32_t sessionId) {
+    mSessions[{hostId, appId}] = sessionId;
+  }
+
+  /**
+   * @brief Removes a session from the tracking map.
+   */
+  void removeSession(int32_t sessionId) {
+    for (auto it = mSessions.begin(); it != mSessions.end(); ++it) {
+      if (it->second == sessionId) {
+        mSessions.erase(it);
+        break;
+      }
+    }
+  }
+
+  /**
+   * @brief Checks if an endpoint is registered on this hub.
+   */
+  bool isEndpointRegistered(uint16_t endpointId) const {
+    return mRegisteredEndpoints.contains(endpointId);
+  }
+
+  /**
+   * @brief Marks an endpoint as registered.
+   */
+  void markEndpointRegistered(uint16_t endpointId) {
+    mRegisteredEndpoints.insert(endpointId);
+  }
+
+  /**
+   * @brief Unmarks an endpoint as registered.
+   */
+  void unmarkEndpointRegistered(uint16_t endpointId) {
+    mRegisteredEndpoints.erase(endpointId);
+  }
+
+  /**
+   * @brief Prepares the callback to track a new session request.
+   *
+   * WARNING: Clients MUST call this method immediately before invoking
+   * IEndpointCommunication::openEndpointSession() to clear any stale state.
+   */
+  void resetSessionOpenPromise() {
+    mSessionOpenPromise = std::promise<int32_t>{};
+  }
+
+  /**
+   * @brief Retrieves the future containing the newly established Session ID.
+   *
+   * @return A std::future that will yield the assigned Session ID once the
+   * HAL successfully opens the session.
+   */
+  std::future<int32_t> getSessionOpenFuture() {
+    return mSessionOpenPromise.get_future();
+  }
+
+  /**
+   * @brief Retrieves an inbound message from the synchronized queue.
+   *
+   * Blocks the calling thread until a message is received from the HAL or
+   * the timeout expires.
+   *
+   * @param message Out parameter to store the received message.
+   * @param timeout The maximum time to wait for a message.
+   * @return true if a message was successfully retrieved, false on timeout.
+   */
+  bool popMessage(Message &message, std::chrono::milliseconds timeout) {
+    return mMessageQueue.pop(message, timeout);
+  }
+
+ private:
+  std::promise<int32_t> mSessionOpenPromise;
+  SynchronizedQueue<Message> mMessageQueue;
+
+  // Map from {HostEndpointId, NanoappId} to SessionId
+  std::map<std::pair<uint16_t, uint64_t>, int32_t> mSessions;
+
+  // Set of registered HostEndpointIds on this hub
+  std::unordered_set<uint16_t> mRegisteredEndpoints;
 };
 
 class EndpointHelper {

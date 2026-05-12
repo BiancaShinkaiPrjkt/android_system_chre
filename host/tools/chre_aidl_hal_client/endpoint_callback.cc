@@ -34,6 +34,20 @@ ScopedAStatus EndpointCallback::onEndpointStopped(
             << in_endpointIds.size() << " endpoints. Reason: "
             << aidl::android::hardware::contexthub::toString(in_reason)
             << std::endl;
+
+  for (const auto &endpointId : in_endpointIds) {
+    for (auto it = mSessions.begin(); it != mSessions.end();) {
+      if (it->first.second == static_cast<uint64_t>(endpointId.id)) {
+        std::cout << "  Cleaning up session " << it->second
+                  << " for stopped endpoint 0x" << std::hex << endpointId.id
+                  << std::dec << std::endl;
+        it = mSessions.erase(it);
+      } else {
+        ++it;
+      }
+    }
+  }
+
   return ScopedAStatus::ok();
 }
 
@@ -41,6 +55,9 @@ ScopedAStatus EndpointCallback::onMessageReceived(int32_t in_sessionId,
                                                   const Message &in_msg) {
   std::cout << "EndpointCallback::onMessageReceived called for session "
             << in_sessionId << " seqNum=" << in_msg.sequenceNumber << std::endl;
+
+  mMessageQueue.push(in_msg);
+
   return ScopedAStatus::ok();
 }
 
@@ -68,6 +85,9 @@ ScopedAStatus EndpointCallback::onEndpointSessionOpenRequest(
     std::cout << " with service descriptor: " << in_serviceDescriptor.value();
   }
   std::cout << std::endl;
+  std::cout << "WARNING: chre_aidl_hal_client does not support "
+               "remote-initiated sessions. "
+            << "This request will be ignored." << std::endl;
   return ScopedAStatus::ok();
 }
 
@@ -77,6 +97,7 @@ ScopedAStatus EndpointCallback::onCloseEndpointSession(int32_t in_sessionId,
             << in_sessionId << ". Reason: "
             << aidl::android::hardware::contexthub::toString(in_reason)
             << std::endl;  // Use toString for enum
+  removeSession(in_sessionId);
   return ScopedAStatus::ok();
 }
 
@@ -85,6 +106,7 @@ ScopedAStatus EndpointCallback::onEndpointSessionOpenComplete(
   std::cout
       << "EndpointCallback::onEndpointSessionOpenComplete called for session "
       << in_sessionId << std::endl;
+  mSessionOpenPromise.set_value(in_sessionId);
   return ScopedAStatus::ok();
 }
 

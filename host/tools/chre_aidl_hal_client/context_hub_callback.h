@@ -23,8 +23,10 @@
 #include <future>
 #include <mutex>
 #include <queue>
+#include <unordered_set>
 
 #include "nanoapp_helper.h"
+#include "synchronized_queue.h"
 
 namespace android::chre::chre_aidl_hal_client {
 
@@ -119,6 +121,27 @@ class ContextHubCallback final : public BnContextHubCallback {
   ScopedAStatus getName(std::string *out_name) override;
 
   /**
+   * @brief Checks if a host endpoint is already connected.
+   */
+  bool isEndpointConnected(uint16_t hostEndpointId) const {
+    return mConnectedEndpoints.contains(hostEndpointId);
+  }
+
+  /**
+   * @brief Marks a host endpoint as connected.
+   */
+  void markEndpointConnected(uint16_t hostEndpointId) {
+    mConnectedEndpoints.insert(hostEndpointId);
+  }
+
+  /**
+   * @brief Marks a host endpoint as disconnected.
+   */
+  void markEndpointDisconnected(uint16_t hostEndpointId) {
+    mConnectedEndpoints.erase(hostEndpointId);
+  }
+
+  /**
    * Resets the internal promise, allowing the main thread to wait for the next
    * callback.
    */
@@ -134,7 +157,9 @@ class ContextHubCallback final : public BnContextHubCallback {
    * @return true if a message was retrieved, false on timeout.
    */
   bool popMessage(ContextHubMessage &message,
-                  std::chrono::milliseconds timeout);
+                  std::chrono::milliseconds timeout) {
+    return mMessageQueue.pop(message, timeout);
+  }
 
   /**
    * A promise used to signal the main thread when a callback is received.
@@ -157,10 +182,9 @@ class ContextHubCallback final : public BnContextHubCallback {
  private:
   std::array<uint8_t, 16> mUuid;
 
-  std::queue<ContextHubMessage> mMessageQueue;
-  mutable std::mutex mQueueMutex;
-  std::condition_variable mQueueCv;
-  static constexpr size_t kMaxQueueSize = 100;
+  SynchronizedQueue<ContextHubMessage> mMessageQueue;
+
+  std::unordered_set<uint16_t> mConnectedEndpoints;
 };
 }  // namespace android::chre::chre_aidl_hal_client
 
