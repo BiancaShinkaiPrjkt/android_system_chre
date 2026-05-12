@@ -1278,6 +1278,88 @@ TEST_F(QueueTest, VariableDataConsumerReleaseWithoutPeek) {
   EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
 }
 
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountEmpty) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), 0);
+}
+
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountMultiple) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  std::vector<std::byte> data1 = {std::byte(1), std::byte(2)};
+  std::vector<std::byte> data2 = {std::byte(3), std::byte(4), std::byte(5)};
+  std::vector<std::byte> data3 = {std::byte(6)};
+
+  EXPECT_EQ(mVarDataProducer->push(data1), pw::OkStatus());
+  EXPECT_EQ(mVarDataProducer->push(data2), pw::OkStatus());
+  EXPECT_EQ(mVarDataProducer->push(data3), pw::OkStatus());
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), 3);
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(2), 2);
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(5), 3);
+}
+
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountWithPeek) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  std::vector<std::byte> data1 = {std::byte(1), std::byte(2)};
+  std::vector<std::byte> data2 = {std::byte(3), std::byte(4), std::byte(5)};
+
+  EXPECT_EQ(mVarDataProducer->push(data1), pw::OkStatus());
+  EXPECT_EQ(mVarDataProducer->push(data2), pw::OkStatus());
+
+  // Peek the first element.
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getHeadSize(), 2);
+  auto peeked = mVarDataConsumers[0].peek();
+  ASSERT_EQ(peeked.status(), pw::OkStatus());
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), 2);
+}
+
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountWithHeaderLoaded) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  std::vector<std::byte> data1 = {std::byte(1), std::byte(2)};
+  std::vector<std::byte> data2 = {std::byte(3), std::byte(4), std::byte(5)};
+
+  EXPECT_EQ(mVarDataProducer->push(data1), pw::OkStatus());
+  EXPECT_EQ(mVarDataProducer->push(data2), pw::OkStatus());
+
+  // Load the header of the first element (calls getHeadSize() which loads
+  // mCurrentHdr).
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getHeadSize(), 2);
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), 2);
+}
+
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountWithPop) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  std::vector<std::byte> data1 = {std::byte(1), std::byte(2)};
+  std::vector<std::byte> data2 = {std::byte(3), std::byte(4), std::byte(5)};
+
+  EXPECT_EQ(mVarDataProducer->push(data1), pw::OkStatus());
+  EXPECT_EQ(mVarDataProducer->push(data2), pw::OkStatus());
+
+  // Pop the first element.
+  std::vector<std::byte> popped(8);
+  pw::ByteSpan poppedSpan(popped);
+  EXPECT_EQ(mVarDataConsumers[0].pop(poppedSpan), pw::OkStatus());
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), 1);
+}
+
 TEST_F(QueueTest, VariableDataPushPopIncreasingSize) {
   std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};

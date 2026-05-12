@@ -916,6 +916,20 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   }
 
   /**
+   * Returns the number of elements available to read, up to an optional
+   * ceiling.
+   *
+   * This method is read-only and does not affect the state of the consumer,
+   * except that it may trigger state recovery (via checkStateInternal()) if
+   * the producer has flagged the consumer (e.g., overwrite).
+   *
+   * @param ceiling An optional maximum count of elements to return.
+   * @return The number of readable elements on success, or an error status.
+   */
+  pw::Result<size_t> getReadableCount(
+      std::optional<size_t> ceiling = std::nullopt);
+
+  /**
    * @return The next contiguous span of the head element on success, otherwise:
    * - pw::Status::Unavailable() if there are no elements available to read
    * - see checkState() for other possible errors
@@ -1004,6 +1018,23 @@ class VariableDataConsumer : protected internal::ConsumerBase {
 
   /** Implementation of release() without public API guards. */
   pw::Status resyncInternal(size_t offset);
+
+  /**
+   * Advances over the data of a variable-size element.
+   *
+   * @param hdr The element header.
+   * @param [in/out] headBlock The head block.
+   * @param [in/out] blockIndex The index within the head block.
+   * @param [in/out] absIndex The absolute index.
+   * @param [in/out] correction The correction to the absolute index.
+   * @param [in/out] count A byte counter incremented by the size of the
+   * element.
+   * @return pw::OkStatus() on success.
+   */
+  pw::Status skipElementData(const internal::VariableElementHeader &hdr,
+                             BlockHeaderData &simulatedHeadBlock,
+                             uint32_t &blockIndex, uint32_t &absIndex,
+                             uint32_t &correction, size_t &count);
 
   /**
    * Specialized overwrite fast-forwarding for variable-data queues.

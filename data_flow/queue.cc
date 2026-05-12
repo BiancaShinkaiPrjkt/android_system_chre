@@ -1628,45 +1628,55 @@ pw::Status ConsumerBase::checkAvailable(size_t count) {
   return pw::OkStatus();
 }
 
-pw::Result<size_t> ConsumerBase::advanceReadIndex(
-    size_t count, std::optional<pw::ByteSpan> buf, bool stopOnNextBlock) {
-  auto readIndex = ::chre::AtomicUint32Ref(mDesc->readIndex).load();
-  uint32_t blockIndex = (readIndex + mDesc->indexCorrection) % kBlockCapacity;
-  auto correction = mDesc->indexCorrection;
-  updateBlockHeaderData(mHeadBlock, blockIndex, /*advanceOverReadIndex=*/0);
-  // Loop through the contiguous regions, copying out data and tracking index
-  // corrections as the read index moves between blocks.
-  uint32_t totalAdvance = 0;
+pw::Result<size_t> ConsumerBase::simulatedAdvance(
+    BlockHeaderData &simulatedHeadBlock, uint32_t &blockIndex,
+    uint32_t &correction, uint32_t absIndex, size_t count,
+    std::optional<pw::ByteSpan> buf, bool stopOnNextBlock) {
+  size_t totalAdvance = 0;
   while (totalAdvance < count) {
     uint32_t advance = count - totalAdvance;
     const auto *dataPtr =
-        blockData(mHeadBlock.header, kDataOffset) + blockIndex;
-    bool toNextBlock =
-        advanceContiguous(mHeadBlock.baseIndex, mHeadBlock.skipIndex,
-                          kBlockCapacity, blockIndex, advance);
+        blockData(simulatedHeadBlock.header, kDataOffset) + blockIndex;
+    bool toNextBlock = advanceContiguous(simulatedHeadBlock.baseIndex,
+                                         simulatedHeadBlock.skipIndex,
+                                         kBlockCapacity, blockIndex, advance);
     if (buf) {
       std::memcpy(buf->data(), dataPtr, advance);
-      buf = buf->subspan(advance);
+      *buf = buf->subspan(advance);
     }
     totalAdvance += advance;
     if (toNextBlock) {
-      PW_TRY_ASSIGN(auto *nextBlock,
-                    blockFromOffset("ConsumerBase::advanceReadIndex",
-                                    "nextBlock", mHeadBlock.nextBlockOffset));
-      mHeadBlock = loadBlockHeader(*nextBlock);
-      correction = getIndexCorrection(readIndex + totalAdvance,
-                                      mHeadBlock.baseIndex, kBlockCapacity);
-      blockIndex = mHeadBlock.baseIndex;
+      PW_TRY_ASSIGN(
+          auto *nextBlock,
+          blockFromOffset("ConsumerBase::simulatedAdvance", "nextBlock",
+                          simulatedHeadBlock.nextBlockOffset));
+      simulatedHeadBlock = loadBlockHeader(*nextBlock);
+      correction =
+          getIndexCorrection(absIndex + totalAdvance,
+                             simulatedHeadBlock.baseIndex, kBlockCapacity);
+      blockIndex = simulatedHeadBlock.baseIndex;
       if (stopOnNextBlock) {
         break;
       }
     } else {
-      mHeadBlock.readInBlock += advance;
+      simulatedHeadBlock.readInBlock += advance;
     }
   }
-  ::chre::AtomicUint32Ref(mDesc->readIndex).store(readIndex + totalAdvance);
-  mDesc->indexCorrection = correction;
   return totalAdvance;
+}
+
+pw::Result<size_t> ConsumerBase::advanceReadIndex(
+    size_t count, std::optional<pw::ByteSpan> buf, bool stopOnNextBlock) {
+  auto readIndex = ::chre::AtomicUint32Ref(mDesc->readIndex).load();
+  uint32_t blockIndex = (readIndex + mDesc->indexCorrection) % kBlockCapacity;
+  uint32_t correction = static_cast<uint32_t>(mDesc->indexCorrection);
+  updateBlockHeaderData(mHeadBlock, blockIndex, /*advanceOverReadIndex=*/0);
+  PW_TRY_ASSIGN(auto advanced,
+                simulatedAdvance(mHeadBlock, blockIndex, correction, readIndex,
+                                 count, buf, stopOnNextBlock));
+  ::chre::AtomicUint32Ref(mDesc->readIndex).store(readIndex + advanced);
+  mDesc->indexCorrection = static_cast<int32_t>(correction);
+  return advanced;
 }
 
 void ConsumerBase::maybeNotifyOnRead() {
@@ -2270,6 +2280,62 @@ pw::Result<pw::ConstByteSpan> VariableDataConsumer::peek() {
   return Base::peek(mCurrentHdr->sizeBytes - peeked);
 }
 
+pw::Result<size_t> VariableDataConsumer::getReadableCount(
+    std::optional<size_t> ceiling) {
+  size_t limit =
+      ceiling.value_or(capacity() / sizeof(internal::VariableElementHeader));
+  if (limit == 0) {
+    return 0;
+  }
+  ScopedEpochUpdate epochUpdate(*this);
+  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  PW_TRY(checkStateInternal());
+  PW_TRY(updateAvailable());
+  size_t count = 0;
+  size_t bytesRead = 0;
+
+  // Initialize simulated state.
+  auto simulatedHeadBlock = mHeadBlock;
+  uint32_t correction = static_cast<uint32_t>(mDesc->indexCorrection);
+  uint32_t absIndex = mDesc->readIndex;
+  uint32_t blockIndex = (absIndex + correction) % kBlockCapacity;
+  updateBlockHeaderData(simulatedHeadBlock, blockIndex,
+                        /*advanceOverReadIndex=*/0);
+
+  // Handle the head element if its size has been read or it is being peeked.
+  if (mCurrentHdr) {
+    if (++count == limit) {
+      return count;
+    }
+    PW_TRY(skipElementData(*mCurrentHdr, simulatedHeadBlock, blockIndex,
+                           absIndex, correction, bytesRead));
+  }
+
+  // Iterate through each element until we run out of available data or hit the
+  // ceiling.
+  while (bytesRead < mAvailable) {
+    PW_ASSERT(bytesRead + sizeof(internal::VariableElementHeader) <=
+              mAvailable);
+    if (++count == limit) {
+      return count;
+    }
+    internal::VariableElementHeader hdr;
+    PW_TRY_ASSIGN(auto advancedHdr,
+                  simulatedAdvance(simulatedHeadBlock, blockIndex, correction,
+                                   absIndex, sizeof(hdr),
+                                   pw::as_writable_bytes(pw::span(&hdr, 1))));
+    if (advancedHdr != sizeof(hdr)) {
+      PW_TRY(checkStateInternal());
+      PW_ASSERT(advancedHdr == sizeof(hdr));
+    }
+    absIndex += sizeof(hdr);
+    bytesRead += sizeof(hdr);
+    PW_TRY(skipElementData(hdr, simulatedHeadBlock, blockIndex, absIndex,
+                           correction, bytesRead));
+  }
+  return count;
+}
+
 pw::Status VariableDataConsumer::releaseNoNotify() {
   PW_TRY(maybeLoadCurrHeader());
   // Get the total size including alignment adjustment.
@@ -2333,6 +2399,24 @@ pw::Status VariableDataConsumer::resyncInternal(size_t offset) {
 
 pw::Status VariableDataConsumer::maybeLoadCurrHeader() {
   return mCurrentHdr ? pw::OkStatus() : getHeadSizeInternal().status();
+}
+
+pw::Status VariableDataConsumer::skipElementData(
+    const internal::VariableElementHeader &hdr,
+    BlockHeaderData &simulatedHeadBlock, uint32_t &blockIndex,
+    uint32_t &absIndex, uint32_t &correction, size_t &count) {
+  auto totalSize = internal::alignTo(hdr.sizeBytes,
+                                     alignof(internal::VariableElementHeader));
+  PW_TRY_ASSIGN(auto advance,
+                simulatedAdvance(simulatedHeadBlock, blockIndex, correction,
+                                 absIndex, totalSize));
+  if (advance != totalSize) {
+    PW_TRY(checkStateInternal());
+    PW_ASSERT(advance == totalSize);
+  }
+  absIndex += totalSize;
+  count += totalSize;
+  return pw::OkStatus();
 }
 
 pw::Status VariableDataConsumer::overwriteFastForward(size_t offset) {
