@@ -16,6 +16,8 @@
 
 #include "context_hub_callback.h"
 #include <iomanip>
+#include <iostream>
+#include <utility>
 #include "chre_api/chre/version.h"
 
 namespace android::chre::chre_aidl_hal_client {
@@ -67,6 +69,19 @@ ScopedAStatus ContextHubCallback::handleContextHubMessage(
               << static_cast<uint16_t>(data);
   }
   std::cout << std::endl << std::endl;
+
+  // Push message to queue for plugins
+  {
+    std::lock_guard<std::mutex> lock(mQueueMutex);
+    if (mMessageQueue.size() >= kMaxQueueSize) {
+      std::cerr << "Error: Message queue full, dropping oldest message"
+                << std::endl;
+      mMessageQueue.pop();  // Drop oldest if full
+    }
+    mMessageQueue.push(message);
+  }
+  mQueueCv.notify_one();
+
   resetPromise();
   return ScopedAStatus::ok();
 }
@@ -116,4 +131,17 @@ void ContextHubCallback::resetPromise() {
   promise.set_value();
   promise = std::promise<void>{};
 }
+bool ContextHubCallback::popMessage(ContextHubMessage &message,
+                                    std::chrono::milliseconds timeout) {
+  std::unique_lock<std::mutex> lock(mQueueMutex);
+  bool success = mQueueCv.wait_for(lock, timeout,
+                                   [this]() { return !mMessageQueue.empty(); });
+  if (success) {
+    message = std::move(mMessageQueue.front());
+    mMessageQueue.pop();
+    return true;
+  }
+  return false;
+}
+
 }  // namespace android::chre::chre_aidl_hal_client

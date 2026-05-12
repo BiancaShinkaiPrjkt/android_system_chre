@@ -19,7 +19,10 @@
 
 #include <aidl/android/hardware/contexthub/BnContextHubCallback.h>
 #include <aidl/android/hardware/contexthub/IContextHub.h>
+#include <condition_variable>
 #include <future>
+#include <mutex>
+#include <queue>
 
 #include "nanoapp_helper.h"
 
@@ -122,6 +125,18 @@ class ContextHubCallback final : public BnContextHubCallback {
   void resetPromise();
 
   /**
+   * @brief Retrieves a message from the queue.
+   *
+   * Blocks until a message is available or the timeout expires.
+   *
+   * @param message Out parameter to store the message.
+   * @param timeout The maximum time to wait.
+   * @return true if a message was retrieved, false on timeout.
+   */
+  bool popMessage(ContextHubMessage &message,
+                  std::chrono::milliseconds timeout);
+
+  /**
    * A promise used to signal the main thread when a callback is received.
    *
    * TODO(b/247124878):
@@ -141,6 +156,11 @@ class ContextHubCallback final : public BnContextHubCallback {
 
  private:
   std::array<uint8_t, 16> mUuid;
+
+  std::queue<ContextHubMessage> mMessageQueue;
+  mutable std::mutex mQueueMutex;
+  std::condition_variable mQueueCv;
+  static constexpr size_t kMaxQueueSize = 100;
 };
 }  // namespace android::chre::chre_aidl_hal_client
 
