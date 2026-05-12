@@ -135,7 +135,7 @@ extern template class Singleton<DramVoteClient>;
 class DramAccessGuard : public NonCopyable {
  public:
   DramAccessGuard() {
-    DramVoteClientSingleton::get()->incrementDramVoteCount();
+    DramVoteClientSingleton::get()->incrementDramVoteCount(/*expected=*/true);
   }
 
   ~DramAccessGuard() {
