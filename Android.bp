@@ -834,6 +834,7 @@ cc_test_host {
         "platform/shared/include",
         "platform/shared/pw_trace/include",
         "util/include",
+        "util/tests/include",
         "variant/include",
         "variant/googletest/include",
     ],
