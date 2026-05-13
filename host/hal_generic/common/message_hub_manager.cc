@@ -253,6 +253,12 @@ pw::Result<EndpointId> HostHub::getSessionEmbeddedEndpoint(uint16_t sessionId) {
   return session->mEmbeddedEndpoint;
 }
 
+pw::Result<EndpointId> HostHub::getSessionHostEndpoint(uint16_t sessionId) {
+  std::lock_guard lock(mManager.mLock);
+  PW_TRY_ASSIGN(auto *session, getSessionLocked(sessionId));
+  return session->mHostEndpoint;
+}
+
 pw::Status HostHub::handleMessage(uint16_t sessionId, const Message &message) {
   std::lock_guard lock(mManager.mLock);
   PW_TRY(checkValidLocked());
