@@ -254,7 +254,7 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
     /**
      * Creates a new GATT server and registers a primary service with the give UUID.
      */
-    public BluetoothGattServer createGattServer(String expectedMacAddress) {
+    public BluetoothGattServer createGattServer() {
         if (mContextGatt == null) {
             Log.e(TAG, "Context is null.");
             return null;
