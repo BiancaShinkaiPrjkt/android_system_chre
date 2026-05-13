@@ -19,6 +19,67 @@ package {
     default_applicable_licenses: ["system_chre_license"],
 }
 
+genrule {
+    name: "cli_world_proto_header",
+    defaults: [
+        "pw_rpc_generate_nanopb_proto",
+    ],
+    srcs: ["rpc/cli_world.proto"],
+    out: [
+        "cli_world.pb.h",
+    ],
+}
+
+genrule {
+    name: "cli_world_proto_source",
+    defaults: [
+        "pw_rpc_generate_nanopb_proto",
+    ],
+    srcs: ["rpc/cli_world.proto"],
+    out: [
+        "cli_world.pb.c",
+    ],
+}
+
+genrule {
+    name: "cli_world_rpc_header",
+    defaults: [
+        "pw_rpc_generate_nanopb_rpc_header",
+    ],
+    srcs: ["rpc/cli_world.proto"],
+    out: [
+        "cli_world.rpc.pb.h",
+    ],
+}
+
+genrule {
+    name: "cli_world_commands_proto_header",
+    defaults: [
+        "pw_rpc_generate_nanopb_proto",
+    ],
+    srcs: [
+        "rpc/cli_world_commands.proto",
+        "rpc/cli_world_commands.options",
+    ],
+    out: [
+        "cli_world_commands.pb.h",
+    ],
+}
+
+genrule {
+    name: "cli_world_commands_proto_source",
+    defaults: [
+        "pw_rpc_generate_nanopb_proto",
+    ],
+    srcs: [
+        "rpc/cli_world_commands.proto",
+        "rpc/cli_world_commands.options",
+    ],
+    out: [
+        "cli_world_commands.pb.c",
+    ],
+}
+
 cc_library_shared {
     name: "nanoapp_cli_world",
     srcs: [

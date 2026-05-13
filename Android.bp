@@ -287,67 +287,6 @@ genrule {
     ],
 }
 
-genrule {
-    name: "cli_world_proto_header",
-    defaults: [
-        "pw_rpc_generate_nanopb_proto",
-    ],
-    srcs: ["apps/cli_world/rpc/cli_world.proto"],
-    out: [
-        "cli_world.pb.h",
-    ],
-}
-
-genrule {
-    name: "cli_world_proto_source",
-    defaults: [
-        "pw_rpc_generate_nanopb_proto",
-    ],
-    srcs: ["apps/cli_world/rpc/cli_world.proto"],
-    out: [
-        "cli_world.pb.c",
-    ],
-}
-
-genrule {
-    name: "cli_world_rpc_header",
-    defaults: [
-        "pw_rpc_generate_nanopb_rpc_header",
-    ],
-    srcs: ["apps/cli_world/rpc/cli_world.proto"],
-    out: [
-        "cli_world.rpc.pb.h",
-    ],
-}
-
-genrule {
-    name: "cli_world_commands_proto_header",
-    defaults: [
-        "pw_rpc_generate_nanopb_proto",
-    ],
-    srcs: [
-        "apps/cli_world/rpc/cli_world_commands.proto",
-        "apps/cli_world/rpc/cli_world_commands.options",
-    ],
-    out: [
-        "cli_world_commands.pb.h",
-    ],
-}
-
-genrule {
-    name: "cli_world_commands_proto_source",
-    defaults: [
-        "pw_rpc_generate_nanopb_proto",
-    ],
-    srcs: [
-        "apps/cli_world/rpc/cli_world_commands.proto",
-        "apps/cli_world/rpc/cli_world_commands.options",
-    ],
-    out: [
-        "cli_world_commands.pb.c",
-    ],
-}
-
 cc_binary {
     name: "chre_test_rpc",
     vendor: true,
