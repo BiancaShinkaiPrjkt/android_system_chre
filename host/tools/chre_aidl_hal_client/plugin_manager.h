@@ -43,8 +43,8 @@ class PluginManager {
    * plugin that returns true.
    */
   bool runPlugin(
-      const std::string &hexEndpointId, const std::string &appName,
-      const std::string &cmdName, const std::vector<std::string> &cmdArgs,
+      const std::string &pluginHandle, const std::string &cmdName,
+      const std::vector<std::string> &cmdArgs,
       std::shared_ptr<aidl::android::hardware::contexthub::IContextHub>
           contextHub,
       std::shared_ptr<ContextHubCallback> callback,
@@ -55,9 +55,9 @@ class PluginManager {
           &communication);
 
   void listPlugins();
+  void ensurePluginsLoaded();
 
  private:
-  void ensurePluginsLoaded();
   bool expandFileArgs(const std::vector<std::string> &args,
                       std::vector<std::string> &expandedArgsOut);
 
@@ -68,6 +68,14 @@ class PluginManager {
 
   // Multimap from Endpoint ID to loaded plugin instance.
   std::multimap<uint64_t, IEndpointPlugin *> mPlugins;
+
+  // Map from assigned handle to loaded plugin instance.
+  std::map<uint32_t, IEndpointPlugin *> mPluginsByHandle;
+
+  // Map from assigned handle to plugin file path.
+  std::map<uint32_t, std::string> mPluginPaths;
+
+  uint32_t mNextHandle = 1;
 
   // Keep track of dlopen handles to close them on destruction.
   std::vector<void *> mHandles;

@@ -22,6 +22,8 @@
 #include <sys/types.h>
 #include <functional>
 #include <iostream>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -46,6 +48,10 @@ void sendMessageToNanoapp(const std::string &hexHostEndpointId,
                           std::string &appIdOrName,
                           const std::string &hexPayload);
 void unloadNanoapp(std::string &appIdOrName);
+void listPlugins();
+void initPlugins();
+void runPlugin(const std::string &pluginHandle, const std::string &cmdName,
+               const std::vector<std::string> &cmdArgs, bool isInteractive);
 
 /** The handler that connects to HAL using hal_client library. */
 void connectToHal(const std::optional<std::string> &uuidStr);
@@ -73,12 +79,11 @@ struct CommandInfo {
   /** The command string. */
   std::string cmd;
 
-  /**
-   * Number of arguments expected *after* the command name.
-   * For example, if the command is "load <app_name>", numOfArgs is 1.
-   * If the command is "query", numOfArgs is 0.
-   */
-  u_int8_t numOfArgs;
+  /** Exact number of arguments expected *after* the command name. */
+  std::optional<u_int8_t> numOfArgs;
+
+  /** Minimum number of arguments expected *after* the command name. */
+  std::optional<u_int8_t> minNumOfArgs;
 
   /**
    * A string describing the expected arguments format (e.g.,
@@ -100,7 +105,7 @@ struct CommandInfo {
  */
 const std::vector<CommandInfo<DirectCommandFunction>> kAllDirectCommands{
     {.cmd = "connect",
-     .numOfArgs = 0,
+     .minNumOfArgs = 0,
      .argsFormat = "[HEX_UUID]",
      .usage = "connect to HAL using hal_client library and keep the session "
               "alive while user can execute other commands. Use 'exit' to "
@@ -213,6 +218,13 @@ const std::vector<CommandInfo<DirectCommandFunction>> kAllDirectCommands{
            NanoappHelper::listNanoappsInPath(cmdLine[1]);
          }},
 
+    {.cmd = "listPlugins",
+     .numOfArgs = 0,
+     .argsFormat = "",
+     .usage = "list all discovered nanoapp plugins.",
+     .func =
+         [](const std::vector<std::string> & /*cmdLine*/) { listPlugins(); }},
+
     {.cmd = "load",
      .numOfArgs = 1,
      .argsFormat = "<APP_NAME | /PATH/TO/APP_NAME>",
@@ -242,7 +254,18 @@ const std::vector<CommandInfo<DirectCommandFunction>> kAllDirectCommands{
          [](const std::vector<std::string> & /*cmdLine*/) {
            registerHostCallback();
          }},
-
+    {.cmd = "runPlugin",
+     .minNumOfArgs = 2,
+     .argsFormat = "<PLUGIN_HANDLE> <COMMAND_NAME> [ARGS...]",
+     .usage = "run a plugin command.",
+     .func =
+         [](const std::vector<std::string> &cmdLine) {
+           constexpr size_t kNumFixedArgs = 2;
+           std::vector<std::string> cmdArgs(cmdLine.begin() + 1 + kNumFixedArgs,
+                                            cmdLine.end());
+           runPlugin(cmdLine[1], cmdLine[2], cmdArgs,
+                     /*isInteractive=*/false);
+         }},
     {.cmd = "sendMessage",
      .numOfArgs = 3,
      .argsFormat = "<HEX_ENDPOINT_ID> <HEX_NANOAPP_ID | APP_NAME | "
@@ -305,12 +328,8 @@ const std::vector<CommandInfo<HalClientCommandFunction>> kHalClientCommands{
         .numOfArgs = 0,
         .argsFormat = "",
         .usage = "Quit the connection mode.",
-        .func =
-            [](HalClient *halClient,
-               const std::vector<std::string> & /*cmdLine*/) {
-              halClient->~HalClient();
-              exit(0);
-            },
+        .func = [](HalClient * /*halClient*/,
+                   const std::vector<std::string> & /*cmdLine*/) { exit(0); },
     },
 
     {
@@ -336,7 +355,15 @@ const std::vector<CommandInfo<HalClientCommandFunction>> kHalClientCommands{
               halClientGetEndpoints(halClient);
             },
     },
-
+    {
+        .cmd = "listPlugins",
+        .numOfArgs = 0,
+        .argsFormat = "",
+        .usage = "list all discovered nanoapp plugins.",
+        .func =
+            [](HalClient * /*halClient*/,
+               const std::vector<std::string> & /*cmdLine*/) { listPlugins(); },
+    },
     {
         .cmd = "query",
         .numOfArgs = 0,
@@ -360,7 +387,21 @@ const std::vector<CommandInfo<HalClientCommandFunction>> kHalClientCommands{
               halClientRegisterHub(halClient);
             },
     },
-
+    {
+        .cmd = "runPlugin",
+        .minNumOfArgs = 2,
+        .argsFormat = "<PLUGIN_HANDLE> <COMMAND_NAME> [ARGS...]",
+        .usage = "run a plugin command.",
+        .func =
+            [](HalClient * /*halClient*/,
+               const std::vector<std::string> &cmdLine) {
+              constexpr size_t kNumFixedArgs = 2;
+              std::vector<std::string> cmdArgs(
+                  cmdLine.begin() + 1 + kNumFixedArgs, cmdLine.end());
+              runPlugin(cmdLine[1], cmdLine[2], cmdArgs,
+                        /*isInteractive=*/true);
+            },
+    },
     {
         .cmd = "sendMessage",
         .numOfArgs = 3,
@@ -399,8 +440,20 @@ class CommandHelper {
     auto cmdInfoItor =
         std::ranges::find_if(supportedCommands.begin(), supportedCommands.end(),
                              [&](const CommandInfo<FuncType> &cmdInfo) {
-                               return cmdInfo.numOfArgs == cmdLine.size() - 1 &&
-                                      cmdInfo.cmd == cmdLine[0];
+                               if (cmdInfo.cmd != cmdLine[0]) {
+                                 return false;
+                               }
+                               if (cmdInfo.numOfArgs.has_value() ==
+                                   cmdInfo.minNumOfArgs.has_value()) {
+                                 throw std::logic_error(
+                                     "Command configuration error: require "
+                                     "either numOfArgs or minNumOfArgs");
+                               }
+                               size_t actualArgs = cmdLine.size() - 1;
+                               if (cmdInfo.numOfArgs.has_value()) {
+                                 return actualArgs == *cmdInfo.numOfArgs;
+                               }
+                               return actualArgs >= *cmdInfo.minNumOfArgs;
                              });
     return cmdInfoItor != supportedCommands.end() ? cmdInfoItor->func : nullptr;
   }

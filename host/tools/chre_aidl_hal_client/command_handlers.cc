@@ -16,7 +16,10 @@
 
 #include "command_handlers.h"
 #include "context_hub_callback.h"
+#include "endpoint_callback.h"
 #include "nanoapp_helper.h"
+#include "plugin_context.h"
+#include "plugin_manager.h"
 #include "utils.h"
 
 #include <aidl/android/hardware/contexthub/BnContextHubCallback.h>
@@ -35,7 +38,6 @@
 #include "chre_host/hal_client.h"
 #include "chre_host/log.h"
 #include "chre_host/napp_header.h"
-#include "endpoint_callback.h"
 
 namespace android::chre::chre_aidl_hal_client {
 
@@ -63,6 +65,9 @@ std::shared_ptr<ContextHubCallback> gCallback = nullptr;
 // Session based messaging related variables.
 std::shared_ptr<IEndpointCallback> gEndpointCallback = nullptr;
 std::shared_ptr<IEndpointCommunication> gCommunication = nullptr;
+std::unique_ptr<HalClient> gHalClient = nullptr;
+
+PluginManager gPluginManager;
 
 // 34a3a27e-9b83-4098-b564-e83b0c28d4bb
 constexpr std::array<uint8_t, 16> kUuid = {0x34, 0xa3, 0xa2, 0x7e, 0x9b, 0x83,
@@ -246,6 +251,7 @@ void onEndpointDisconnected(const std::string &hexEndpointId) {
   // disconnect the endpoint from HAL
   verifyStatus(/* operation= */ "disconnect endpoint",
                getContextHub()->onHostEndpointDisconnected(hostEndpointId));
+  gCallback->markEndpointDisconnected(hostEndpointId);
   std::cout << "Endpoint 0x" << std::hex << hostEndpointId << " is disconnected"
             << std::endl;
 }
@@ -331,23 +337,50 @@ void executeHalClientCommand(HalClient *halClient,
   }
 }
 
-void connectToHal(const std::optional<std::string> &uuidStr) {
+/**
+ * Initializes the global HAL client and callback pointers.
+ *
+ * Note on Lifecycle: Because this CLI tool runs exactly one command (or
+ * enters an infinite interactive loop) per execution, this initialization
+ * effectively happens only once per process lifetime. It intentionally
+ * ignores subsequent calls to guarantee the active connection and any
+ * custom UUID remain perfectly stable throughout the process.
+ */
+void ensureHalClientInitialized(
+    const std::optional<std::string> &uuidStr = std::nullopt) {
   if (gCallback == nullptr) {
     gCallback = ContextHubCallback::make<ContextHubCallback>(
         uuidStr.has_value() ? parseUuid(*uuidStr) : kUuid);
   }
-  std::unique_ptr<HalClient> halClient = HalClient::create(gCallback);
-  if (halClient == nullptr || !halClient->connect()) {
-    LOGE("Failed to init the connection to HAL.");
-    return;
+  if (gHalClient == nullptr) {
+    gHalClient = HalClient::create(gCallback);
+    if (gHalClient == nullptr || !gHalClient->connect()) {
+      LOGE("Failed to init the connection to HAL.");
+      exit(1);
+    }
   }
+}
+
+void connectToHal(const std::optional<std::string> &uuidStr) {
+  ensureHalClientInitialized(uuidStr);
 
   while (true) {
     auto cmdLine = CommandHelper::getCommandLine();
     if (cmdLine.empty()) {
       continue;
     }
-    executeHalClientCommand(halClient.get(), cmdLine);
+
+    // Flush stale messages from previous commands before executing
+    if (gCallback != nullptr) {
+      gCallback->flushMessages();
+    }
+    if (gEndpointCallback != nullptr) {
+      auto callbackImpl =
+          std::static_pointer_cast<EndpointCallback>(gEndpointCallback);
+      callbackImpl->flushMessages();
+    }
+
+    executeHalClientCommand(gHalClient.get(), cmdLine);
   }
 }
 
@@ -363,6 +396,12 @@ void halClientDisconnectEndpoint(HalClient *halClient,
   uint16_t hostEndpointId = verifyAndConvertEndpointHexId(hexEndpointId);
   verifyStatus(/* operation= */ "disconnect endpoint",
                halClient->disconnectEndpoint(hostEndpointId));
+
+  if (gEndpointCallback != nullptr) {
+    auto callbackImpl =
+        std::static_pointer_cast<EndpointCallback>(gEndpointCallback);
+    callbackImpl->unmarkEndpointRegistered(hostEndpointId);
+  }
 }
 
 void halClientGetEndpoints(HalClient *halClient) {
@@ -435,4 +474,29 @@ std::vector<std::string> CommandHelper::getCommandLine() {
   }
   return result;
 }
+
+void listPlugins() {
+  gPluginManager.listPlugins();
+}
+
+void initPlugins() {
+  gPluginManager.ensurePluginsLoaded();
+}
+
+void runPlugin(const std::string &pluginHandle, const std::string &cmdName,
+               const std::vector<std::string> &cmdArgs, bool isInteractive) {
+  ensureHalClientInitialized();
+  if (gCommunication == nullptr) {
+    std::cout << "Auto-registering endpoint hub..." << std::endl;
+    halClientRegisterHub(gHalClient.get());
+  }
+  bool success =
+      gPluginManager.runPlugin(pluginHandle, cmdName, cmdArgs, getContextHub(),
+                               gCallback, gEndpointCallback, gCommunication);
+
+  if (!success && !isInteractive) {
+    exit(1);
+  }
+}
+
 }  // namespace android::chre::chre_aidl_hal_client

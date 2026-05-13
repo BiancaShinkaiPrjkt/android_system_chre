@@ -46,6 +46,9 @@ using ndk::ScopedAStatus;
 /** Default Context Hub ID used for commands when not specified otherwise. */
 constexpr uint32_t kContextHubId = 0;
 
+/** Default host endpoint ID used for plugins. */
+constexpr uint16_t kDefaultHostEndpointId = 1;
+
 /** Transaction ID used for nanoapp load operations. */
 constexpr int32_t kLoadTransactionId = 1;
 

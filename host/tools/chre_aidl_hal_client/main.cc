@@ -40,6 +40,8 @@ int main(int argc, char *argv[]) {
   // Start binder thread pool to enable callbacks.
   ABinderProcess_startThreadPool();
 
+  initPlugins();
+
   std::vector<std::string> cmdLine{};
   for (int i = 1; i < argc; i++) {
     cmdLine.emplace_back(argv[i]);

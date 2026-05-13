@@ -16,6 +16,7 @@
 
 #include "plugin_manager.h"
 
+#include <android-base/parseint.h>
 #include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
@@ -57,21 +58,21 @@ bool PluginManager::expandFileArgs(const std::vector<std::string> &args,
 
 void PluginManager::listPlugins() {
   ensurePluginsLoaded();
-  auto plugins = getLoadedPlugins();
-  if (plugins.empty()) {
+  if (mPluginsByHandle.empty()) {
     std::cout << "No plugins loaded." << std::endl;
     return;
   }
-  for (const auto &plugin : plugins) {
-    std::cout << "Endpoint ID: 0x" << std::hex
+  for (const auto &[handle, plugin] : mPluginsByHandle) {
+    std::cout << "[" << handle << "] " << mPluginPaths[handle] << std::endl;
+    std::cout << "  Endpoint ID: 0x" << std::hex
               << plugin->getPluginConfig()->endpointId << std::dec << std::endl;
     plugin->printHelp();
   }
 }
 
 bool PluginManager::runPlugin(
-    const std::string &hexEndpointId, const std::string &appName,
-    const std::string &cmdName, const std::vector<std::string> &cmdArgs,
+    const std::string &pluginHandle, const std::string &cmdName,
+    const std::vector<std::string> &cmdArgs,
     std::shared_ptr<aidl::android::hardware::contexthub::IContextHub>
         contextHub,
     std::shared_ptr<ContextHubCallback> callback,
@@ -80,16 +81,21 @@ bool PluginManager::runPlugin(
     std::shared_ptr<aidl::android::hardware::contexthub::IEndpointCommunication>
         &communication) {
   ensurePluginsLoaded();
-  std::string appNameCopy = appName;
-  uint64_t targetEndpointId = NanoappHelper::getNanoappIdFrom(appNameCopy);
-  uint16_t hostEndpointId = verifyAndConvertEndpointHexId(hexEndpointId);
 
-  auto plugins = getPluginsByEndpointId(targetEndpointId);
-  if (plugins.empty()) {
-    std::cerr << "No plugin found for Endpoint ID: 0x" << std::hex
-              << targetEndpointId << std::dec << std::endl;
+  uint32_t handle;
+  if (!android::base::ParseUint(pluginHandle, &handle)) {
+    std::cerr << "Invalid plugin handle: " << pluginHandle << std::endl;
     return false;
   }
+  auto it = mPluginsByHandle.find(handle);
+  if (it == mPluginsByHandle.end()) {
+    std::cerr << "No plugin found for handle: " << handle << std::endl;
+    return false;
+  }
+  IEndpointPlugin *plugin = it->second;
+  uint64_t targetEndpointId = plugin->getPluginConfig()->endpointId;
+
+  uint16_t hostEndpointId = kDefaultHostEndpointId;
 
   std::vector<std::string> finalArgs;
   if (!expandFileArgs(cmdArgs, finalArgs)) {
@@ -106,29 +112,20 @@ bool PluginManager::runPlugin(
   cmd.argumentCount = argv.size();
   cmd.arguments = argv.empty() ? nullptr : argv.data();
 
-  bool executed = false;
-  for (auto *plugin : plugins) {
-    MessagingModel model = plugin->getPluginConfig()->messagingModel;
+  MessagingModel model = plugin->getPluginConfig()->messagingModel;
 
-    auto concreteEndpointCallback =
-        std::static_pointer_cast<EndpointCallback>(endpointCallback);
+  auto concreteEndpointCallback =
+      std::static_pointer_cast<EndpointCallback>(endpointCallback);
 
-    const char *serviceDescriptor =
-        plugin->getPluginConfig()->serviceDescriptor;
+  const char *serviceDescriptor = plugin->getPluginConfig()->serviceDescriptor;
 
-    PluginContext context(hostEndpointId, targetEndpointId, contextHub,
-                          callback, concreteEndpointCallback, communication,
-                          model, serviceDescriptor);
+  PluginContext context(hostEndpointId, targetEndpointId, contextHub, callback,
+                        concreteEndpointCallback, communication, model,
+                        serviceDescriptor);
 
-    if (plugin->executeCommand(cmd, &context)) {
-      executed = true;
-      break;
-    }
-  }
-
-  if (!executed) {
-    std::cerr << "Failed to execute command on any plugin for Endpoint ID: 0x"
-              << std::hex << targetEndpointId << std::dec << std::endl;
+  if (!plugin->executeCommand(cmd, &context)) {
+    std::cerr << "Failed to execute command on plugin for handle: " << handle
+              << std::endl;
     return false;
   }
   return true;
@@ -209,8 +206,13 @@ bool PluginManager::loadPlugin(const std::string &filePath) {
   mPlugins.insert({endpointId, plugin});
   mHandles.push_back(handle);
 
+  uint32_t pluginHandle = mNextHandle++;
+  mPluginsByHandle[pluginHandle] = plugin;
+  mPluginPaths[pluginHandle] = filePath;
+
   std::cout << "Successfully loaded plugin for Endpoint ID 0x" << std::hex
-            << endpointId << std::dec << " from " << filePath << std::endl;
+            << endpointId << std::dec << " from " << filePath << " with handle "
+            << pluginHandle << std::endl;
 
   return true;
 }
