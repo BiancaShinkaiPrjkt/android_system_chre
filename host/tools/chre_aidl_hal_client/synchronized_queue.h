@@ -59,6 +59,12 @@ class SynchronizedQueue {
     return false;
   }
 
+  void flush() {
+    std::lock_guard<std::mutex> lock(mMutex);
+    std::queue<T> emptyQueue;
+    std::swap(mQueue, emptyQueue);
+  }
+
  private:
   std::queue<T> mQueue;
   std::mutex mMutex;

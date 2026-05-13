@@ -107,16 +107,17 @@ class EndpointCallback : public BnEndpointCallback {
   /**
    * @brief Checks if a session exists for the given host and nanoapp.
    */
-  int32_t getSessionId(uint16_t hostId, uint64_t appId) const {
-    auto it = mSessions.find({hostId, appId});
+  int32_t getSessionId(uint16_t hostId, uint64_t targetEndpointId) const {
+    auto it = mSessions.find({hostId, targetEndpointId});
     return (it != mSessions.end()) ? it->second : -1;
   }
 
   /**
    * @brief Adds a session to the tracking map.
    */
-  void addSession(uint16_t hostId, uint64_t appId, int32_t sessionId) {
-    mSessions[{hostId, appId}] = sessionId;
+  void addSession(uint16_t hostId, uint64_t targetEndpointId,
+                  int32_t sessionId) {
+    mSessions[{hostId, targetEndpointId}] = sessionId;
   }
 
   /**
@@ -186,11 +187,18 @@ class EndpointCallback : public BnEndpointCallback {
     return mMessageQueue.pop(message, timeout);
   }
 
+  /**
+   * @brief Clears all pending messages from the queue.
+   */
+  void flushMessages() {
+    mMessageQueue.flush();
+  }
+
  private:
   std::promise<int32_t> mSessionOpenPromise;
   SynchronizedQueue<Message> mMessageQueue;
 
-  // Map from {HostEndpointId, NanoappId} to SessionId
+  // Map from {HostEndpointId, TargetEndpointId} to SessionId
   std::map<std::pair<uint16_t, uint64_t>, int32_t> mSessions;
 
   // Set of registered HostEndpointIds on this hub

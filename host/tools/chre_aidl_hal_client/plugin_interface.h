@@ -52,7 +52,14 @@ struct PluginMessage {
   uint32_t messageType;
   /** @brief The size of the message body in bytes. */
   size_t messageBodySize;
-  /** @brief The raw binary payload of the message. */
+  /**
+   * @brief The raw binary payload of the message.
+   *
+   * WARNING: For inbound messages, this pointer references internal memory
+   * managed by the host. It is strictly valid only until the next call to
+   * IPluginContext::receiveMessage() or until executeCommand() returns.
+   * Plugins must deep-copy this data if they need to retain it.
+   */
   const uint8_t *messageBody;
 };
 
@@ -68,6 +75,13 @@ struct PluginConfig {
   uint64_t endpointId;
   /** @brief The default messaging model to use for this plugin. */
   MessagingModel messagingModel;
+  /**
+   * @brief Optional service descriptor to scope the session (can be nullptr).
+   *
+   * This field is exclusively applicable when messagingModel is set to
+   * MessagingModel::SESSION. For LEGACY mode, this field is ignored.
+   */
+  const char *serviceDescriptor;
 };
 
 /**
@@ -167,6 +181,12 @@ class IEndpointPlugin {
    *
    * This is called by the host tool when the user issues a command.
    * The plugin should return true on success and false if the command failed.
+   *
+   * Note on Routing: If multiple plugins are loaded for the same Endpoint ID,
+   * the host tool uses a Chain of Responsibility pattern. The command is
+   * dispatched to plugins in load order. The first plugin to return `true`
+   * halts the routing. Therefore, developers should ensure command names are
+   * uniquely namespaced (e.g. `rpc_ping` vs `stream_ping`) to avoid collisions.
    *
    * Note: If this method returns false, the host tool's behavior depends on its
    * execution mode:

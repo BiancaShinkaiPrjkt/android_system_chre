@@ -162,6 +162,13 @@ class ContextHubCallback final : public BnContextHubCallback {
   }
 
   /**
+   * @brief Clears all pending messages from the queue.
+   */
+  void flushMessages() {
+    mMessageQueue.flush();
+  }
+
+  /**
    * A promise used to signal the main thread when a callback is received.
    *
    * TODO(b/247124878):

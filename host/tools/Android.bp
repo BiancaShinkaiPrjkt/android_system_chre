@@ -38,6 +38,7 @@ cc_binary {
         "liblog",
         "libutils",
         "server_configurable_flags",
+        "libdl",
     ],
     static_libs: [
         "chre_client",
