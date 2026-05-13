@@ -515,6 +515,14 @@ class ProducerBase {
   pw::Result<size_t> checkAvailable(size_t count, bool allOrNothing);
 
   /**
+   * Does the actual reserve, assuming that space is available.
+   *
+   * @param count The number of bytes to try to reserve
+   * @return On success, the next contiguous region of up to count bytes
+   */
+  pw::Result<pw::ByteSpan> reserveNoCheck(size_t count);
+
+  /**
    * Allocates new blocks and inserts them into the block ring.
    *
    * @param count The number of blocks to attempt to allocate and insert, must

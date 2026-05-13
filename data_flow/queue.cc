@@ -601,17 +601,9 @@ pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
   PW_TRY(checkActive());
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY_ASSIGN(uint32_t size, checkAvailable(count, /*allOrNothing=*/true));
-  // Return a span over the next available contiguous region.
-  auto *begin = blockData(mCurrBlock, kDataOffset) + mCurrBlockIndex;
-  if (advanceContiguous(::chre::AtomicUint32Ref(mCurrBlock->baseIndex).load(),
-                        ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).load(),
-                        kBlockCapacity, mCurrBlockIndex, size)) {
-    PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
-                          /*doOneTimeTransitionOps=*/true,
-                          /*writeIndex=*/nullptr));
-  }
-  mReserved += size;
-  return pw::ByteSpan(begin, size);
+  // Since allOrNothing is set, the returned size must be what we requested.
+  PW_ASSERT(size == count);
+  return reserveNoCheck(count);
 }
 
 pw::Status ProducerBase::truncate(size_t size) {
@@ -751,6 +743,21 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
                                    : 0;
   mAvailable -= count;
   return count;
+}
+
+pw::Result<pw::ByteSpan> ProducerBase::reserveNoCheck(size_t count) {
+  // Return a span over the next available contiguous region.
+  auto *begin = blockData(mCurrBlock, kDataOffset) + mCurrBlockIndex;
+  uint32_t advance = count;
+  if (advanceContiguous(::chre::AtomicUint32Ref(mCurrBlock->baseIndex).load(),
+                        ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).load(),
+                        kBlockCapacity, mCurrBlockIndex, advance)) {
+    PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
+                          /*doOneTimeTransitionOps=*/true,
+                          /*writeIndex=*/nullptr));
+  }
+  mReserved += advance;
+  return pw::ByteSpan(begin, advance);
 }
 
 pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
@@ -903,7 +910,7 @@ pw::Status ProducerBase::enterNextBlock(BlockHeader *&block,
       ::chre::AtomicUint32Ref(block->sourceMetadata.writeIndex)
           .store(*writeIndex);
     }
-  } else if (mExpansionCountCountdown) {
+  } else if (mExpansionCountCountdown && doOneTimeTransitionOps) {
     // As we move through the blocks from the dynamic expansion, decrement the
     // fresh block count. Ensure that the free availability is set to zero when
     // we leave the last fresh block.
@@ -2028,22 +2035,33 @@ VariableDataProducer::VariableDataProducer(
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   if (mCurrentHdrPtr) {
-    PW_TRY_ASSIGN(auto reservation, Base::reserve(count));
-    mCurrentHdrPtr->sizeBytes += count;
+    // We are extending an existing reservation.
+    auto totalSize =
+        internal::alignTo(count, alignof(internal::VariableElementHeader));
+    PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
+    PW_ASSERT(size == totalSize);
+    PW_TRY_ASSIGN(auto reservation, reserveNoCheck(count));
+    mCurrentHdrPtr->sizeBytes += reservation.size();
     return reservation;
   }
-  // Reserve space for the element size and data.
-  PW_TRY_ASSIGN(auto reservation,
-                Base::reserve(count + sizeof(internal::VariableElementHeader)));
+  // Reserve space for the element size and data. Include alignment padding in
+  // the available space check to ensure that commit() will be able to advance
+  // the write index over that space.
+  auto baseSize = count + sizeof(internal::VariableElementHeader);
+  auto totalSize =
+      internal::alignTo(baseSize, alignof(internal::VariableElementHeader));
+  PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
+  PW_ASSERT(size == totalSize);
+  PW_TRY_ASSIGN(auto reservation, reserveNoCheck(baseSize));
   mCurrentHdrPtr =
       reinterpret_cast<internal::VariableElementHeader *>(reservation.data());
-  mCurrentHdrPtr->sizeBytes = count;
   reservation = reservation.subspan(sizeof(internal::VariableElementHeader));
-  // If the reservation was at the end of a contiguous chunk, retrieve the next
-  // contiguous chunk. This must succeed.
   if (reservation.empty()) {
-    reservation = Base::reserve(count).value();
+    // If the reservation was at the end of a contiguous chunk, retrieve the
+    // next contiguous chunk.
+    PW_TRY_ASSIGN(reservation, Base::reserveNoCheck(count));
   }
+  mCurrentHdrPtr->sizeBytes = reservation.size();
   return reservation;
 }
 
@@ -2079,8 +2097,14 @@ pw::Status VariableDataProducer::commit() {
   // reservation size to the header alignment. This should always be possible as
   // the reservation is header aligned and the block capacity is a multiple of
   // the header size.
-  mReserved =
+  auto totalSize =
       internal::alignTo(mReserved, alignof(internal::VariableElementHeader));
+  if (totalSize > mReserved) {
+    PW_TRY(Base::reserve(totalSize - mReserved).status());
+    // This must succeed as reserve() would have ensured that this space was
+    // available.
+    PW_ASSERT(mReserved == totalSize);
+  }
   PW_TRY(Base::commit(mReserved));
   return pw::OkStatus();
 }
@@ -2148,8 +2172,10 @@ pw::Status VariableDataProducer::enterNextBlock(internal::BlockHeader *&block,
                               writeIndex));
   auto *varDataBlock =
       reinterpret_cast<internal::VariableDataBlockHeader *>(block);
-  ::chre::AtomicUint32Ref(varDataBlock->firstElementIndex)
-      .store(kBlockCapacity);
+  if (doOneTimeTransitionOps) {
+    ::chre::AtomicUint32Ref(varDataBlock->firstElementIndex)
+        .store(kBlockCapacity);
+  }
   return pw::OkStatus();
 }
 
