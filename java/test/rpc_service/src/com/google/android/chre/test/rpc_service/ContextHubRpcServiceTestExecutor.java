@@ -108,6 +108,9 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
         if (!mIsStatic) {
             ChreTestUtil.loadNanoAppAssertSuccess(
                         mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, mNanoAppId);
         }
         mRpcClient = null;
     }

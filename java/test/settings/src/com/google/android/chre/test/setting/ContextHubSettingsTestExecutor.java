@@ -149,6 +149,9 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
         if (!mIsStatic) {
             ChreTestUtil.loadNanoAppAssertSuccess(
                         mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, mNanoAppId);
         }
 
         mInitialized = true;

@@ -155,6 +155,9 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         if (!mIsStatic) {
             ChreTestUtil.loadNanoAppAssertSuccess(
                     mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                    mContextHubManager, mContextHubInfo, mNanoAppId);
         }
 
         mVerifyAudioGaps = shouldVerifyAudioGaps();
