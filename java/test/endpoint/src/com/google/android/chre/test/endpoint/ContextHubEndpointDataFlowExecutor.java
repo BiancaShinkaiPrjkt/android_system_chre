@@ -218,9 +218,11 @@ public class ContextHubEndpointDataFlowExecutor {
 
             if (event == DataFlowCallback.SINK_EVENT_READABLE) {
                 try {
+                    boolean isFixedSize = sink.getDataFlowConfig().getFormat()
+                                                  == DataFlowDataConfig.FORMAT_FIXED_SIZE;
+                    int elementCount = isFixedSize ? ECHO_DATA_SIZE_BYTES : 1;
                     DataFlowData dataFlowData =
-                            sink.awaitData(
-                                    ECHO_DATA_SIZE_BYTES, Duration.ofSeconds(TIMEOUT_SECONDS));
+                            sink.awaitData(elementCount, Duration.ofSeconds(TIMEOUT_SECONDS));
                     assertThat(dataFlowData).isNotNull();
                     mData.add(dataFlowData);
                 } catch (TimeoutException e) {
