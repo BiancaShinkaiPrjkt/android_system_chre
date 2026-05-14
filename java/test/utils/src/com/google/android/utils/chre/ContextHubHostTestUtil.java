@@ -276,6 +276,7 @@ public class ContextHubHostTestUtil {
                 "476f6f676c00000a,CHRE_on_SLPIGoogle",
                 "476f6f676c000010,CHRE_on_M33Google",
                 "476f6f676c001000,CHRE_on_QSHGoogle",
+                "476f6f676c001001,CHRE_on_QSHGooglev83",
                 "476f6f676c003000,CHRE_on_TinysysGoogle",
                 "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300"
             );
