@@ -579,6 +579,11 @@ ifeq ($(CHRE_WWAN_SUPPORT_ENABLED), true)
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/platform_wwan.cc
 endif
 
+ifeq ($(CHRE_BLE_SOCKET_SUPPORT_ENABLED), true)
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/platform_bt_socket_resources.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/platform_bt_socket.cc
+endif
+
 # Variables
 TINYSYS_PLATFORM = mt6989
 
