@@ -204,13 +204,13 @@ $(PW_RPC_GENERATOR_COMPILED_PROTO): $(PW_RPC_GENERATOR_PROTO)
 	  --python_out=$(PW_RPC_GEN_PATH)/py/pw_protobuf_codegen_protos \
 	  $(PIGWEED_DIR)/pw_protobuf/pw_protobuf_codegen_protos/codegen_options.proto
 
-	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) \
+	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) --protoc=$(PROTOC) \
 	  --out-dir=$(PW_RPC_GEN_PATH)/py/pw_rpc/internal \
 	  --compile-dir=$(dir $(PW_RPC_GENERATOR_PROTO)) --sources $(PW_RPC_GENERATOR_PROTO) \
 	  --language python \
 	  --no-experimental-editions
 
-	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) \
+	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) --protoc=$(PROTOC) \
 	  --out-dir=$(PW_RPC_GEN_PATH)/$(dir $(PW_RPC_GENERATOR_PROTO)) \
 	  --plugin-path=$(PIGWEED_DIR)/pw_protobuf/py/pw_protobuf/plugin.py \
 	  --compile-dir=$(dir $(PW_RPC_GENERATOR_PROTO)) --sources $(PW_RPC_GENERATOR_PROTO) \
