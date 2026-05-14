@@ -187,6 +187,7 @@ void App::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
         mCurrentTest->~Test();
         mCurrentTest = nullptr;
       }
+      nanoapp_testing::resetTestResult();
       return;
     }
   }

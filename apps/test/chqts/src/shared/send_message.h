@@ -185,6 +185,11 @@ inline void sendSuccessToHost() {
   sendMessageToHost(MessageType::kSuccess);
 }
 
+/**
+ * Resets the internal test failure state, allowing subsequent tests to run.
+ */
+void resetTestResult();
+
 }  // namespace nanoapp_testing
 
 #endif  // _GTS_NANOAPPS_SHARED_SEND_MESSAGE_H_
