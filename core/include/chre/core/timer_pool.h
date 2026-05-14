@@ -120,7 +120,6 @@ class TimerPool : public NonCopyable {
    * Tracks metadata associated with a request for a timed event.
    */
   struct TimerRequest {
-    TimerHandle timerHandle;
     Nanoseconds expirationTime;
     Nanoseconds duration;
 
@@ -132,17 +131,19 @@ class TimerPool : public NonCopyable {
     //! after the timer expires, otherwise nullptr
     SystemEventCallbackFunction *systemCallback;
 
+    //! The pointer to the event loop to post the timer callback to.
+    EventLoop *eventLoop;
+
+    TimerHandle timerHandle;
+
     //! Only relevant if this is a system timer
     SystemCallbackType callbackType;
-
-    //! Whether or not the request is a one shot or should be rescheduled.
-    bool isOneShot;
 
     //! The instance ID from which this request was made
     uint16_t instanceId;
 
-    //! The pointer to the event loop to post the timer callback to.
-    EventLoop *eventLoop;
+    //! Whether or not the request is a one shot or should be rescheduled.
+    bool isOneShot;
 
     /**
      * Returns whether the current request expires after the passed one.
