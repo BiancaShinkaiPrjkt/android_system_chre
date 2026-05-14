@@ -371,17 +371,17 @@ class Nanoapp : public PlatformNanoapp {
     BucketedStats(uint16_t messageWakeupCount_, uint16_t telemetryWakeupCount_,
                   uint16_t hostMessageCount_, uint64_t eventProcessTime_,
                   uint64_t creationTimestamp_)
-        : messageWakeupCount(messageWakeupCount_),
+        : eventProcessTime(eventProcessTime_),
+          creationTimestamp(creationTimestamp_),
+          messageWakeupCount(messageWakeupCount_),
           telemetryWakeupCount(telemetryWakeupCount_),
-          hostMessageCount(hostMessageCount_),
-          eventProcessTime(eventProcessTime_),
-          creationTimestamp(creationTimestamp_) {}
+          hostMessageCount(hostMessageCount_) {}
 
+    uint64_t eventProcessTime = 0;
+    uint64_t creationTimestamp = 0;
     uint16_t messageWakeupCount = 0;
     uint16_t telemetryWakeupCount = 0;
     uint16_t hostMessageCount = 0;
-    uint64_t eventProcessTime = 0;
-    uint64_t creationTimestamp = 0;
   };
 
   //! The number of buckets for wakeup logging, adjust along with
