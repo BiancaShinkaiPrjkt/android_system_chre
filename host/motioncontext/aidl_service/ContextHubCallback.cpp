@@ -35,13 +35,13 @@ ContextHubCallback::ContextHubCallback(const std::string &clientName)
     : mClientName(clientName) {}
 
 ScopedAStatus ContextHubCallback::handleNanoappInfo(
-    const std::vector<NanoappInfo> & /*appInfo*/) {
+    const std::vector<contexthub::NanoappInfo> & /*appInfo*/) {
   ALOGD("%s", __func__);
   return ScopedAStatus::ok();
 }
 
 ScopedAStatus ContextHubCallback::handleContextHubMessage(
-    const ContextHubMessage &message,
+    const contexthub::ContextHubMessage &message,
     const std::vector<std::string> & /*msgContentPerms*/) {
   ALOGD("%s", __func__);
   if (message.nanoappId != kUnimocNanoappId) {
@@ -56,7 +56,7 @@ ScopedAStatus ContextHubCallback::handleContextHubMessage(
 }
 
 ScopedAStatus ContextHubCallback::handleContextHubAsyncEvent(
-    AsyncEventType /*event*/) {
+    contexthub::AsyncEventType /*event*/) {
   ALOGD("%s", __func__);
   return ScopedAStatus::ok();
 }
@@ -69,13 +69,13 @@ ScopedAStatus ContextHubCallback::handleTransactionResult(int32_t transactionId,
 }
 
 ScopedAStatus ContextHubCallback::handleNanSessionRequest(
-    const NanSessionRequest & /* request */) {
+    const contexthub::NanSessionRequest & /* request */) {
   return ScopedAStatus::ok();
 }
 
 ScopedAStatus ContextHubCallback::handleMessageDeliveryStatus(
     char16_t /* hostEndPointId */,
-    const MessageDeliveryStatus & /* messageDeliveryStatus */) {
+    const contexthub::MessageDeliveryStatus & /* messageDeliveryStatus */) {
   return ScopedAStatus::ok();
 }
 
