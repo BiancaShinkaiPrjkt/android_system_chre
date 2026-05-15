@@ -18,6 +18,7 @@
 
 #include <aidl/android/hardware/contexthub/IContextHub.h>
 #include <memory>
+#include <optional>
 #include <vector>
 #include "context_hub_callback.h"
 #include "endpoint_callback.h"
@@ -35,7 +36,7 @@ namespace android::chre::chre_aidl_hal_client {
 class PluginContext : public IPluginContext {
  public:
   PluginContext(
-      uint16_t hostEndpointId, uint64_t targetEndpointId,
+      uint16_t hostEndpointId, uint64_t targetEndpointId, uint64_t targetHubId,
       std::shared_ptr<aidl::android::hardware::contexthub::IContextHub>
           contextHub,
       std::shared_ptr<ContextHubCallback> callback,
@@ -53,11 +54,11 @@ class PluginContext : public IPluginContext {
   bool sendLegacyMessage(const PluginMessage &message);
   bool receiveSessionMessage(PluginMessage &message, uint32_t timeoutMs);
   bool receiveLegacyMessage(PluginMessage &message, uint32_t timeoutMs);
-
   std::optional<int64_t> getRemoteHubId();
 
   uint16_t mHostEndpointId;
   uint64_t mTargetEndpointId;
+  uint64_t mTargetHubId;
   std::shared_ptr<aidl::android::hardware::contexthub::IContextHub> mContextHub;
   std::shared_ptr<ContextHubCallback> mCallback;
   std::shared_ptr<EndpointCallback> mEndpointCallback;

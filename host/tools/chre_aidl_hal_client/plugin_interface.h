@@ -30,6 +30,8 @@ constexpr uint32_t PLUGIN_INTERFACE_VERSION_1 = 1;
 constexpr uint32_t PLUGIN_INTERFACE_VERSION_CURRENT =
     PLUGIN_INTERFACE_VERSION_1;
 
+constexpr uint64_t HUB_ID_ANY = 0;
+
 /**
  * @brief Defines the default messaging model to use for the plugin.
  *
@@ -82,6 +84,16 @@ struct PluginConfig {
    * MessagingModel::SESSION. For LEGACY mode, this field is ignored.
    */
   const char *serviceDescriptor;
+  /**
+   * @brief The Hub ID.
+   *
+   * This field is only applicable when messagingModel is set to
+   * MessagingModel::SESSION.
+   *
+   * Set to HUB_ID_ANY to use any hub. The tool will use the first
+   * matched endpoint through IContextHub::getEndpoints().
+   */
+  uint64_t hubId;
 };
 
 /**
