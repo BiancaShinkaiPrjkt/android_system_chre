@@ -271,7 +271,7 @@ public class ContextHubEndpointEchoExecutor {
 
     public void init() {
         if (isDynamicMode()) {
-            loadEchoNanoapp();
+            loadEchoNanoappAndWait();
         } else if (isStaticMode()) {
             ChreTestUtil.assertNanoAppLoaded(
                     mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
@@ -296,7 +296,7 @@ public class ContextHubEndpointEchoExecutor {
      * @return The list of hub discovery info which contains the echo service.
      */
     public List<HubDiscoveryInfo> getEchoServiceList() {
-        loadEchoNanoapp();
+        loadEchoNanoappAndWait();
 
         List<HubDiscoveryInfo> infoList = new ArrayList<>();
         checkApiSupport(
@@ -522,7 +522,7 @@ public class ContextHubEndpointEchoExecutor {
             return; // skip rest of the test
         }
 
-        loadEchoNanoapp();
+        loadEchoNanoappAndWait();
 
         ChreRpcClient rpcClient = getRpcClientForEchoNanoapp();
         ChreApiTestUtil util = new ChreApiTestUtil();
@@ -558,7 +558,7 @@ public class ContextHubEndpointEchoExecutor {
             return; // skip rest of the test
         }
 
-        loadEchoNanoapp();
+        loadEchoNanoappAndWait();
 
         ChreRpcClient rpcClient = getRpcClientForEchoNanoapp();
         ChreApiTestUtil util = new ChreApiTestUtil();
@@ -766,6 +766,21 @@ public class ContextHubEndpointEchoExecutor {
                         mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
             }
             mIsEchoNanoappLoaded = true;
+        }
+    }
+
+    /** Loads the echo service nanoapp and waits for its endpoint to be discovered. */
+    private void loadEchoNanoappAndWait() {
+        if (!mIsEchoNanoappLoaded && mContextHubInfo != null) {
+            TestDiscoveryCallback callback = new TestDiscoveryCallback();
+            checkApiSupport(
+                    (manager) -> manager.registerEndpointDiscoveryCallback(
+                            callback, ECHO_SERVICE_DESCRIPTOR));
+            EndpointTestHelper.loadAndDiscoverNanoapp(
+                    this::loadEchoNanoapp,
+                    callback::waitForStarted,
+                    () -> checkApiSupport(
+                            (manager) -> manager.unregisterEndpointDiscoveryCallback(callback)));
         }
     }
 

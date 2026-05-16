@@ -323,7 +323,7 @@ public class ContextHubEndpointDataFlowExecutor {
             assertThat(endpoint).isNotNull();
             mHubEndpoint = endpoint;
         }
-        loadEchoNanoapp();
+        loadEchoNanoappAndWait();
     }
 
     /** Deinitialization code that should be called in e.g. @After. */
@@ -336,6 +336,7 @@ public class ContextHubEndpointDataFlowExecutor {
     }
 
     /** Loads the echo service nanoapp if it is not already loaded. */
+    /** Loads the echo service nanoapp if it is not already loaded. */
     private void loadEchoNanoapp() {
         if (!mIsNanoappLoaded && mContextHubInfo != null) {
             if (!mIsStatic && mNanoAppBinary != null) {
@@ -343,6 +344,35 @@ public class ContextHubEndpointDataFlowExecutor {
                         mContextHubManager, mContextHubInfo, mNanoAppBinary);
             }
             mIsNanoappLoaded = true;
+        }
+    }
+
+    /** Loads the echo service nanoapp and waits for its endpoint to be discovered. */
+    private void loadEchoNanoappAndWait() {
+        if (!mIsNanoappLoaded && mContextHubInfo != null) {
+            BlockingQueue<List<HubDiscoveryInfo>> startedQueue = new ArrayBlockingQueue<>(1);
+            android.hardware.contexthub.HubEndpointDiscoveryCallback callback =
+                    new android.hardware.contexthub.HubEndpointDiscoveryCallback() {
+                        @Override
+                        public void onEndpointsStarted(
+                                @NonNull List<HubDiscoveryInfo> discoveryInfoList) {
+                            startedQueue.offer(discoveryInfoList);
+                        }
+                        @Override
+                        public void onEndpointsStopped(
+                                @NonNull List<HubDiscoveryInfo> discoveryInfoList, int reason) {
+                        }
+                    };
+
+            checkApiSupport(
+                    (manager) -> manager.registerEndpointDiscoveryCallback(
+                            callback, ECHO_SERVICE_DESCRIPTOR));
+
+            EndpointTestHelper.loadAndDiscoverNanoapp(
+                    this::loadEchoNanoapp,
+                    () -> startedQueue.poll(TIMEOUT_SECONDS, TimeUnit.SECONDS),
+                    () -> checkApiSupport(
+                            (manager) -> manager.unregisterEndpointDiscoveryCallback(callback)));
         }
     }
 

@@ -168,6 +168,8 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
 
     @After
     public void tearDown() {
-        mExecutor.deinit();
+        if (mExecutor != null) {
+            mExecutor.deinit();
+        }
     }
 }
