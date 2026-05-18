@@ -38,6 +38,9 @@ namespace chre {
 constexpr size_t Nanoapp::kMaxSizeWakeupBuckets;
 
 Nanoapp::Nanoapp() {
+  // Reserve space for event registrations to reduce memory fragmentation
+  mRegisteredEvents.reserve(4);
+
   // Push first bucket onto wakeup bucket queue
   cycleWakeupBuckets(SystemTime::getMonotonicTime());
 }
