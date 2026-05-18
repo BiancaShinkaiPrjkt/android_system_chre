@@ -55,6 +55,7 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
 
     protected final boolean mIsStatic;
     protected final long mNanoAppId;
+    private final List<Long> mStaticNanoAppIds = new ArrayList<>();
 
     /**
      * Constructs an executor for a dynamically loaded nanoapp.
@@ -98,6 +99,7 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
         mNanoAppBinaries = Collections.emptyList();
         mIsStatic = isStatic;
         mNanoAppId = nanoAppIds.isEmpty() ? 0 : nanoAppIds.get(0);
+        mStaticNanoAppIds.addAll(nanoAppIds);
         initializeContextHub();
         for (long nanoAppId : nanoAppIds) {
             setUpRpcClient(nanoAppId);
@@ -135,8 +137,14 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
 
     /** Should be invoked before run() is invoked to set up the test, e.g. in a @Before method. */
     public void init() {
-        for (NanoAppBinary nanoapp: mNanoAppBinaries) {
-            ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHub, nanoapp);
+        if (!mIsStatic) {
+            for (NanoAppBinary nanoapp: mNanoAppBinaries) {
+                ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHub, nanoapp);
+            }
+        } else {
+            for (long nanoAppId: mStaticNanoAppIds) {
+                ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHub, nanoAppId);
+            }
         }
     }
 

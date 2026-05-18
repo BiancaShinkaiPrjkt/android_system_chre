@@ -93,6 +93,8 @@ public class ContextHubReliableMessageTestExecutor {
         mTestHelper.init();
         if (!mIsStatic) {
             mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        } else {
+            mTestHelper.assertNanoAppsLoaded(java.util.Collections.singletonList(mNanoAppId));
         }
     }
 

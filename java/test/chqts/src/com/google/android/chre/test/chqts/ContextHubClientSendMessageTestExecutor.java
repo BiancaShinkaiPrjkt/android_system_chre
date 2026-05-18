@@ -91,6 +91,8 @@ public class ContextHubClientSendMessageTestExecutor {
         mTestHelper.init();
         if (!mIsStatic) {
             mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        } else {
+            mTestHelper.assertNanoAppsLoaded(ImmutableList.of(mNanoAppId));
         }
     }
 

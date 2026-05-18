@@ -144,6 +144,7 @@ abstract class ChreCrossValidatorBase {
         if (!mIsStatic) {
             ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNappBinary);
         } else {
+            ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHubInfo, mNanoAppId);
             sendTeardownMessage();
         }
     }

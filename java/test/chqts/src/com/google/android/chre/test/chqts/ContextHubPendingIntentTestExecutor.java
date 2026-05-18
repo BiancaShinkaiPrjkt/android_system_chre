@@ -106,6 +106,9 @@ public class ContextHubPendingIntentTestExecutor {
 
     public void init() throws InterruptedException, TimeoutException {
         mTestHelper.init();
+        if (mIsStatic) {
+            mTestHelper.assertNanoAppsLoaded(java.util.Collections.singletonList(mNanoAppId));
+        }
     }
 
     /**

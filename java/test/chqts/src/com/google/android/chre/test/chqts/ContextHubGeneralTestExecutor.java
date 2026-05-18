@@ -334,6 +334,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
                 if (test.isStatic()) {
                     Log.i(TAG, "Nanoapp 0x" + Long.toHexString(appId)
                             + " is static. Skipping load.");
+                    ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHubInfo, appId);
                 } else {
                     ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo,
                             test.getNanoAppBinary());
