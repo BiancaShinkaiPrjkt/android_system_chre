@@ -303,12 +303,12 @@ class TimerPool : public NonCopyable {
   bool handleExpiredTimersAndScheduleNextLocked() CHRE_REQUIRES(mMutex);
 
   /**
-   * Reschedules the expired timer if it is not a one-shot timer and removes
-   * the expired timer.
+   * Reschedules the expired timer if it is a periodic timer, otherwise marks
+   * the timer as fired.
    *
    * @param request The timer request.
    */
-  void rescheduleAndRemoveExpiredTimersLocked(const TimerRequest &request)
+  void rescheduleOrMarkTimerFiredLocked(const TimerRequest &request)
       CHRE_REQUIRES(mMutex);
 
   /**
