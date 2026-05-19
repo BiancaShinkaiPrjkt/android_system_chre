@@ -16,10 +16,11 @@
 
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 
-#include <memory>
-
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
+#include <memory>
+
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_re_fake.h"
@@ -36,23 +37,17 @@ using ::lbs::contexthub::FakeChreApiProvider;
 
 class ChreReFunction : public ChreApiReFunctions {
  public:
-  uint64_t GetTime() override {
-    return 5000UL;
-  }
+  uint64_t GetTime() override { return 5000UL; }
 };
 
 class ChreGnssFunction : public ChreApiGnssFunctions {
  public:
-  uint32_t GetCapabilities() override {
-    return 1 << 20;
-  }
+  uint32_t GetCapabilities() override { return 1 << 20; }
 };
 
 class ChreWifiFunction : public ChreApiWifiFunctions {
  public:
-  uint32_t GetCapabilities() override {
-    return 1 << 20;
-  }
+  uint32_t GetCapabilities() override { return 1 << 20; }
 };
 
 TEST_NANOAPP(ChreApiReFakeTest, OverridesChreGetTime) {
@@ -112,8 +107,8 @@ TEST_NANOAPP(ChreApiDataFlowFakeTest, TestDataFlowFunctions) {
          uint32_t /*maxAverageWriteBandwidthBytesPerSecond*/,
          uint32_t /*sinkPermissions*/, uint32_t /*elementSize*/,
          uint32_t /*alignment*/, uint32_t /*minElementCount*/,
-         uint32_t /*maxElementCount*/, const char * /*name*/,
-         uint32_t * /*dataFlowId*/) { return CHRE_STATUS_OK; };
+         uint32_t /*maxElementCount*/, const char* /*name*/,
+         uint32_t* /*dataFlowId*/) { return CHRE_STATUS_OK; };
   FakeChreApiProvider::GetInstance()->SetChreApiFunctions(
       std::move(data_flow_calls));
 

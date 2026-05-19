@@ -17,6 +17,7 @@
 #include "location/lbs/contexthub/test_suite/integration/platform/simulator.h"
 
 #include <chre.h>
+#include <gtest/gtest.h>
 #include <stdlib.h>
 
 #include <atomic>
@@ -35,7 +36,6 @@
 #include <utility>
 #include <vector>
 
-#include <gtest/gtest.h>
 #include "absl/base/casts.h"
 #include "absl/log/check.h"
 #include "absl/strings/str_cat.h"

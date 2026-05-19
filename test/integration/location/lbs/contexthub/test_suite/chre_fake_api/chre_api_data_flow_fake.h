@@ -36,39 +36,36 @@ class ChreApiDataFlowFunctions {
   // These APIs are defined at
   // chre_api/include/chre_api/chre/data_flow.h
   std::function<uint32_t(uint32_t, uint64_t, uint32_t, uint32_t, uint32_t,
-                         uint32_t, uint32_t, uint32_t, const char *,
-                         uint32_t *)>
+                         uint32_t, uint32_t, uint32_t, const char*, uint32_t*)>
       CreateAsync;
   std::function<uint32_t(uint32_t)> Destroy;
   std::function<uint32_t(uint64_t, uint64_t, uint32_t,
-                         const struct chreDataFlowSinkPolicy *)>
+                         const struct chreDataFlowSinkPolicy*)>
       SourceAddSinkAsync;
   std::function<uint32_t(
-      uint64_t, uint64_t, uint32_t, const struct chreDataFlowSinkPolicy *,
-      void *, size_t, uint32_t, uint16_t, uint32_t, chreMessageFreeFunction *)>
+      uint64_t, uint64_t, uint32_t, const struct chreDataFlowSinkPolicy*, void*,
+      size_t, uint32_t, uint16_t, uint32_t, chreMessageFreeFunction*)>
       SourceAddSinkOverSessionAsync;
   std::function<uint32_t(uint64_t, uint64_t, uint32_t,
-                         const struct chreDataFlowSinkPolicy *)>
+                         const struct chreDataFlowSinkPolicy*)>
       SourceConfigureSink;
-  std::function<uint32_t(uint32_t, uint32_t, void **, uint32_t *)>
-      SourceReserve;
+  std::function<uint32_t(uint32_t, uint32_t, void**, uint32_t*)> SourceReserve;
   std::function<uint32_t(uint32_t, uint32_t)> SourceCommit;
-  std::function<uint32_t(uint32_t, const void *, uint32_t, bool, uint32_t *)>
+  std::function<uint32_t(uint32_t, const void*, uint32_t, bool, uint32_t*)>
       SourcePush;
   std::function<uint32_t(uint32_t, uint32_t)> SourceTruncateCurVariableElement;
-  std::function<uint32_t(uint32_t, bool, uint32_t *)> SourceGetSize;
-  std::function<uint32_t(uint32_t, uint32_t *)> SourceGetCapacity;
+  std::function<uint32_t(uint32_t, bool, uint32_t*)> SourceGetSize;
+  std::function<uint32_t(uint32_t, uint32_t*)> SourceGetCapacity;
   std::function<uint32_t(uint64_t, uint32_t)> SinkEnable;
   std::function<uint32_t(uint64_t, uint32_t)> SinkDisable;
   std::function<uint32_t(uint64_t, uint32_t)> SinkGetState;
-  std::function<uint32_t(uint64_t, uint32_t, uint32_t, const void **,
-                         uint32_t *)>
+  std::function<uint32_t(uint64_t, uint32_t, uint32_t, const void**, uint32_t*)>
       SinkPeek;
   std::function<uint32_t(uint64_t, uint32_t, uint32_t)> SinkRelease;
-  std::function<uint32_t(uint64_t, uint32_t, void *, uint32_t *)> SinkPop;
+  std::function<uint32_t(uint64_t, uint32_t, void*, uint32_t*)> SinkPop;
   std::function<uint32_t(uint64_t, uint32_t, uint32_t)> SinkSeek;
-  std::function<uint32_t(uint64_t, uint32_t, uint32_t *)> SinkGetOffset;
-  std::function<uint32_t(uint64_t, uint32_t, uint32_t *)>
+  std::function<uint32_t(uint64_t, uint32_t, uint32_t*)> SinkGetOffset;
+  std::function<uint32_t(uint64_t, uint32_t, uint32_t*)>
       SinkGetHeadVariableElementSize;
 };
 
@@ -82,48 +79,48 @@ class ChreApiDataFlowFunctionsImpl {
                               uint32_t maxAverageWriteBandwidthBytesPerSecond,
                               uint32_t sinkPermissions, uint32_t elementSize,
                               uint32_t alignment, uint32_t minElementCount,
-                              uint32_t maxElementCount, const char *name,
-                              uint32_t *dataFlowId);
+                              uint32_t maxElementCount, const char* name,
+                              uint32_t* dataFlowId);
   static uint32_t Destroy(uint32_t dataFlowId);
   static uint32_t SourceAddSinkAsync(
       uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
-      const struct chreDataFlowSinkPolicy *sinkPolicy);
+      const struct chreDataFlowSinkPolicy* sinkPolicy);
   static uint32_t SourceAddSinkOverSessionAsync(
       uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
-      const struct chreDataFlowSinkPolicy *sinkPolicy, void *message,
+      const struct chreDataFlowSinkPolicy* sinkPolicy, void* message,
       size_t messageSize, uint32_t messageType, uint16_t sessionId,
-      uint32_t messagePermissions, chreMessageFreeFunction *freeCallback);
+      uint32_t messagePermissions, chreMessageFreeFunction* freeCallback);
   static uint32_t SourceConfigureSink(
       uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
-      const struct chreDataFlowSinkPolicy *sinkPolicy);
+      const struct chreDataFlowSinkPolicy* sinkPolicy);
   static uint32_t SourceReserve(uint32_t dataFlowId, uint32_t numBytes,
-                                void **data, uint32_t *reservedBytes);
+                                void** data, uint32_t* reservedBytes);
   static uint32_t SourceCommit(uint32_t dataFlowId, uint32_t numBytes);
-  static uint32_t SourcePush(uint32_t dataFlowId, const void *data,
+  static uint32_t SourcePush(uint32_t dataFlowId, const void* data,
                              uint32_t numBytes, bool allOrNothing,
-                             uint32_t *numberOfBytesPushed);
+                             uint32_t* numberOfBytesPushed);
   static uint32_t SourceTruncateCurVariableElement(uint32_t dataFlowId,
                                                    uint32_t size);
   static uint32_t SourceGetSize(uint32_t dataFlowId, bool includeReserved,
-                                uint32_t *size);
-  static uint32_t SourceGetCapacity(uint32_t dataFlowId, uint32_t *capacity);
+                                uint32_t* size);
+  static uint32_t SourceGetCapacity(uint32_t dataFlowId, uint32_t* capacity);
   static uint32_t SinkEnable(uint64_t hubId, uint32_t dataFlowId);
   static uint32_t SinkDisable(uint64_t hubId, uint32_t dataFlowId);
   static uint32_t SinkGetState(uint64_t hubId, uint32_t dataFlowId);
   static uint32_t SinkPeek(uint64_t hubId, uint32_t dataFlowId,
-                           uint32_t numRequestedBytes, const void **data,
-                           uint32_t *numBytes);
+                           uint32_t numRequestedBytes, const void** data,
+                           uint32_t* numBytes);
   static uint32_t SinkRelease(uint64_t hubId, uint32_t dataFlowId,
                               uint32_t numBytes);
-  static uint32_t SinkPop(uint64_t hubId, uint32_t dataFlowId, void *data,
-                          uint32_t *numBytes);
+  static uint32_t SinkPop(uint64_t hubId, uint32_t dataFlowId, void* data,
+                          uint32_t* numBytes);
   static uint32_t SinkSeek(uint64_t hubId, uint32_t dataFlowId,
                            uint32_t offset);
   static uint32_t SinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
-                                uint32_t *offset);
+                                uint32_t* offset);
   static uint32_t SinkGetHeadVariableElementSize(uint64_t hubId,
                                                  uint32_t dataFlowId,
-                                                 uint32_t *size);
+                                                 uint32_t* size);
 };
 
 }  // namespace lbs::contexthub

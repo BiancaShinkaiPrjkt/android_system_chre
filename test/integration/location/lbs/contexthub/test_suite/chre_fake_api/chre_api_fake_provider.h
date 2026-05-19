@@ -17,11 +17,12 @@
 #ifndef LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_FAKE_PROVIDER_H_
 #define LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_FAKE_PROVIDER_H_
 
+#include <gmock/gmock.h>
+
 #include <iostream>
 #include <memory>
 #include <utility>
 
-#include <gmock/gmock.h>
 #include "absl/base/no_destructor.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.h"
@@ -73,8 +74,7 @@ class FakeChreApiProvider {
       std::unique_ptr<ChreApiEventFunctions> api_event_calls) {
     api_event_calls_ = std::move(api_event_calls);
   }
-  void SetChreApiFunctions(
-      std::unique_ptr<ChreApiMsgFunctions> api_msg_calls) {
+  void SetChreApiFunctions(std::unique_ptr<ChreApiMsgFunctions> api_msg_calls) {
     api_msg_calls_ = std::move(api_msg_calls);
   }
   void SetChreApiFunctions(
@@ -99,7 +99,7 @@ class FakeChreApiProvider {
   ChreApiSensorFunctions* GetChreApiSensorFunctions();
   ChreApiEventFunctions* GetChreApiEventFunctions();
   ChreApiMsgFunctions* GetChreApiMsgFunctions();
-  ChreApiDataFlowFunctions *GetChreApiDataFlowFunctions();
+  ChreApiDataFlowFunctions* GetChreApiDataFlowFunctions();
 
   // Resets the implementations of the static instance to the default.
   static void ResetInstance();
