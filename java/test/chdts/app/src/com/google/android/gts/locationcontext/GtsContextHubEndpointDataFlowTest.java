@@ -77,18 +77,14 @@ public class GtsContextHubEndpointDataFlowTest extends GtsContextHubServiceTestB
     @GmsTest(requirement = "GMS-6.17-001")
     @RequiresFlagsEnabled(Flags.FLAG_FMCQ_API)
     public void testVariableSizeDataFlow() throws Exception {
-        if (Flags.fmcqSupportVariableSizedDataFlowFix()) {
-            mExecutor.testDataFlow(/* overSession= */ false, /* useFixedSizeDataFlow= */ false);
-        }
+        mExecutor.testDataFlow(/* overSession= */ false, /* useFixedSizeDataFlow= */ false);
     }
 
     @Test
     @GmsTest(requirement = "GMS-6.17-001")
     @RequiresFlagsEnabled(Flags.FLAG_FMCQ_API)
     public void testVariableSizeDataFlowOverSession() throws Exception {
-        if (Flags.fmcqSupportVariableSizedDataFlowFix()) {
-            mExecutor.testDataFlow(/* overSession= */ true, /* useFixedSizeDataFlow= */ false);
-        }
+        mExecutor.testDataFlow(/* overSession= */ true, /* useFixedSizeDataFlow= */ false);
     }
 
     @After
