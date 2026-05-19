@@ -664,6 +664,7 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
   LOGI("Adding sink to data flow (variable-size data: %d)", isVariableDataFlow);
   chreDataFlowSinkPolicy policy{
       .newDataAlertPolicy = CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_STREAMING,
+      .newDataAlertPolicyData = {0},
       .overwritePolicy = CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_DISALLOWED};
   uint64_t hubId = isVariableDataFlow ? mManager.mVariableDataFlowSink->hubId()
                                       : mManager.mDataFlowSink->hubId();
