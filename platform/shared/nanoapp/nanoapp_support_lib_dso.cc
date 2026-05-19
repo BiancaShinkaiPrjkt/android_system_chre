@@ -741,13 +741,14 @@ uint32_t chreDataFlowCreateAsync(
                     maxAverageWriteBandwidthBytesPerSecond, sinkPermissions,
                     elementSize, alignment, minElementCount, maxElementCount,
                     name, dataFlowId)
-             : CHRE_STATUS_UNIMPLEMENTED;
+             : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowDestroy(uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowDestroy);
-  return fptr != nullptr ? fptr(dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -756,7 +757,7 @@ uint32_t chreDataFlowSourceAddSinkAsync(
     const struct chreDataFlowSinkPolicy *sinkPolicy) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceAddSinkAsync);
   return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -769,7 +770,7 @@ uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
   return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy,
                                 message, messageSize, messageType, sessionId,
                                 messagePermissions, freeCallback)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -778,7 +779,7 @@ uint32_t chreDataFlowSourceConfigureSink(
     const struct chreDataFlowSinkPolicy *sinkPolicy) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceConfigureSink);
   return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -786,14 +787,14 @@ uint32_t chreDataFlowSourceReserve(uint32_t dataFlowId, uint32_t numBytes,
                                    void **data, uint32_t *reservedBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceReserve);
   return fptr != nullptr ? fptr(dataFlowId, numBytes, data, reservedBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceCommit);
   return fptr != nullptr ? fptr(dataFlowId, numBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -803,7 +804,7 @@ uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourcePush);
   return fptr != nullptr ? fptr(dataFlowId, data, numBytes, allOrNothing,
                                 numberOfBytesPushed)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -811,7 +812,8 @@ uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
                                                       uint32_t size) {
   auto *fptr =
       CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceTruncateCurVariableElement);
-  return fptr != nullptr ? fptr(dataFlowId, size) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(dataFlowId, size)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -819,7 +821,7 @@ uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId, bool includeReserved,
                                    uint32_t *size) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetSize);
   return fptr != nullptr ? fptr(dataFlowId, includeReserved, size)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -827,25 +829,28 @@ uint32_t chreDataFlowSourceGetCapacity(uint32_t dataFlowId,
                                        uint32_t *capacity) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetCapacity);
   return fptr != nullptr ? fptr(dataFlowId, capacity)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSinkEnable(uint64_t hubId, uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkEnable);
-  return fptr != nullptr ? fptr(hubId, dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSinkDisable(uint64_t hubId, uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkDisable);
-  return fptr != nullptr ? fptr(hubId, dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetState);
-  return fptr != nullptr ? fptr(hubId, dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -855,7 +860,7 @@ uint32_t chreDataFlowSinkPeek(uint64_t hubId, uint32_t dataFlowId,
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkPeek);
   return fptr != nullptr
              ? fptr(hubId, dataFlowId, numRequestedBytes, data, numBytes)
-             : CHRE_STATUS_UNIMPLEMENTED;
+             : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -863,7 +868,7 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
                                  uint32_t numBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkRelease);
   return fptr != nullptr ? fptr(hubId, dataFlowId, numBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -871,7 +876,7 @@ uint32_t chreDataFlowSinkPop(uint64_t hubId, uint32_t dataFlowId, void *data,
                              uint32_t *numBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkPop);
   return fptr != nullptr ? fptr(hubId, dataFlowId, data, numBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -879,7 +884,7 @@ uint32_t chreDataFlowSinkSeek(uint64_t hubId, uint32_t dataFlowId,
                               uint32_t offset) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkSeek);
   return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -887,7 +892,7 @@ uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
                                    uint32_t *offset) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetOffset);
   return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -896,7 +901,7 @@ uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId,
                                                     uint32_t *size) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetHeadVariableElementSize);
   return fptr != nullptr ? fptr(hubId, dataFlowId, size)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 #endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
 
