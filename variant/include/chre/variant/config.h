@@ -61,11 +61,6 @@
 #define CHRE_MULTI_THREADING_ENABLED 0
 #endif  // CHRE_MULTI_THREADING_ENABLED
 
-// Temporary flag to disable AtomicUint8 until all platforms implement it
-#ifndef CHRE_ATOMIC_UINT8_ENABLED
-#define CHRE_ATOMIC_UINT8_ENABLED 0
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
-
 // Temporary flag to disable AtomicUint32Ref until all platforms implement it
 #ifndef CHRE_ATOMIC_UINT32_REF_ENABLED
 #define CHRE_ATOMIC_UINT32_REF_ENABLED 0
@@ -85,7 +80,7 @@
 
 // CHRE_ATOMIC_UINT8_ENABLED and CHRE_PLATFORM_EVENT_LOOP_ENABLED must be
 // enabled for multi-threading.
-#if CHRE_MULTI_THREADING_ENABLED && \
-    (!CHRE_ATOMIC_UINT8_ENABLED || !CHRE_PLATFORM_EVENT_LOOP_ENABLED)
-#error "Multi-threading requires atomic uint8 and platform event loop"
+// CHRE_PLATFORM_EVENT_LOOP_ENABLED must be enabled for multi-threading.
+#if CHRE_MULTI_THREADING_ENABLED && !CHRE_PLATFORM_EVENT_LOOP_ENABLED
+#error "Multi-threading requires platform event loop"
 #endif
