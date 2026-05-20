@@ -67,7 +67,7 @@ class ScenarioX : public lbs::contexthub::testing::DataFeedBase {
   // return initial_loc + v*t
   SafeChreGnssLocationEvent* ReceivedGnssLocationEventRequestAtTime(
       uint64_t t_ns, uint32_t min_interval_ms,
-      uint32_t min_time_to_next_fix_ms) override {
+      uint32_t /* min_time_to_next_fix_ms */) override {
     // respond twice as fast as expected.
     uint64_t next_measure_t = t_ns + min_interval_ms * kMillisToNano / 2;
     prev_loc_.first += velocity_m_per_second_.first *

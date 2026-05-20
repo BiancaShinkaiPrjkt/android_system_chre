@@ -57,7 +57,7 @@ class GnssData : public lbs::contexthub::testing::DataFeedBase {
 
   SafeChreGnssLocationEvent* ReceivedGnssLocationEventRequestAtTime(
       uint64_t t_ns, uint32_t min_interval_ms,
-      uint32_t min_time_to_next_fix_ms) override {
+      uint32_t /* min_time_to_next_fix_ms */) override {
     return EmptyChreGnssLocationEvent(t_ns + min_interval_ms * kMillisToNano);
   }
 };

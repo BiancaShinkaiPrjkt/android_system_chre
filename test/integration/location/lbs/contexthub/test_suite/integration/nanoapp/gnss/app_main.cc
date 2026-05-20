@@ -17,6 +17,7 @@
 #include <chre.h>
 #include <unistd.h>
 
+#include <cinttypes>
 #include <cstddef>
 #include <cstdint>
 
@@ -43,13 +44,14 @@ void DeleteInt(void* msg, size_t /* messageSize */) {
   delete int_msg;
 }
 
-void nanoappHandleEvent(uint32_t sender_instance_id, uint16_t event_type,
+void nanoappHandleEvent(uint32_t /* sender_instance_id */, uint16_t event_type,
                         const void* event_data) {
   if (event_type == CHRE_EVENT_GNSS_LOCATION) {
     nb_of_events_received++;
     auto event = static_cast<const chreGnssLocationEvent*>(event_data);
-    LOGD("Received event at time=%lu with lat=%d and long=%d", event->timestamp,
-         event->latitude_deg_e7, event->longitude_deg_e7);
+    LOGD("Received event at time=%" PRIu64 " with lat=%" PRId32
+         " and long=%" PRId32,
+         event->timestamp, event->latitude_deg_e7, event->longitude_deg_e7);
 
     if (nb_of_events_received == 5) {
       int* zero = new int(0);
