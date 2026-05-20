@@ -955,6 +955,17 @@ class WifiRequestManager : public NonCopyable {
    */
   void cancelScanRequestTimer();
 
+  /**
+   * Clears the system timer tracking timeout of the configure scan monitor
+   * request.
+   */
+  void cancelConfigureScanMonitorTimer();
+
+  /**
+   * Clears the system timer tracking timeout of the ranging request.
+   */
+  void cancelRangingRequestTimer();
+
   void resetScanEventResultCountAccumulator() {
     mScanEventResultCountAccumulator = 0;
     mScanRequestResultsArePending = false;

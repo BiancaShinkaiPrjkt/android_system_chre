@@ -430,6 +430,22 @@ void WifiRequestManager::cancelScanRequestTimer() {
   }
 }
 
+void WifiRequestManager::cancelConfigureScanMonitorTimer() {
+  if (mConfigureScanMonitorTimeoutHandle != CHRE_TIMER_INVALID) {
+    EventLoopManagerSingleton::get()->cancelDelayedCallback(
+        mConfigureScanMonitorTimeoutHandle);
+    mConfigureScanMonitorTimeoutHandle = CHRE_TIMER_INVALID;
+  }
+}
+
+void WifiRequestManager::cancelRangingRequestTimer() {
+  if (mRequestRangingTimeoutHandle != CHRE_TIMER_INVALID) {
+    EventLoopManagerSingleton::get()->cancelDelayedCallback(
+        mRequestRangingTimeoutHandle);
+    mRequestRangingTimeoutHandle = CHRE_TIMER_INVALID;
+  }
+}
+
 bool WifiRequestManager::nanoappHasPendingScanRequest(
     uint16_t instanceId) const {
   for (const auto &scanRequest : mPendingScanRequests) {
@@ -482,9 +498,6 @@ bool WifiRequestManager::requestScan(Nanoapp *nanoapp,
 
 void WifiRequestManager::handleScanMonitorStateChange(bool enabled,
                                                       uint8_t errorCode) {
-  EventLoopManagerSingleton::get()->cancelDelayedCallback(
-      mConfigureScanMonitorTimeoutHandle);
-  mConfigureScanMonitorTimeoutHandle = CHRE_TIMER_INVALID;
   struct CallbackState {
     bool enabled;
     uint8_t errorCode;
@@ -530,9 +543,6 @@ void WifiRequestManager::handleScanResponse(bool pending, uint8_t errorCode) {
 
 void WifiRequestManager::handleRangingEvent(
     uint8_t errorCode, struct chreWifiRangingEvent *event) {
-  EventLoopManagerSingleton::get()->cancelDelayedCallback(
-      mRequestRangingTimeoutHandle);
-  mRequestRangingTimeoutHandle = CHRE_TIMER_INVALID;
   auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
     uint8_t cbErrorCode = NestedDataPtr<uint8_t>(extraData);
     EventLoopManagerSingleton::get()
@@ -1116,6 +1126,8 @@ void WifiRequestManager::handleScanEventSync(chreWifiScanEvent *event) {
 
 void WifiRequestManager::handleScanMonitorStateChangeSync(bool enabled,
                                                           uint8_t errorCode) {
+  cancelConfigureScanMonitorTimer();
+
   addDebugLog(DebugLogEntry::forScanMonitorResult(
       mPendingScanMonitorRequests.empty()
           ? kSystemInstanceId
@@ -1325,6 +1337,8 @@ bool WifiRequestManager::dispatchQueuedScanRequests() {
 
 void WifiRequestManager::handleRangingEventSync(
     uint8_t errorCode, struct chreWifiRangingEvent *event) {
+  cancelRangingRequestTimer();
+
   if (!areRequiredSettingsEnabled()) {
     errorCode = CHRE_ERROR_FUNCTION_DISABLED;
   }
