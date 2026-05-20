@@ -65,7 +65,7 @@ namespace chre {
 WifiRequestManager::DebugLogEntry
 WifiRequestManager::DebugLogEntry::forScanRequest(
     uint16_t nanoappInstanceId, const chreWifiScanParams &scanParams,
-    bool syncResult) {
+    bool syncResult, uint32_t timerHandle) {
   DebugLogEntry entry;
   entry.timestamp = SystemTime::getMonotonicTime();
   entry.logType = WifiScanLogType::SCAN_REQUEST;
@@ -78,6 +78,7 @@ WifiRequestManager::DebugLogEntry::forScanRequest(
   entry.scanRequest.radioChainPref = scanParams.radioChainPref;
   entry.scanRequest.channelSet = scanParams.channelSet;
   entry.scanRequest.syncResult = syncResult;
+  entry.scanRequest.timerHandle = timerHandle;
   return entry;
 }
 
@@ -780,13 +781,14 @@ void WifiRequestManager::dumpDebugLog(const DebugLogEntry &log,
   debugDump.print("  ts=%" PRIu64 " ", log.timestamp.toRawNanoseconds());
   switch (log.logType) {
     case WifiScanLogType::SCAN_REQUEST:
-      debugDump.print("scanReq: nappId=%" PRIu16 " scanType=%" PRIu8
-                      " maxScanAge(ms)=%" PRIu16 " radioChainPref=%" PRIu8
-                      " channelSet=%" PRIu8 " syncResult=%d\n",
-                      log.scanRequest.nanoappInstanceId,
-                      log.scanRequest.scanType, log.scanRequest.maxScanAgeMs,
-                      log.scanRequest.radioChainPref,
-                      log.scanRequest.channelSet, log.scanRequest.syncResult);
+      debugDump.print(
+          "scanReq: nappId=%" PRIu16 " scanType=%" PRIu8
+          " maxScanAge(ms)=%" PRIu16 " radioChainPref=%" PRIu8
+          " channelSet=%" PRIu8 " syncResult=%d timerHandle=0x%" PRIx32 "\n",
+          log.scanRequest.nanoappInstanceId, log.scanRequest.scanType,
+          log.scanRequest.maxScanAgeMs, log.scanRequest.radioChainPref,
+          log.scanRequest.channelSet, log.scanRequest.syncResult,
+          log.scanRequest.timerHandle);
       break;
     case WifiScanLogType::SCAN_RESPONSE:
       debugDump.print("scanRsp: nappId=0x%" PRIx16 " pending=%" PRIu8
@@ -1315,14 +1317,18 @@ bool WifiRequestManager::dispatchQueuedScanRequests() {
     } else {
       bool syncResult =
           mPlatformWifi.requestScan(&currentScanRequest.scanParams);
-      addDebugLog(DebugLogEntry::forScanRequest(
-          currentScanRequest.nanoappInstanceId, currentScanRequest.scanParams,
-          syncResult));
+      uint32_t timerHandle = CHRE_TIMER_INVALID;
       if (!syncResult) {
         asyncError = CHRE_ERROR;
       } else {
         currentScanRequest.dispatched = true;
         mScanRequestTimeoutHandle = setScanRequestTimer();
+        timerHandle = mScanRequestTimeoutHandle;
+      }
+      addDebugLog(DebugLogEntry::forScanRequest(
+          currentScanRequest.nanoappInstanceId, currentScanRequest.scanParams,
+          syncResult, timerHandle));
+      if (syncResult) {
         return true;
       }
     }
