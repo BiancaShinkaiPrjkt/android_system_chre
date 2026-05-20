@@ -50,6 +50,19 @@ class ChreWifiFunction : public ChreApiWifiFunctions {
   uint32_t GetCapabilities() override { return 1 << 20; }
 };
 
+class ChreDataFlowFunction : public ChreApiDataFlowFunctions {
+ public:
+  uint32_t CreateAsync(uint32_t /*sinkDomains*/,
+                       uint64_t /*minAverageWriteIntervalNs*/,
+                       uint32_t /*maxAverageWriteBandwidthBytesPerSecond*/,
+                       uint32_t /*sinkPermissions*/, uint32_t /*elementSize*/,
+                       uint32_t /*alignment*/, uint32_t /*minElementCount*/,
+                       uint32_t /*maxElementCount*/, const char * /*name*/,
+                       uint32_t * /*dataFlowId*/) override {
+    return CHRE_STATUS_OK;
+  }
+};
+
 TEST_NANOAPP(ChreApiReFakeTest, OverridesChreGetTime) {
   FakeChreApiProvider::GetInstance()->SetChreApiFunctions(
       std::make_unique<ChreReFunction>());
@@ -101,16 +114,8 @@ TEST_NANOAPP(ChreApiDataFlowFakeTest, TestDataFlowFunctions) {
       chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
       CHRE_STATUS_OK);
 
-  auto data_flow_calls = std::make_unique<ChreApiDataFlowFunctions>();
-  data_flow_calls->CreateAsync =
-      [](uint32_t /*sinkDomains*/, uint64_t /*minAverageWriteIntervalNs*/,
-         uint32_t /*maxAverageWriteBandwidthBytesPerSecond*/,
-         uint32_t /*sinkPermissions*/, uint32_t /*elementSize*/,
-         uint32_t /*alignment*/, uint32_t /*minElementCount*/,
-         uint32_t /*maxElementCount*/, const char* /*name*/,
-         uint32_t* /*dataFlowId*/) { return CHRE_STATUS_OK; };
   FakeChreApiProvider::GetInstance()->SetChreApiFunctions(
-      std::move(data_flow_calls));
+      std::make_unique<ChreDataFlowFunction>());
 
   EXPECT_EQ(
       chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),

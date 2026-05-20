@@ -19,17 +19,19 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "chre/core/event_loop_manager.h"
-#include "chre/core/nanoapp.h"
-#include "chre/platform/shared/memory.h"
 #include "chre/util/macros.h"
 #include "chre_api/chre/common.h"
 #include "chre_api/chre/data_flow.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+#include "chre/core/event_loop_manager.h"
+#include "chre/core/nanoapp.h"
+
 using ::chre::EventLoopManager;
 using ::chre::EventLoopManagerSingleton;
 using ::chre::Nanoapp;
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 
 DLL_EXPORT uint32_t chreDataFlowCreateAsync(
     uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
@@ -193,11 +195,11 @@ DLL_EXPORT uint32_t chreDataFlowSinkGetHeadVariableElementSize(
 
 namespace lbs::contexthub {
 
-uint32_t ChreApiDataFlowFunctionsImpl::CreateAsync(
+uint32_t ChreApiDataFlowFunctions::CreateAsync(
     uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
     uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
     uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
-    uint32_t maxElementCount, const char* name, uint32_t* dataFlowId) {
+    uint32_t maxElementCount, const char *name, uint32_t *dataFlowId) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
@@ -221,7 +223,7 @@ uint32_t ChreApiDataFlowFunctionsImpl::CreateAsync(
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::Destroy(uint32_t dataFlowId) {
+uint32_t ChreApiDataFlowFunctions::Destroy(uint32_t dataFlowId) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().destroyDataFlow(
@@ -232,9 +234,9 @@ uint32_t ChreApiDataFlowFunctionsImpl::Destroy(uint32_t dataFlowId) {
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceAddSinkAsync(
+uint32_t ChreApiDataFlowFunctions::SourceAddSinkAsync(
     uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
-    const struct chreDataFlowSinkPolicy* sinkPolicy) {
+    const struct chreDataFlowSinkPolicy *sinkPolicy) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
@@ -249,11 +251,11 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceAddSinkAsync(
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceAddSinkOverSessionAsync(
+uint32_t ChreApiDataFlowFunctions::SourceAddSinkOverSessionAsync(
     uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
-    const struct chreDataFlowSinkPolicy* sinkPolicy, void* message,
+    const struct chreDataFlowSinkPolicy *sinkPolicy, void *message,
     size_t messageSize, uint32_t messageType, uint16_t sessionId,
-    uint32_t messagePermissions, chreMessageFreeFunction* freeCallback) {
+    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   uint32_t success = CHRE_STATUS_UNIMPLEMENTED;
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
@@ -285,9 +287,9 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceAddSinkOverSessionAsync(
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceConfigureSink(
+uint32_t ChreApiDataFlowFunctions::SourceConfigureSink(
     uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
-    const struct chreDataFlowSinkPolicy* sinkPolicy) {
+    const struct chreDataFlowSinkPolicy *sinkPolicy) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
@@ -302,10 +304,9 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceConfigureSink(
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceReserve(uint32_t dataFlowId,
-                                                     uint32_t numBytes,
-                                                     void** data,
-                                                     uint32_t* reservedBytes) {
+uint32_t ChreApiDataFlowFunctions::SourceReserve(uint32_t dataFlowId,
+                                                 uint32_t numBytes, void **data,
+                                                 uint32_t *reservedBytes) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sourceReserve(
@@ -319,8 +320,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceReserve(uint32_t dataFlowId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceCommit(uint32_t dataFlowId,
-                                                    uint32_t numBytes) {
+uint32_t ChreApiDataFlowFunctions::SourceCommit(uint32_t dataFlowId,
+                                                uint32_t numBytes) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sourceCommit(
@@ -332,9 +333,11 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceCommit(uint32_t dataFlowId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourcePush(
-    uint32_t dataFlowId, const void* data, uint32_t numBytes, bool allOrNothing,
-    uint32_t* numberOfBytesPushed) {
+uint32_t ChreApiDataFlowFunctions::SourcePush(uint32_t dataFlowId,
+                                              const void *data,
+                                              uint32_t numBytes,
+                                              bool allOrNothing,
+                                              uint32_t *numberOfBytesPushed) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sourcePush(
@@ -349,7 +352,7 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourcePush(
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceTruncateCurVariableElement(
+uint32_t ChreApiDataFlowFunctions::SourceTruncateCurVariableElement(
     uint32_t dataFlowId, uint32_t size) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
@@ -363,9 +366,9 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceTruncateCurVariableElement(
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceGetSize(uint32_t dataFlowId,
-                                                     bool includeReserved,
-                                                     uint32_t* size) {
+uint32_t ChreApiDataFlowFunctions::SourceGetSize(uint32_t dataFlowId,
+                                                 bool includeReserved,
+                                                 uint32_t *size) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sourceGetSize(
@@ -378,8 +381,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceGetSize(uint32_t dataFlowId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SourceGetCapacity(uint32_t dataFlowId,
-                                                         uint32_t* capacity) {
+uint32_t ChreApiDataFlowFunctions::SourceGetCapacity(uint32_t dataFlowId,
+                                                     uint32_t *capacity) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
@@ -392,8 +395,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SourceGetCapacity(uint32_t dataFlowId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkEnable(uint64_t hubId,
-                                                  uint32_t dataFlowId) {
+uint32_t ChreApiDataFlowFunctions::SinkEnable(uint64_t hubId,
+                                              uint32_t dataFlowId) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkEnable(
@@ -405,8 +408,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkEnable(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkDisable(uint64_t hubId,
-                                                   uint32_t dataFlowId) {
+uint32_t ChreApiDataFlowFunctions::SinkDisable(uint64_t hubId,
+                                               uint32_t dataFlowId) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkDisable(
@@ -418,8 +421,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkDisable(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkGetState(uint64_t hubId,
-                                                    uint32_t dataFlowId) {
+uint32_t ChreApiDataFlowFunctions::SinkGetState(uint64_t hubId,
+                                                uint32_t dataFlowId) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkGetState(
@@ -431,11 +434,10 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkGetState(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkPeek(uint64_t hubId,
-                                                uint32_t dataFlowId,
-                                                uint32_t numRequestedBytes,
-                                                const void** data,
-                                                uint32_t* numBytes) {
+uint32_t ChreApiDataFlowFunctions::SinkPeek(uint64_t hubId, uint32_t dataFlowId,
+                                            uint32_t numRequestedBytes,
+                                            const void **data,
+                                            uint32_t *numBytes) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkPeek(
@@ -450,9 +452,9 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkPeek(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkRelease(uint64_t hubId,
-                                                   uint32_t dataFlowId,
-                                                   uint32_t numBytes) {
+uint32_t ChreApiDataFlowFunctions::SinkRelease(uint64_t hubId,
+                                               uint32_t dataFlowId,
+                                               uint32_t numBytes) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkRelease(
@@ -465,9 +467,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkRelease(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkPop(uint64_t hubId,
-                                               uint32_t dataFlowId, void* data,
-                                               uint32_t* numBytes) {
+uint32_t ChreApiDataFlowFunctions::SinkPop(uint64_t hubId, uint32_t dataFlowId,
+                                           void *data, uint32_t *numBytes) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkPop(
@@ -481,9 +482,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkPop(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkSeek(uint64_t hubId,
-                                                uint32_t dataFlowId,
-                                                uint32_t offset) {
+uint32_t ChreApiDataFlowFunctions::SinkSeek(uint64_t hubId, uint32_t dataFlowId,
+                                            uint32_t offset) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkSeek(
@@ -496,9 +496,9 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkSeek(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkGetOffset(uint64_t hubId,
-                                                     uint32_t dataFlowId,
-                                                     uint32_t* offset) {
+uint32_t ChreApiDataFlowFunctions::SinkGetOffset(uint64_t hubId,
+                                                 uint32_t dataFlowId,
+                                                 uint32_t *offset) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getDataFlowManager().sinkGetOffset(
@@ -511,8 +511,8 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkGetOffset(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-uint32_t ChreApiDataFlowFunctionsImpl::SinkGetHeadVariableElementSize(
-    uint64_t hubId, uint32_t dataFlowId, uint32_t* size) {
+uint32_t ChreApiDataFlowFunctions::SinkGetHeadVariableElementSize(
+    uint64_t hubId, uint32_t dataFlowId, uint32_t *size) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
@@ -524,32 +524,6 @@ uint32_t ChreApiDataFlowFunctionsImpl::SinkGetHeadVariableElementSize(
   UNUSED_VAR(size);
   return CHRE_STATUS_UNIMPLEMENTED;
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
-}
-
-ChreApiDataFlowFunctions::ChreApiDataFlowFunctions() {
-  CreateAsync = ChreApiDataFlowFunctionsImpl::CreateAsync;
-  Destroy = ChreApiDataFlowFunctionsImpl::Destroy;
-  SourceAddSinkAsync = ChreApiDataFlowFunctionsImpl::SourceAddSinkAsync;
-  SourceAddSinkOverSessionAsync =
-      ChreApiDataFlowFunctionsImpl::SourceAddSinkOverSessionAsync;
-  SourceConfigureSink = ChreApiDataFlowFunctionsImpl::SourceConfigureSink;
-  SourceReserve = ChreApiDataFlowFunctionsImpl::SourceReserve;
-  SourceCommit = ChreApiDataFlowFunctionsImpl::SourceCommit;
-  SourcePush = ChreApiDataFlowFunctionsImpl::SourcePush;
-  SourceTruncateCurVariableElement =
-      ChreApiDataFlowFunctionsImpl::SourceTruncateCurVariableElement;
-  SourceGetSize = ChreApiDataFlowFunctionsImpl::SourceGetSize;
-  SourceGetCapacity = ChreApiDataFlowFunctionsImpl::SourceGetCapacity;
-  SinkEnable = ChreApiDataFlowFunctionsImpl::SinkEnable;
-  SinkDisable = ChreApiDataFlowFunctionsImpl::SinkDisable;
-  SinkGetState = ChreApiDataFlowFunctionsImpl::SinkGetState;
-  SinkPeek = ChreApiDataFlowFunctionsImpl::SinkPeek;
-  SinkRelease = ChreApiDataFlowFunctionsImpl::SinkRelease;
-  SinkPop = ChreApiDataFlowFunctionsImpl::SinkPop;
-  SinkSeek = ChreApiDataFlowFunctionsImpl::SinkSeek;
-  SinkGetOffset = ChreApiDataFlowFunctionsImpl::SinkGetOffset;
-  SinkGetHeadVariableElementSize =
-      ChreApiDataFlowFunctionsImpl::SinkGetHeadVariableElementSize;
 }
 
 }  // namespace lbs::contexthub
