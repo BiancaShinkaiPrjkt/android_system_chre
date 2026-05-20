@@ -28,6 +28,7 @@ COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_log/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_memory/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1/public
+COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1/public_overrides
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1_adapter/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v2/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_numeric/public
