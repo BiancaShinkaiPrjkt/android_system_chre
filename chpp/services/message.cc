@@ -30,7 +30,6 @@
 #include "chpp/services.h"
 #include "chre/util/pigweed/pal_pw_allocator.h"
 #include "chre/util/system/message_common.h"
-#include "chre/util/unique_ptr.h"
 #include "pw_allocator/unique_ptr.h"
 
 /************************************************
@@ -88,6 +87,8 @@ struct ChppMsgServiceState {
   struct ChppIncomingRequestState closeSession;
   struct ChppIncomingRequestState openSessionComplete;
   struct ChppIncomingRequestState sendMessage;
+  struct ChppIncomingRequestState registerEndpoint;
+  struct ChppIncomingRequestState publishService;
 
   struct chreMsgEndpointInfo endpointInfo;
 };
@@ -138,6 +139,12 @@ static enum ChppAppErrorCode chppMsgServiceOpenSessionComplete(
     struct ChppMsgServiceState *messageServiceContext,
     struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
 static enum ChppAppErrorCode chppMsgServiceSendMessage(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
+static enum ChppAppErrorCode chppMsgServiceRegisterEndpoint(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
+static enum ChppAppErrorCode chppMsgServicePublishService(
     struct ChppMsgServiceState *messageServiceContext,
     struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
 
@@ -231,6 +238,22 @@ static enum ChppAppErrorCode chppDispatchMsgRequest(void *serviceContext,
       chppTimestampIncomingRequest(inReqState, rxHeader);
       error =
           chppMsgServiceSendMessage(messageServiceContext, rxHeader, buf, len);
+      break;
+    }
+
+    case CHPP_MESSAGE_REGISTER_ENDPOINT: {
+      inReqState = &messageServiceContext->registerEndpoint;
+      chppTimestampIncomingRequest(inReqState, rxHeader);
+      error = chppMsgServiceRegisterEndpoint(messageServiceContext, rxHeader,
+                                             buf, len);
+      break;
+    }
+
+    case CHPP_MESSAGE_PUBLISH_SERVICE: {
+      inReqState = &messageServiceContext->publishService;
+      chppTimestampIncomingRequest(inReqState, rxHeader);
+      error = chppMsgServicePublishService(messageServiceContext, rxHeader, buf,
+                                           len);
       break;
     }
 
@@ -461,6 +484,69 @@ static enum ChppAppErrorCode chppMsgServiceSendMessage(
   return error;
 }
 
+static enum ChppAppErrorCode chppMsgServiceRegisterEndpoint(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len) {
+  UNUSED_VAR(buf);
+  UNUSED_VAR(len);
+  enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
+
+  if (!messageServiceContext->api->registerEndpoint()) {
+    error = CHPP_APP_ERROR_UNSPECIFIED;
+  }
+
+  struct ChppMsgRegisterEndpointResponse *response = chppAllocResponseFixed(
+      requestHeader, struct ChppMsgRegisterEndpointResponse);
+
+  if (response == NULL) {
+    CHPP_LOG_OOM();
+    error = CHPP_APP_ERROR_OOM;
+  } else {
+    response->header.error = (uint8_t)error;
+    chppSendTimestampedResponseOrFail(messageServiceContext->service.appContext,
+                                      &messageServiceContext->registerEndpoint,
+                                      &response->header, sizeof(*response));
+  }
+  return error;
+}
+
+static enum ChppAppErrorCode chppMsgServicePublishService(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len) {
+  enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
+
+  if (len < sizeof(struct ChppMsgServiceInfo)) {
+    error = CHPP_APP_ERROR_INVALID_ARG;
+  } else {
+    struct ChppMsgServiceInfo *parameters = (struct ChppMsgServiceInfo *)buf;
+
+    struct chreMsgServiceInfo serviceInfo = {
+        .majorVersion = parameters->majorVersion,
+        .minorVersion = parameters->minorVersion,
+        .serviceDescriptor = parameters->serviceDescriptor,
+        .serviceFormat = parameters->serviceFormat,
+    };
+
+    if (!messageServiceContext->api->publishService(&serviceInfo)) {
+      error = CHPP_APP_ERROR_UNSPECIFIED;
+    }
+  }
+
+  struct ChppMsgPublishServiceResponse *response = chppAllocResponseFixed(
+      requestHeader, struct ChppMsgPublishServiceResponse);
+
+  if (response == NULL) {
+    CHPP_LOG_OOM();
+    error = CHPP_APP_ERROR_OOM;
+  } else {
+    response->header.error = (uint8_t)error;
+    chppSendTimestampedResponseOrFail(messageServiceContext->service.appContext,
+                                      &messageServiceContext->publishService,
+                                      &response->header, sizeof(*response));
+  }
+  return error;
+}
+
 /************************************************
  *  chppMsgEndpointCallbacks Functions
  ***********************************************/
@@ -621,9 +707,9 @@ void ChppMsgEndpointCallbacks::onReset() {
 void chppRegisterMessageService(struct ChppAppState *appContext) {
   static ChppMsgEndpointCallbacks chppMsgEndpointCallbacks;
 
-  // registerChppMsgEndpoint will generates an endpoint ID
+  // createChppMsgEndpoint will generates an endpoint ID
   gMsgServiceContext.api =
-      registerChppMsgEndpoint(appContext, &chppMsgEndpointCallbacks);
+      createChppMsgEndpoint(appContext, &chppMsgEndpointCallbacks);
 
   if (gMsgServiceContext.api == nullptr) {
     CHPP_DEBUG_ASSERT_LOG(false,

@@ -316,12 +316,15 @@ TEST_F(MessageClientTests, OpenSessionTest) {
   EXPECT_TRUE(chppTransportWaitForResetComplete(&mServiceTransportContext,
                                                 kResetWaitTimeMs));
 
-  gApi = registerChppMsgEndpoint(nullptr, &gCallbacks);
+  gApi = createChppMsgEndpoint(nullptr, &gCallbacks);
   ASSERT_NE(gApi, nullptr);
 
+  bool success = gApi->registerEndpoint();
+  EXPECT_TRUE(success);
+
   gSessionId = CHRE_MSG_SESSION_ID_INVALID;
-  bool success = gApi->openSession(kFromEndpointId, kChreMessageHubId,
-                                   kTestNanoappId, kTestServiceDescriptor);
+  success = gApi->openSession(kFromEndpointId, kChreMessageHubId,
+                              kTestNanoappId, kTestServiceDescriptor);
   ASSERT_TRUE(success);
 
   // check onSessionOpened() callback
@@ -355,8 +358,11 @@ TEST_F(MessageClientTests, SendMessageTest) {
   EXPECT_TRUE(chppTransportWaitForResetComplete(&mServiceTransportContext,
                                                 kResetWaitTimeMs));
 
-  gApi = registerChppMsgEndpoint(nullptr, &gCallbacks);
+  gApi = createChppMsgEndpoint(nullptr, &gCallbacks);
   ASSERT_NE(gApi, nullptr);
+
+  bool success = gApi->registerEndpoint();
+  EXPECT_TRUE(success);
 
   // Create the message
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
@@ -364,9 +370,9 @@ TEST_F(MessageClientTests, SendMessageTest) {
       createMessageData(allocator, kMessageSize);
 
   gMessageVerified = false;
-  bool success = gApi->sendMessage(std::move(messageData), /* messageType */ 0,
-                                   /* messagePermission */ 0, kTestSessionId,
-                                   kFromEndpointId);
+  success = gApi->sendMessage(std::move(messageData), /* messageType */ 0,
+                              /* messagePermission */ 0, kTestSessionId,
+                              kFromEndpointId);
   ASSERT_TRUE(success);
 
   // check onMessageReceived() callback
@@ -393,8 +399,11 @@ TEST_F(MessageClientTests, SessionRequestTest) {
   EXPECT_TRUE(chppTransportWaitForResetComplete(&mServiceTransportContext,
                                                 kResetWaitTimeMs));
 
-  gApi = registerChppMsgEndpoint(nullptr, &gCallbacks);
+  gApi = createChppMsgEndpoint(nullptr, &gCallbacks);
   ASSERT_NE(gApi, nullptr);
+
+  bool success = gApi->registerEndpoint();
+  EXPECT_TRUE(success);
 
   gSessionId = CHRE_MSG_SESSION_ID_INVALID;
   chrePalMsgSendNotification(CHPP_MESSAGE_ON_SESSION_OPEN_REQUEST,
@@ -428,8 +437,11 @@ TEST_F(MessageClientTests, EndpointReadyTest) {
   EXPECT_TRUE(chppTransportWaitForResetComplete(&mServiceTransportContext,
                                                 kResetWaitTimeMs));
 
-  gApi = registerChppMsgEndpoint(nullptr, &gCallbacks);
+  gApi = createChppMsgEndpoint(nullptr, &gCallbacks);
   ASSERT_NE(gApi, nullptr);
+
+  bool success = gApi->registerEndpoint();
+  EXPECT_TRUE(success);
 
   gHubId = 0;
   gEndpointId = 0;
@@ -447,4 +459,41 @@ TEST_F(MessageClientTests, EndpointReadyTest) {
   t2.join();
 }
 
+TEST_F(MessageClientTests, PublishServiceTest) {
+  std::thread t1(workThread, &mClientTransportContext);
+  std::this_thread::sleep_for(std::chrono::milliseconds(450));
+  std::thread t2(workThread, &mServiceTransportContext);
+
+  mClientLinkContext.linkEstablished = true;
+  mServiceLinkContext.linkEstablished = true;
+
+  EXPECT_TRUE(chppTransportWaitForResetComplete(&mClientTransportContext,
+                                                kResetWaitTimeMs));
+  EXPECT_TRUE(chppTransportWaitForResetComplete(&mServiceTransportContext,
+                                                kResetWaitTimeMs));
+
+  gApi = createChppMsgEndpoint(nullptr, &gCallbacks);
+  ASSERT_NE(gApi, nullptr);
+
+  bool success = gApi->registerEndpoint();
+  EXPECT_TRUE(success);
+
+  struct chreMsgServiceInfo service = {
+      .majorVersion = 1,
+      .minorVersion = 0,
+      .serviceFormat = 0,
+      .serviceDescriptor = kTestServiceDescriptor,
+  };
+
+  success = gApi->publishService(&service);
+  EXPECT_TRUE(success);
+
+  // clean up
+  chppWorkThreadStop(&mClientTransportContext);
+  chppWorkThreadStop(&mServiceTransportContext);
+  t1.join();
+  t2.join();
+}
+
 }  // namespace chpp::test
+
