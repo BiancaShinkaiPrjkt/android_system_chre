@@ -44,7 +44,7 @@ atest count_aps_nanoapp_test
 ### Sample Code
 We can look at the sample code in [count_aps_static_nanoapp.cc] and [count_aps_nanoapp_test.cc] for a complete example of how to set up and run an integration test for a nanoapp. The static nanoapp code defines the behavior of the nanoapp, while the test code sets up the integration test environment, defines the data feed, and verifies the nanoapp's responses.
 
-[Android.bp]: examples/codelab/count_aps/Android.bp
-[here]: verify/verification_data.h
-[count_aps_static_nanoapp.cc]: examples/codelab/count_aps/count_aps_static_nanoapp.cc
-[count_aps_nanoapp_test.cc]: examples/codelab/count_aps/count_aps_nanoapp_test.cc
+[Android.bp]: ../test/integration/location/lbs/contexthub/test_suite/integration/examples/codelab/count_aps/Android.bp
+[here]: ../test/integration/location/lbs/contexthub/test_suite/integration/verify/verification_data.h
+[count_aps_static_nanoapp.cc]: ../test/integration/location/lbs/contexthub/test_suite/integration/examples/codelab/count_aps/count_aps_static_nanoapp.cc
+[count_aps_nanoapp_test.cc]: ../test/integration/location/lbs/contexthub/test_suite/integration/examples/codelab/count_aps/count_aps_nanoapp_test.cc

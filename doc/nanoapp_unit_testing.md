@@ -37,5 +37,5 @@ atest nanoapp_unit_test
 ### Sample Code
 We can look at the sample code in [sample_unit_test.cc] for a complete example of how to set up and run a unit test for a nanoapp. The sample code demonstrates how to use the `TEST_NANOAPP` macro, call helper functions, and verify CHRE API calls using `EXPECT_CALL`.
 
-[this directory]: system/chre/test/integration/location/lbs/contexthub/test_suite/chre_fake_api/helpers
-[sample_unit_test.cc]: nanoapp_unit_test/sample/sample_unit_test.cc
+[this directory]: ../test/integration/location/lbs/contexthub/test_suite/chre_fake_api/helpers
+[sample_unit_test.cc]: ../test/integration/location/lbs/contexthub/test_suite/nanoapp_unit_test/sample/sample_unit_test.cc
