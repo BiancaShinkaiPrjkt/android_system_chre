@@ -68,11 +68,9 @@ pw::Status HostHub::addEndpoint(const EndpointInfo &info) {
   }
   int64_t id = info.id.id;
   for (const auto &[existId, existInfo] : mIdToEndpoint) {
-    if (id == existId ||
-        (info.name == existInfo.name && info.tag == existInfo.tag)) {
-      auto tag = info.tag.value_or("");
-      LOGE("Endpoint %" PRId64 " (%s [%s]) already exists in hub %" PRId64, id,
-           info.name.c_str(), tag.c_str(), kInfo.hubId);
+    if (id == existId || (!info.name.empty() && info.name == existInfo.name)) {
+      LOGE("Endpoint %" PRId64 " (%s) already exists in hub %" PRId64, id,
+           info.name.c_str(), kInfo.hubId);
       return pw::Status::AlreadyExists();
     }
   }
