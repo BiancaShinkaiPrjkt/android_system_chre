@@ -278,7 +278,8 @@ public class ContextHubHostTestUtil {
                 "476f6f676c001000,CHRE_on_QSHGoogle",
                 "476f6f676c001001,CHRE_on_QSHGooglev83",
                 "476f6f676c003000,CHRE_on_TinysysGoogle",
-                "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300"
+                "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300",
+                "5869616f6d000000,CHRE_on_XringGoogle"
             );
         } else {
             DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
