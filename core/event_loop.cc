@@ -461,7 +461,8 @@ bool EventLoop::currentNanoappIsStopping() const {
   return (mCurrentApp == mStoppingNanoapp || !mRunning);
 }
 
-void EventLoop::logStateToBuffer(DebugDumpWrapper &debugDump) const {
+void EventLoop::logStateToBuffer(DebugDumpWrapper &debugDump,
+                                 bool logFrameworkWakeStats) const {
   debugDump.print("\nEvent Loop:\n");
   debugDump.print("  Max event pool usage: %" PRIu32 "/%zu\n",
                   mEventQueueUsage.getMax(), kMaxEventCount);
@@ -493,6 +494,13 @@ void EventLoop::logStateToBuffer(DebugDumpWrapper &debugDump) const {
     mNanoapps[0]->logMessageHistoryHeader(debugDump);
     for (const UniquePtr<Nanoapp> &app : mNanoapps) {
       app->logMessageHistoryEntry(debugDump);
+    }
+
+    if (logFrameworkWakeStats) {
+      // Log framework wakeup stats once with the first (default) event loop.
+      EventLoopManagerSingleton::get()
+          ->getWakeupStatsManager()
+          .logStateToBuffer(debugDump);
     }
   }
 }

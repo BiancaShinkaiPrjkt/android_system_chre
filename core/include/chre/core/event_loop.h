@@ -321,8 +321,11 @@ class EventLoop : public NonCopyable {
    *
    * @param debugDump The debug dump wrapper where a string can be printed
    *     into one of the buffers.
+   * @param logFrameworkWakeStats True if should log framework triggered host
+   *     wakeup stats.
    */
-  void logStateToBuffer(DebugDumpWrapper &debugDump) const;
+  void logStateToBuffer(DebugDumpWrapper &debugDump,
+                        bool logFrameworkWakeStats) const;
 
   /**
    * Executes function for each nanoapp in the event loop. If function

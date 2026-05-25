@@ -89,62 +89,43 @@ uint32_t WakeupStatsManager::getWakeupCountSinceBoot(
 }
 
 void WakeupStatsManager::logStateToBuffer(DebugDumpWrapper &debugDump) const {
-  Nanoseconds now = SystemTime::getMonotonicTime();
-
-  char bucketTags[kNumBuckets][4];
-  char bucketLabel = 'A';
-  for (size_t i = 0; i < kNumBuckets; ++i) {
-    size_t tagIdx = kNumBuckets - 1 - i;
-    bucketTags[tagIdx][0] = '[';
-    bucketTags[tagIdx][1] = bucketLabel++;
-    bucketTags[tagIdx][2] = ']';
-    bucketTags[tagIdx][3] = '\0';
-  }
-
-  debugDump.print("\n\nFramework Host Wakeup Stats:\n");
-  uint64_t nextTimeMins = 0;
-  for (size_t i = 0; i < kNumBuckets; ++i) {
-    size_t idx = kNumBuckets - 1 - i;
-    // Find chronological bucket index: mCurrentBucketIndex is newest
-    size_t bucketIdx = (mCurrentBucketIndex + kNumBuckets - idx) % kNumBuckets;
-    const WakeupBucket &bucket = mBuckets[bucketIdx];
-
-    if (bucket.creationTimestamp.toRawNanoseconds() == 0) {
-      debugDump.print(" Bucket%s: N/A (unused)\n", bucketTags[idx]);
-    } else {
-      uint64_t currentTimeMins =
-          (now - bucket.creationTimestamp).toRawNanoseconds() /
-          kOneMinuteInNanoseconds;
-      debugDump.print(" Bucket%s: %3" PRIu64 " - %3" PRIu64 " mins ago\n",
-                      bucketTags[idx], nextTimeMins, currentTimeMins);
-      nextTimeMins = currentTimeMins;
+  size_t validCount = 0;
+  for (const auto &bucket : mBuckets) {
+    if (bucket.creationTimestamp.toRawNanoseconds() != 0) {
+      validCount++;
     }
   }
 
-  debugDump.print("\n%32s | %12s | %19s\n", "Framework Wakeup Reason",
-                  "Total Wakeup", "Wakeup Histogram");
-  debugDump.print("%32s | %12s |", "", "");
-  for (size_t i = 0; i < kNumBuckets; ++i) {
-    size_t idx = kNumBuckets - 1 - i;
-    debugDump.print(" %3s", bucketTags[idx]);
+  debugDump.print("\n%32s | %10s | %19s\n", "Framework Wakeup Reason",
+                  "Wakeups", "Wakeup Histogram");
+  debugDump.print("%32s | %10s |", "", "");
+  // Print column headers [A], [B], ... for each bucket.
+  for (size_t j = 0; j < kNumBuckets; ++j) {
+    debugDump.print(" [%c]", static_cast<char>('A' + j));
   }
   debugDump.print("\n");
 
+  // Print wakeup counts for each reason.
   for (size_t r = 1; r < kNumReasons; ++r) {
     FrameworkWakeupReason reason = static_cast<FrameworkWakeupReason>(r);
-    debugDump.print("%32s | %12" PRIu32 " |", getReasonString(reason),
+    debugDump.print("%32s | %10" PRIu32 " |", getReasonString(reason),
                     mWakeupCountSinceBoot[r]);
-    for (size_t i = 0; i < kNumBuckets; ++i) {
-      size_t idx = kNumBuckets - 1 - i;
-      size_t bucketIdx =
-          (mCurrentBucketIndex + kNumBuckets - idx) % kNumBuckets;
-      const WakeupBucket &bucket = mBuckets[bucketIdx];
-      if (bucket.creationTimestamp.toRawNanoseconds() == 0) {
+    // Print histogram buckets from newest to oldest.
+    for (size_t j = 0; j < kNumBuckets; ++j) {
+      size_t i = kNumBuckets - 1 - j;
+      if (i >= validCount) {
+        // Empty slot.
         debugDump.print(" --");
       } else {
+        // Calculate relative age index (0 = newest).
+        size_t idx = j - (kNumBuckets - validCount);
+        // Map relative age to actual bucket index in rolling buffer.
+        size_t bucketIdx =
+            (mCurrentBucketIndex + kNumBuckets - idx) % kNumBuckets;
+        const WakeupBucket &bucket = mBuckets[bucketIdx];
         debugDump.print(" %2" PRIu16, bucket.counts[r]);
       }
-      if (i < kNumBuckets - 1) {
+      if (j < kNumBuckets - 1) {
         debugDump.print(",");
       }
     }
