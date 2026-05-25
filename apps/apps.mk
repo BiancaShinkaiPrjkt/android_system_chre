@@ -55,6 +55,7 @@ include apps/test/common/chre_cross_validator_wwan/chre_cross_validator_wwan.mk
 include apps/test/common/chre_reliable_message_test/chre_reliable_message_test.mk
 include apps/test/common/chre_settings_test/chre_settings_test.mk
 include apps/test/common/endpoint_echo_test/endpoint_echo_static_test.mk
+include apps/test/common/endpoint_echo_test_initiator/endpoint_echo_initiator_static_test.mk
 include apps/test/common/permission_test/permission_test.mk
 include apps/test/common/ping_test/ping_test.mk
 include apps/test/common/rpc_service_test/rpc_service_test.mk
