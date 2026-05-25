@@ -78,7 +78,7 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
   uint32_t index = 0;
   while (eventLoop != nullptr) {
     mDebugDump.print(kEventLoopDebugDumpFormatString, index);
-    eventLoop->logStateToBuffer(mDebugDump);
+    eventLoop->logStateToBuffer(mDebugDump, (index == 0));
     eventLoop = eventLoopManager->getNextEventLoop(eventLoop);
     index++;
   }
@@ -102,7 +102,6 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
   eventLoopManager->getBleRequestManager().logStateToBuffer(mDebugDump);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
   eventLoopManager->getSettingManager().logStateToBuffer(mDebugDump);
-  eventLoopManager->getWakeupStatsManager().logStateToBuffer(mDebugDump);
   logStateToBuffer(mDebugDump);
 
   appendCapabilities();
