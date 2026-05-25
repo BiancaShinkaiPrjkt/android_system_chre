@@ -35,7 +35,7 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   TARGET_SO_LDFLAGS += --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot --target=wasm32-wasi -nostdlib
   TARGET_SO_LDFLAGS += -Wl,--export=nanoappStart -Wl,--export=nanoappEnd -Wl,--export=nanoappHandleEvent
   TARGET_SO_LDFLAGS += -Wl,--export=getNanoappInfo -Wl,--allow-undefined -Wl,--export-table -Wl,--no-entry
-  TARGET_SO_LDFLAGS += -Wl,--strip-all -z stack-size=4096 -Wl,--initial-memory=524288
+  TARGET_SO_LDFLAGS += -Wl,--strip-all -z stack-size=2048 -Wl,--initial-memory=65536
 
   TARGET_LD = $(HOST_CLANG_PREFIX)/bin/clang++ --target=wasm32-wasi --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot
 
