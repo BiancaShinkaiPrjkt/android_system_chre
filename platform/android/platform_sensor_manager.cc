@@ -235,9 +235,12 @@ bool PlatformSensorManager::configureSensor(Sensor &sensor,
     if (context->enabled) {
       if (ASensorEventQueue_disableSensor(mSharedEventQueue,
                                           context->androidSensor) == 0) {
-        context->enabled = false;
         success = true;
+      } else {
+        LOGE("Failed to disable sensor via system API.");
       }
+      // Always clean up reasources whenever disableSensor succeed or failed.
+      context->enabled = false;
     } else {
       success = true;
     }
