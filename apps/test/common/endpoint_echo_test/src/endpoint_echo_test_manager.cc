@@ -125,7 +125,7 @@ void EndpointEchoTestManager::startTest(
     return;
   }
 
-  runNanoappToHostTest(TestPhase::kOpenSession);
+  runNanoappToHostTest(TestPhase::kWaitForService);
 }
 
 bool EndpointEchoTestManager::handleEventNanoappToHostTest(
@@ -139,6 +139,15 @@ bool EndpointEchoTestManager::handleEventNanoappToHostTest(
   }
 
   switch (eventType) {
+    case CHRE_EVENT_MSG_SERVICE_READY: {
+      auto *info = static_cast<const chreMsgServiceReadyEvent *>(eventData);
+      if (info->hubId == CHRE_MSG_HUB_ID_ANDROID &&
+          std::strcmp(info->serviceDescriptor, kTestEchoServiceDescriptor) ==
+              0) {
+        runNanoappToHostTest(TestPhase::kOpenSession);
+      }
+      return true;
+    }
     case CHRE_EVENT_MSG_SESSION_OPENED: {
       auto *info = static_cast<const chreMsgSessionInfo *>(eventData);
       if (info->hubId != CHRE_MSG_HUB_ID_ANDROID ||
@@ -265,6 +274,15 @@ bool EndpointEchoTestManager::handleEventHostToNanoappTest(
 
 void EndpointEchoTestManager::runNanoappToHostTest(TestPhase phase) {
   switch (phase) {
+    case TestPhase::kWaitForService: {
+      bool success = chreMsgConfigureServiceReadyEvents(
+          CHRE_MSG_HUB_ID_ANDROID, kTestEchoServiceDescriptor,
+          /* enable= */ true);
+      if (!success) {
+        failTest("Failed to configure service ready events");
+      }
+      break;
+    }
     case TestPhase::kOpenSession: {
       bool success = chreMsgSessionOpenAsync(CHRE_MSG_HUB_ID_ANDROID,
                                              CHRE_MSG_ENDPOINT_ID_ANY,
@@ -289,6 +307,9 @@ void EndpointEchoTestManager::runNanoappToHostTest(TestPhase phase) {
       break;
     }
     case TestPhase::kCloseSession: {
+      chreMsgConfigureServiceReadyEvents(CHRE_MSG_HUB_ID_ANDROID,
+                                         kTestEchoServiceDescriptor,
+                                         /* enable= */ false);
       bool success = chreMsgSessionCloseAsync(mSessionId);
       if (!success) {
         failTest("Failed to close session");

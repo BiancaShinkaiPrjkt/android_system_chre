@@ -105,6 +105,7 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
 
   /** The phases of the test. */
   enum class TestPhase {
+    kWaitForService,
     kOpenSession,
     kSendMessage,
     kCloseSession,
