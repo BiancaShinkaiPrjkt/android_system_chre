@@ -124,7 +124,7 @@ void HostMessageHandlers::loadNanoappData(
   }
 
   if (getLoadManager().isLoadComplete()) {
-    LOGD("Load manager load complete...");
+    LOGV("Load manager load complete...");
     auto cbData = MakeUnique<LoadNanoappCallbackData>();
     if (cbData.isNull()) {
       LOG_OOM();

@@ -371,7 +371,7 @@ bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
     }
   }
 
-  LOGD("Totally %zu loadable Segments. Starting vAddr: 0x%" PRIx64
+  LOGV("Totally %zu loadable Segments. Starting vAddr: 0x%" PRIx64
        ", memory span: %zu, binary base addr: %p",
        mSegments.size(), static_cast<uint64_t>(mStartingVa), mMemorySpan,
        mAddr);
