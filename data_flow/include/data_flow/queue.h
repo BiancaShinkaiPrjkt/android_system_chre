@@ -317,23 +317,26 @@ class Producer : protected internal::ProducerBase {
    * @param notifyArgs Callback and context for notifying this Producer.
    * @param memAccess [optional] MemoryAccess implementation for accessing
    * Queue and element storage.
+   * @param localAllocator [optional] Allocator to use for local allocations
+   * that must not be in consumer-writable memory.
    * @return An initialized Producer instance on success.
    */
   static pw::Result<Producer> createLocal(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr) {
+      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr) {
     if (notifyArgs.fn == nullptr) {
       return pw::Status::InvalidArgument();
     }
     ScopedMemoryAccess memAccessScope(memAccess);
-    PW_TRY_ASSIGN(internal::QueuePrivate * queuePtr,
+    PW_TRY_ASSIGN(internal::Queue * queuePtr,
                   Base::initQueue(region, blockCapacity * sizeof(ElementType),
                                   sizeof(ElementType), alignof(ElementType),
                                   {.localNotify = notifyArgs}, /*local=*/true));
     Producer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                       minBlockCount, dataNotifier, /*remoteNotifyFn=*/{},
-                      memAccess);
+                      memAccess, localAllocator);
     PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
     return producer;
   }
@@ -348,19 +351,20 @@ class Producer : protected internal::ProducerBase {
   static pw::Result<Producer> createRemote(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr) {
+      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr) {
     if (!notifyArgs.fn) {
       return pw::Status::InvalidArgument();
     }
     ScopedMemoryAccess memAccessScope(memAccess);
     PW_TRY_ASSIGN(
-        internal::QueuePrivate * queuePtr,
+        internal::Queue * queuePtr,
         Base::initQueue(region, blockCapacity * sizeof(ElementType),
                         sizeof(ElementType), alignof(ElementType),
                         {.remoteId = notifyArgs.id}, /*local=*/false));
     Producer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                       minBlockCount, dataNotifier, std::move(notifyArgs.fn),
-                      memAccess);
+                      memAccess, localAllocator);
     PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
     return producer;
   }
@@ -498,15 +502,15 @@ class Producer : protected internal::ProducerBase {
  protected:
   friend class ::android::contexthub::data_flow::ProducerPeer<ElementType>;
 
-  Producer(const AllocatorRegion &region, internal::QueuePrivate &queue,
+  Producer(const AllocatorRegion &region, internal::Queue &queue,
            size_t blockCapacity, size_t maxBlockCount, size_t minBlockCount,
            DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-           MemoryAccess *memAccess)
+           MemoryAccess *memAccess, pw::Allocator *localAllocator)
       : Base(region, queue, internal::blockLayout<ElementType>(blockCapacity),
              blockCapacity * sizeof(ElementType),
              offsetof(internal::Block<ElementType>, data), maxBlockCount,
-             minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-             memAccess) {}
+             minBlockCount, dataNotifier, std::move(remoteNotifyFn), memAccess,
+             localAllocator) {}
 };
 
 template <typename ElementType>
@@ -708,7 +712,8 @@ class VariableDataProducer : protected internal::ProducerBase {
   static pw::Result<VariableDataProducer> createLocal(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr);
+      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr);
 
   /**
    * Creates a VariableDataProducer instance for a new remote Queue.
@@ -719,7 +724,8 @@ class VariableDataProducer : protected internal::ProducerBase {
   static pw::Result<VariableDataProducer> createRemote(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr);
+      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr);
 
   // Moveable.
   VariableDataProducer(VariableDataProducer &&other) : Base(std::move(other)) {
@@ -817,11 +823,11 @@ class VariableDataProducer : protected internal::ProducerBase {
  protected:
   friend class VarDataProducerPeer;
 
-  VariableDataProducer(const AllocatorRegion &region,
-                       internal::QueuePrivate &queue, size_t blockCapacity,
-                       size_t maxBlockCount, size_t minBlockCount,
-                       DataNotifier &dataNotifier,
-                       RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
+  VariableDataProducer(const AllocatorRegion &region, internal::Queue &queue,
+                       size_t blockCapacity, size_t maxBlockCount,
+                       size_t minBlockCount, DataNotifier &dataNotifier,
+                       RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+                       pw::Allocator *localAllocator);
 
   /**
    * On commit()/push(), if necessary, sets the block first element index.
@@ -1058,7 +1064,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
 
 /** Layout used to allocate queue metadata in shared memory. */
 inline pw::allocator::Layout queueLayout() {
-  return pw::allocator::Layout::Of<internal::QueuePrivate>();
+  return pw::allocator::Layout::Of<internal::Queue>();
 }
 
 /**

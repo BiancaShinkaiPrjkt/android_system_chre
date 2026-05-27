@@ -439,20 +439,22 @@ pw::Status ProducerBase::checkArgs(const AllocatorRegion &region,
   return pw::OkStatus();
 }
 
-pw::Result<QueuePrivate *> ProducerBase::initQueue(
-    const AllocatorRegion &region, size_t capacity, size_t elementSize,
-    size_t elementAlignment, IdOrNotifyFn idOrNotifyFn, bool local) {
+pw::Result<Queue *> ProducerBase::initQueue(const AllocatorRegion &region,
+                                            size_t capacity, size_t elementSize,
+                                            size_t elementAlignment,
+                                            IdOrNotifyFn idOrNotifyFn,
+                                            bool local) {
   if (!elementAlignment || (elementAlignment & (elementAlignment - 1)) != 0) {
     PW_LOG_ERROR("initQueue: elementAlignment %zu is not a power of 2",
                  elementAlignment);
     return pw::Status::InvalidArgument();
   }
-  auto *queue = region.allocator->New<internal::QueuePrivate>();
+  auto *queue = region.allocator->New<internal::Queue>();
   if (!queue) {
     return pw::Status::ResourceExhausted();
   }
-  queue->queue.version = kVersion;
-  queue->queue.sourceMetadataOffsetBytes = internal::kOffsetInvalid;
+  queue->version = kVersion;
+  queue->sourceMetadataOffsetBytes = internal::kOffsetInvalid;
   if (elementSize) {
     if (capacity % elementSize != 0) {
       PW_LOG_ERROR(
@@ -461,8 +463,8 @@ pw::Result<QueuePrivate *> ProducerBase::initQueue(
       region.allocator->Delete(queue);
       return pw::Status::InvalidArgument();
     }
-    queue->queue.blockCapacityBytes = capacity;
-    queue->queue.elementConfig.set<ElementConfig::Tag::fixedSize>(
+    queue->blockCapacityBytes = capacity;
+    queue->elementConfig.set<ElementConfig::Tag::fixedSize>(
         ElementConfig::FixedSize{
             .elementSizeBytes = static_cast<int32_t>(elementSize),
             .elementAlignmentBytes = static_cast<char16_t>(elementAlignment)});
@@ -475,27 +477,29 @@ pw::Result<QueuePrivate *> ProducerBase::initQueue(
       region.allocator->Delete(queue);
       return pw::Status::InvalidArgument();
     }
-    queue->queue.blockCapacityBytes =
+    queue->blockCapacityBytes =
         internal::alignTo(capacity, alignof(internal::VariableElementHeader));
-    queue->queue.elementConfig.set<ElementConfig::Tag::variableSize>(
+    queue->elementConfig.set<ElementConfig::Tag::variableSize>(
         ElementConfig::VariableSize{
             .elementAlignmentBytes = static_cast<char16_t>(elementAlignment)});
   }
-  std::memcpy(&queue->queue.sourceId, &idOrNotifyFn, sizeof(IdOrNotifyFn));
-  queue->queue.localNotify = local;
+  std::memcpy(&queue->sourceId, &idOrNotifyFn, sizeof(IdOrNotifyFn));
+  queue->localNotify = local;
   return queue;
 }
 
-ProducerBase::ProducerBase(const AllocatorRegion &region, QueuePrivate &queue,
+ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
                            pw::allocator::Layout blockLayout,
                            uint32_t blockCapacity, uint32_t dataOffset,
                            size_t maxBlockCount, size_t minBlockCount,
                            DataNotifier &dataNotifier,
                            RemoteNotifyFn remoteNotifyFn,
-                           MemoryAccess *memAccess)
+                           MemoryAccess *memAccess,
+                           pw::Allocator *localAllocator)
     : mRegion(region),
       mRemoteNotifyFn(std::move(remoteNotifyFn)),
       mQueue(&queue),
+      mLocalAllocator(localAllocator ? localAllocator : region.allocator),
       mDataNotifier(&dataNotifier),
       mMemAccess(memAccess),
       kBlockLayout(blockLayout),
@@ -522,9 +526,9 @@ pw::Status ProducerBase::initialize(InitBlockFn initBlockFn) {
                                   mBlockCount, initBlockFn));
   mDesc = &mCurrBlock->sourceMetadata;
   initProducerDesc(*mDesc, /*writeIndex=*/0, /*correction=*/0);
-  ::chre::AtomicUint32Ref(mQueue->queue.blockListEpoch)
+  ::chre::AtomicUint32Ref(mQueue->blockListEpoch)
       .store(getBlockListEpoch(mBlockCount, /*epoch=*/0));
-  ::chre::AtomicUint32Ref(mQueue->queue.sourceMetadataOffsetBytes)
+  ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
       .store(toOffset(mRegion.base, mDesc));
   return pw::OkStatus();
 }
@@ -543,7 +547,7 @@ void ProducerBase::stop() {
   }
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   mState = State::kStopped;
-  ::chre::AtomicUint32Ref(mQueue->queue.sourceMetadataOffsetBytes)
+  ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
       .store(kOffsetInvalid);
   // Mark the producer as torn down and notify all consumers.
   forAllConsumers(
@@ -1030,7 +1034,7 @@ pw::Status ProducerBase::updateWriteIndex(BlockHeader *tailBlock,
     // Initialize the descriptor in the new tail block, then link it.
     auto &newDesc = tailBlock->sourceMetadata;
     initProducerDesc(newDesc, writeIndex, correction);
-    ::chre::AtomicUint32Ref(mQueue->queue.sourceMetadataOffsetBytes)
+    ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
         .store(toOffset(mRegion.base, &newDesc));
     mDesc = &newDesc;
   }
@@ -1142,10 +1146,9 @@ pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerDesc");
     return pw::Status::ResourceExhausted();
   }
-  // Attempt to allocate a ConsumerNode to track the descriptor from the
-  // queue's primary region.
+  // Attempt to allocate a ConsumerNode using mLocalAllocator.
   auto *node =
-      mRegion.allocator->New<internal::ConsumerNode>(id, region, desc, policy);
+      mLocalAllocator->New<internal::ConsumerNode>(id, region, desc, policy);
   if (!node) {
     region.allocator->Deallocate(desc);
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerNode");
@@ -1170,9 +1173,9 @@ pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
       .store(::chre::AtomicUint32Ref(mDesc->writeIndex).load());
   desc->initialHeadBlockOffsetBytes = mDesc->tailBlockOffsetBytes;
   desc->initialBlockListEpoch =
-      ::chre::AtomicUint32Ref(mQueue->queue.blockListEpoch).load();
+      ::chre::AtomicUint32Ref(mQueue->blockListEpoch).load();
   // Link the node to the list of consumers.
-  mQueue->consumerList.push_back(*node);
+  mConsumerList.push_back(*node);
   // Return the offset of the descriptor in the region it was allocated from.
   return toOffset(region.base, desc);
 }
@@ -1181,8 +1184,7 @@ pw::Status ProducerBase::updateConsumerPolicy(const RemoteEndpointId &id,
                                               ConsumerPolicy policy) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkPolicy(policy));
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
+  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     if (!std::memcmp(&node->id, &id, sizeof(id))) {
       node->policy = policy;
       node->desc->isOverwritable =
@@ -1203,8 +1205,7 @@ pw::Status ProducerBase::pruneConsumers(
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
+  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     if (match(node->id)) {
       // If the consumer is matched, mark it disconnected and remove it.
       setConsumerFlag(*node,
@@ -1254,26 +1255,24 @@ bool ProducerBase::isFlagInMask(internal::ConsumerDesc &desc,
   return !!(static_cast<uint16_t>(producerFlags) & producerMask);
 }
 
-void ProducerBase::eraseConsumerNode(
-    decltype(QueuePrivate::consumerList)::iterator &node) {
+void ProducerBase::eraseConsumerNode(ConsumerList::iterator &node) {
   // Remove the node from all containers.
   auto *nodePtr = &*node;
-  node = mQueue->consumerList.erase(node);
+  node = mConsumerList.erase(node);
   // TODO(b/449573761): Remove the consumer from any other containers it
   // may be present in.
   // Delete the descriptor and node.
   nodePtr->region.allocator->Delete(nodePtr->desc);
-  mRegion.allocator->Delete(nodePtr);
+  mLocalAllocator->Delete(nodePtr);
 }
 
 pw::Status ProducerBase::checkPolicy(ConsumerPolicy policy) {
   if (policy.notification == NotificationPolicy::kHighWaterMark ||
       policy.notification == NotificationPolicy::kOpportunistic) {
     uint64_t threshold = policy.data;
-    if (mQueue->queue.elementConfig.getTag() == ElementConfig::Tag::fixedSize) {
-      threshold *=
-          mQueue->queue.elementConfig.get<ElementConfig::Tag::fixedSize>()
-              .elementSizeBytes;
+    if (mQueue->elementConfig.getTag() == ElementConfig::Tag::fixedSize) {
+      threshold *= mQueue->elementConfig.get<ElementConfig::Tag::fixedSize>()
+                       .elementSizeBytes;
     }
     if (threshold > capacity()) {
       PW_LOG_ERROR("ProducerBase::checkPolicy: watermark of %" PRIu64
@@ -1306,13 +1305,12 @@ void ProducerBase::clear() {
   // consumers to signal that they have torn down before destroying the
   // producer. Otherwise, this does any remaining cleanup. Note that the
   // memory remains on the consumer side.
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
+  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     eraseConsumerNode(node);
   }
   // Release element storage back to the region allocator.
   deallocateBlockChain(mRegion, kBlockLayout, mCurrBlock);
-  mRegion.allocator->Deallocate(mQueue);
+  mRegion.allocator->Delete(mQueue);
 }
 
 uint32_t ProducerBase::getTailBlockIndex() const {
@@ -1322,11 +1320,11 @@ uint32_t ProducerBase::getTailBlockIndex() const {
 }
 
 void ProducerBase::incrementEpoch(bool start) {
-  auto epochCounter = static_cast<uint16_t>(mQueue->queue.blockListEpoch);
+  auto epochCounter = static_cast<uint16_t>(mQueue->blockListEpoch);
   bool isEvenEpoch = (epochCounter % 2) == 0;
   PW_ASSERT(start ? isEvenEpoch : !isEvenEpoch);
   auto epoch = getBlockListEpoch(mBlockCount, epochCounter + 1);
-  ::chre::AtomicUint32Ref(mQueue->queue.blockListEpoch).store(epoch);
+  ::chre::AtomicUint32Ref(mQueue->blockListEpoch).store(epoch);
 }
 
 ConsumerBase::ScopedEpochUpdate::ScopedEpochUpdate(ConsumerBase &_self)
@@ -1976,9 +1974,9 @@ void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
   // Calculate the threshold in bytes from the policy data and queue
   // configuration.
   uint32_t threshold = policyData;
-  if (producer.mQueue->queue.elementConfig.getTag() ==
+  if (producer.mQueue->elementConfig.getTag() ==
       internal::ElementConfig::Tag::fixedSize) {
-    threshold *= producer.mQueue->queue.elementConfig
+    threshold *= producer.mQueue->elementConfig
                      .get<internal::ElementConfig::Tag::fixedSize>()
                      .elementSizeBytes;
   }
@@ -1992,20 +1990,22 @@ void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
 pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
     AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
     size_t minBlockCount, DataNotifier &dataNotifier,
-    LocalNotifyArgs notifyArgs, MemoryAccess *memAccess) {
+    LocalNotifyArgs notifyArgs, MemoryAccess *memAccess,
+    pw::Allocator *localAllocator) {
   ScopedMemoryAccess memAccessScope(memAccess);
   if (!notifyArgs.fn) {
     PW_LOG_ERROR(
         "VariableDataProducer::createLocal: Invalid notifyArgs or queue");
     return pw::Status::InvalidArgument();
   }
-  PW_TRY_ASSIGN(internal::QueuePrivate * queuePtr,
+  PW_TRY_ASSIGN(internal::Queue * queuePtr,
                 Base::initQueue(region, blockCapacity, /*elementSize=*/0,
                                 /*elementAlignment=*/1,
                                 {.localNotify = notifyArgs}, /*local=*/true));
   VariableDataProducer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                                 minBlockCount, dataNotifier,
-                                /*remoteNotifyFn=*/{}, memAccess);
+                                /*remoteNotifyFn=*/{}, memAccess,
+                                localAllocator);
   PW_TRY(producer.initialize(internal::initVariableDataBlock));
   return producer;
 }
@@ -2013,34 +2013,35 @@ pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
 pw::Result<VariableDataProducer> VariableDataProducer::createRemote(
     AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
     size_t minBlockCount, DataNotifier &dataNotifier,
-    RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess) {
+    RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess,
+    pw::Allocator *localAllocator) {
   ScopedMemoryAccess memAccessScope(memAccess);
   if (!notifyArgs.fn) {
     PW_LOG_ERROR(
         "VariableDataProducer::createRemote: Invalid notifyArgs or queue");
     return pw::Status::InvalidArgument();
   }
-  PW_TRY_ASSIGN(internal::QueuePrivate * queuePtr,
+  PW_TRY_ASSIGN(internal::Queue * queuePtr,
                 Base::initQueue(region, blockCapacity, /*elementSize=*/0,
                                 /*elementAlignment=*/1,
                                 {.remoteId = notifyArgs.id}, /*local=*/false));
-  VariableDataProducer producer(region, *queuePtr, blockCapacity, maxBlockCount,
-                                minBlockCount, dataNotifier,
-                                std::move(notifyArgs.fn), memAccess);
+  VariableDataProducer producer(
+      region, *queuePtr, blockCapacity, maxBlockCount, minBlockCount,
+      dataNotifier, std::move(notifyArgs.fn), memAccess, localAllocator);
   PW_TRY(producer.initialize(internal::initVariableDataBlock));
   return producer;
 }
 
 VariableDataProducer::VariableDataProducer(
-    const AllocatorRegion &region, internal::QueuePrivate &queue,
-    size_t blockCapacity, size_t maxBlockCount, size_t minBlockCount,
-    DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-    MemoryAccess *memAccess)
+    const AllocatorRegion &region, internal::Queue &queue, size_t blockCapacity,
+    size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
+    RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+    pw::Allocator *localAllocator)
     : ProducerBase(region, queue,
                    internal::variableDataBlockLayout(blockCapacity),
                    blockCapacity, offsetof(internal::VariableDataBlock, data),
                    maxBlockCount, minBlockCount, dataNotifier,
-                   std::move(remoteNotifyFn), memAccess) {}
+                   std::move(remoteNotifyFn), memAccess, localAllocator) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
@@ -2488,7 +2489,7 @@ pw::Result<UntypedProducer> UntypedProducer::createLocal(
     AllocatorRegion region, size_t blockCapacity, size_t elementSize,
     size_t elementAlignment, size_t maxBlockCount, size_t minBlockCount,
     DataNotifier &dataNotifier, LocalNotifyArgs notifyArgs,
-    MemoryAccess *memAccess) {
+    MemoryAccess *memAccess, pw::Allocator *localAllocator) {
   if (notifyArgs.fn == nullptr) {
     PW_LOG_ERROR(
         "UntypedProducer::createLocal: Received null notify function or "
@@ -2497,13 +2498,14 @@ pw::Result<UntypedProducer> UntypedProducer::createLocal(
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   PW_TRY_ASSIGN(
-      internal::QueuePrivate * queuePtr,
+      internal::Queue * queuePtr,
       ProducerBase::initQueue(region, blockCapacity * elementSize, elementSize,
                               elementAlignment, {.localNotify = notifyArgs},
                               /*local=*/true));
   UntypedProducer producer(region, *queuePtr, blockCapacity, elementSize,
                            elementAlignment, maxBlockCount, minBlockCount,
-                           dataNotifier, /*remoteNotifyFn=*/{}, memAccess);
+                           dataNotifier, /*remoteNotifyFn=*/{}, memAccess,
+                           localAllocator);
   PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
   return producer;
 }
@@ -2512,7 +2514,7 @@ pw::Result<UntypedProducer> UntypedProducer::createRemote(
     AllocatorRegion region, size_t blockCapacity, size_t elementSize,
     size_t elementAlignment, size_t maxBlockCount, size_t minBlockCount,
     DataNotifier &dataNotifier, RemoteNotifyArgs notifyArgs,
-    MemoryAccess *memAccess) {
+    MemoryAccess *memAccess, pw::Allocator *localAllocator) {
   if (notifyArgs.fn == nullptr) {
     PW_LOG_ERROR(
         "UntypedProducer::createRemote: Received null notify function or "
@@ -2521,29 +2523,33 @@ pw::Result<UntypedProducer> UntypedProducer::createRemote(
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   PW_TRY_ASSIGN(
-      internal::QueuePrivate * queuePtr,
+      internal::Queue * queuePtr,
       ProducerBase::initQueue(region, blockCapacity * elementSize, elementSize,
                               elementAlignment, {.remoteId = notifyArgs.id},
                               /*local=*/false));
   UntypedProducer producer(region, *queuePtr, blockCapacity, elementSize,
                            elementAlignment, maxBlockCount, minBlockCount,
-                           dataNotifier, std::move(notifyArgs.fn), memAccess);
+                           dataNotifier, std::move(notifyArgs.fn), memAccess,
+                           localAllocator);
   PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
   return producer;
 }
 
-UntypedProducer::UntypedProducer(
-    const AllocatorRegion &region, internal::QueuePrivate &queue,
-    size_t blockCapacity, size_t elementSize, size_t elementAlignment,
-    size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
-    RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess)
+UntypedProducer::UntypedProducer(const AllocatorRegion &region,
+                                 internal::Queue &queue, size_t blockCapacity,
+                                 size_t elementSize, size_t elementAlignment,
+                                 size_t maxBlockCount, size_t minBlockCount,
+                                 DataNotifier &dataNotifier,
+                                 RemoteNotifyFn remoteNotifyFn,
+                                 MemoryAccess *memAccess,
+                                 pw::Allocator *localAllocator)
     : ProducerBase(region, queue,
                    internal::getBlockLayout(blockCapacity, elementSize,
                                             elementAlignment),
                    blockCapacity * elementSize,
                    internal::getDataOffset(elementAlignment), maxBlockCount,
                    minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-                   memAccess),
+                   memAccess, localAllocator),
       mElementSize(elementSize),
       mElementAlignment(elementAlignment) {}
 

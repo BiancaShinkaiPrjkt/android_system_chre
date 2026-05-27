@@ -51,7 +51,8 @@ class UntypedProducer : protected internal::ProducerBase {
       AllocatorRegion region, size_t blockCapacity, size_t elementSize,
       size_t elementAlignment, size_t maxBlockCount, size_t minBlockCount,
       DataNotifier &dataNotifier, LocalNotifyArgs notifyArgs,
-      MemoryAccess *memAccess = nullptr);
+      MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr);
 
   /**
    * Creates an UntypedProducer instance for a new remote Queue.
@@ -63,7 +64,8 @@ class UntypedProducer : protected internal::ProducerBase {
       AllocatorRegion region, size_t blockCapacity, size_t elementSize,
       size_t elementAlignment, size_t maxBlockCount, size_t minBlockCount,
       DataNotifier &dataNotifier, RemoteNotifyArgs notifyArgs,
-      MemoryAccess *memAccess = nullptr);
+      MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr);
 
   // Moveable.
   UntypedProducer(UntypedProducer &&other)
@@ -170,11 +172,12 @@ class UntypedProducer : protected internal::ProducerBase {
   }
 
  protected:
-  UntypedProducer(const AllocatorRegion &region, internal::QueuePrivate &queue,
+  UntypedProducer(const AllocatorRegion &region, internal::Queue &queue,
                   size_t blockCapacity, size_t elementSize,
                   size_t elementAlignment, size_t maxBlockCount,
                   size_t minBlockCount, DataNotifier &dataNotifier,
-                  RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
+                  RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+                  pw::Allocator *localAllocator);
 
   size_t mElementSize;
   size_t mElementAlignment;

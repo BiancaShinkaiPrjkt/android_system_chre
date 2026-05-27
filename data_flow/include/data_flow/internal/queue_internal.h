@@ -188,12 +188,6 @@ struct ConsumerNode : public ConsumerListNode {
       : region(_region), id(_id), desc(_desc), policy(_policy) {}
 };
 
-/** Queue shared metadata and producer data that is not part of the ABI. */
-struct QueuePrivate {
-  Queue queue;
-  pw::containers::future::IntrusiveList<ConsumerNode> consumerList;
-};
-
 /**
  * RAII wrapper for MemoryAccess.
  */
@@ -238,6 +232,8 @@ class ProducerBase {
         mRegion = other.mRegion;
         mRemoteNotifyFn = std::move(other.mRemoteNotifyFn);
         mQueue = other.mQueue;
+        mConsumerList = std::move(other.mConsumerList);
+        mLocalAllocator = other.mLocalAllocator;
         mDataNotifier = other.mDataNotifier;
         mMemAccess = other.mMemAccess;
         kBlockLayout = other.kBlockLayout;
@@ -414,6 +410,10 @@ class ProducerBase {
   friend class ::android::contexthub::data_flow::ConsumerManager;
   friend class ::android::contexthub::data_flow::DataNotifier;
 
+  /** Type for intrusive list tracking consumers. */
+  using ConsumerList = pw::containers::future::IntrusiveList<ConsumerNode>;
+
+  /** ProducerBase states. */
   enum class State : uint8_t {
     kActive,
     kMovedFrom,
@@ -457,9 +457,10 @@ class ProducerBase {
    * @param local True iff the queue is local.
    * @return On success, a pointer to the new queue metadata.
    */
-  static pw::Result<QueuePrivate *> initQueue(
-      const AllocatorRegion &region, size_t capacity, size_t elementSize,
-      size_t elementAlignment, IdOrNotifyFn idOrNotifyFn, bool local);
+  static pw::Result<Queue *> initQueue(const AllocatorRegion &region,
+                                       size_t capacity, size_t elementSize,
+                                       size_t elementAlignment,
+                                       IdOrNotifyFn idOrNotifyFn, bool local);
 
   /**
    * See {@link Producer::createLocal()} for a description of most parameters.
@@ -471,11 +472,11 @@ class ProducerBase {
    * @param remoteNotifyFn Function for notifying Consumers out-of-band only for
    * remote queues.
    */
-  ProducerBase(const AllocatorRegion &region, QueuePrivate &queue,
+  ProducerBase(const AllocatorRegion &region, Queue &queue,
                pw::allocator::Layout blockLayout, uint32_t blockCapacity,
                uint32_t dataOffset, size_t maxBlockCount, size_t minBlockCount,
                DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-               MemoryAccess *memAccess);
+               MemoryAccess *memAccess, pw::Allocator *localAllocator);
 
   /**
    * Converts from an offset to a block header.
@@ -738,7 +739,7 @@ class ProducerBase {
    *
    * @param [in,out] node The consumer node to erase. Updated to the next node.
    */
-  void eraseConsumerNode(decltype(QueuePrivate::consumerList)::iterator &node);
+  void eraseConsumerNode(ConsumerList::iterator &node);
 
   /**
    * Checks that the policy is valid.
@@ -774,7 +775,9 @@ class ProducerBase {
   // Members fixed on construction.
   AllocatorRegion mRegion;
   RemoteNotifyFn mRemoteNotifyFn;
-  QueuePrivate *mQueue;
+  Queue *mQueue;
+  ConsumerList mConsumerList;
+  pw::Allocator *mLocalAllocator;
   DataNotifier *mDataNotifier;
   MemoryAccess *mMemAccess;
   pw::allocator::Layout kBlockLayout;
@@ -1215,8 +1218,7 @@ inline constexpr pw::Result<ObjType *> fromOffset(
 template <typename Fn, typename... Args>
 void ProducerBase::forAllConsumers(uint16_t excludeMask, const Fn &fn,
                                    Args... args) {
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
+  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     auto *desc = node->desc;
     auto consumerFlags = ::chre::AtomicUint32Ref(desc->sinkFlags).load();
     auto producerFlags = ::chre::AtomicUint32Ref(desc->sourceFlags).load();

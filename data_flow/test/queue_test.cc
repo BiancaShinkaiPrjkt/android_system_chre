@@ -59,14 +59,14 @@ class VarDataProducerPeer {
       : mProducer(producer) {}
 
   pw::Result<uint32_t> writeIndex() const {
-    PW_TRY_ASSIGN(auto *desc,
-                  internal::fromOffset<internal::ProducerDesc>(
-                      mProducer.mRegion,
-                      ::chre::AtomicUint32Ref(
-                          mProducer.mQueue->queue.sourceMetadataOffsetBytes)
-                          .load(),
-                      "VarDataProducerPeer::writeIndex", "producerDesc",
-                      mProducer.kBlockLayout, /*allowNull=*/false));
+    PW_TRY_ASSIGN(
+        auto *desc,
+        internal::fromOffset<internal::ProducerDesc>(
+            mProducer.mRegion,
+            ::chre::AtomicUint32Ref(mProducer.mQueue->sourceMetadataOffsetBytes)
+                .load(),
+            "VarDataProducerPeer::writeIndex", "producerDesc",
+            mProducer.kBlockLayout, /*allowNull=*/false));
     return ::chre::AtomicUint32Ref(desc->writeIndex).load();
   }
 
@@ -463,6 +463,45 @@ TEST_F(QueueTest, ConsumerManagerAddConsumerSeparateRegionSuccess) {
   for (auto *tmp : tmps) {
     mAllocator.Deallocate(tmp);
   }
+}
+
+TEST_F(QueueTest, ConsumerManagerAddConsumerNodeSeparateAllocatorSuccess) {
+  // Create a separate allocator for ConsumerNodes.
+  std::vector<std::byte> nodeStorage(1024);
+  pw::allocator::FirstFitAllocator<> nodeAllocator(nodeStorage);
+
+  // Create producer passing the separate allocator
+  auto maybeProducer = Producer<int>::createLocal(
+      {{.base = base(), .size = size()}, .allocator = &mAllocator},
+      kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+      kEmptyLocalNotifyArgs, /*memAccess=*/nullptr, &nodeAllocator);
+  ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
+
+  auto consumerManager = maybeProducer->getConsumerManager();
+  ConsumerPolicyBuilder policyBuilder;
+
+  // Add consumer
+  pw::Result<uint32_t> result =
+      consumerManager.addConsumer(getId(1), policyBuilder);
+  EXPECT_EQ(result.status(), pw::OkStatus());
+
+  // Verify that it was allocated from the separate allocator by asserting
+  // that the node's pointer address falls within the allocator's buffer bounds.
+  uintptr_t nodeStorageStart = reinterpret_cast<uintptr_t>(nodeStorage.data());
+  uintptr_t nodeStorageEnd = nodeStorageStart + nodeStorage.size();
+
+  internal::ConsumerNode *nodePtr = nullptr;
+  auto targetId = getId(1);
+  ProducerPeer<int>(*maybeProducer)
+      .forAllConsumers(0, [&](internal::ConsumerNode &node, uint32_t) {
+        if (node.id.aidlId.endpointId == targetId.aidlId.endpointId) {
+          nodePtr = &node;
+        }
+      });
+  ASSERT_NE(nodePtr, nullptr);
+  uintptr_t nodeAddr = reinterpret_cast<uintptr_t>(nodePtr);
+  EXPECT_GE(nodeAddr, nodeStorageStart);
+  EXPECT_LT(nodeAddr, nodeStorageEnd);
 }
 
 TEST_F(QueueTest, ConsumerManagerPruneConsumersSuccess) {
@@ -2369,12 +2408,16 @@ TEST_F(QueueTest, ConsumerPeekNullptrTest) {
   EXPECT_EQ(mProducer->push(2), pw::OkStatus());
 
   uint32_t queueOffset = mProducer->getQueueOffset();
-  auto *queuePrivatePtr =
-      reinterpret_cast<internal::QueuePrivate *>(base() + queueOffset);
-  auto &consumerList = queuePrivatePtr->consumerList;
-  ASSERT_FALSE(consumerList.empty());
-  auto *node = &consumerList.front();
-  auto *descPtr = node->desc;
+  internal::ConsumerDesc *descPtr = nullptr;
+  auto targetId = getId(1);
+  ProducerPeer<int>(*mProducer)
+      .forAllConsumers(0, [&](internal::ConsumerNode &node, uint32_t) {
+        if (node.id.aidlId.endpointId == targetId.aidlId.endpointId &&
+            node.id.aidlId.hubId == targetId.aidlId.hubId) {
+          descPtr = node.desc;
+        }
+      });
+  ASSERT_NE(descPtr, nullptr);
 
   uint32_t headBlockOffset = descPtr->initialHeadBlockOffsetBytes;
   auto *headBlockPtr =
