@@ -70,7 +70,10 @@ uint32_t DataFlowManager::createDataFlowAsync(
     uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
     uint32_t maxElementCount, const char *name, uint32_t *dataFlowId) {
   validateContext();
-  if (name == nullptr || dataFlowId == nullptr) {
+  if (name == nullptr || dataFlowId == nullptr || elementSize > UINT32_MAX ||
+      alignment == 0 || (alignment & (alignment - 1)) != 0 ||
+      minElementCount == 0 || minElementCount > maxElementCount ||
+      (elementSize > 0 && maxElementCount > UINT32_MAX / elementSize)) {
     return CHRE_STATUS_INVALID_ARGUMENT;
   }
   *dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
@@ -98,12 +101,23 @@ uint32_t DataFlowManager::createDataFlowAsync(
   }
 
   BlockConfig config = calculateBlockConfig(minElementCount, maxElementCount);
-  uint32_t minCapacity = config.blockCapacity * config.maxBlockCount *
-                         (elementSize == 0 ? 1 : elementSize);
+  uint32_t sizeFactor =
+      elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE ? 1 : elementSize;
+  if (config.blockCapacity > UINT32_MAX / sizeFactor ||
+      config.maxBlockCount > UINT32_MAX / (sizeFactor * config.blockCapacity)) {
+    LOGE("Failed to create data flow %s for nanoapp instance ID 0x%" PRIx16
+         " due to potential overflow",
+         name, nanoapp->getInstanceId());
+    return CHRE_STATUS_INTERNAL;
+  }
+  uint32_t minCapacity =
+      config.blockCapacity * config.minBlockCount * sizeFactor;
+  uint32_t regionSizeRequest =
+      config.blockCapacity * config.maxBlockCount * sizeFactor;
   pw::Result<uintptr_t> maybeCookie =
       EventLoopManagerSingleton::get()
           ->getSharedDataRegionManager()
-          .allocateDataFlowRegionAsync(sinkDomains, minCapacity,
+          .allocateDataFlowRegionAsync(sinkDomains, regionSizeRequest,
                                        minAverageWriteIntervalNs,
                                        maxAverageWriteBandwidthBytesPerSecond);
   if (!maybeCookie.ok()) {

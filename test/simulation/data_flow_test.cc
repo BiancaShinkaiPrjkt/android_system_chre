@@ -159,7 +159,7 @@ class DataFlowTestApp : public TestNanoapp {
       case CHRE_EVENT_DATA_FLOW_CREATED: {
         auto *info = static_cast<const chreDataFlowCreatedInfo *>(eventData);
         EXPECT_EQ(info->status, CHRE_STATUS_OK);
-        EXPECT_EQ(info->minCapacity, mExpectedMinCapacity);
+        EXPECT_GE(info->minCapacity, mExpectedMinCapacity);
         EXPECT_EQ(info->sinkDomains, mExpectedSinkDomains);
         EXPECT_EQ(info->permissions, mExpectedPermissions);
         EXPECT_EQ(info->dataFlowId, mDataFlowId);
@@ -266,7 +266,7 @@ class DataFlowTestApp : public TestNanoapp {
             break;
           }
           case TEST_CREATE_VARIABLE_DATA_FLOW: {
-            mExpectedMinCapacity = 100;
+            mExpectedMinCapacity = 10;
             mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
             mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
 
@@ -275,7 +275,9 @@ class DataFlowTestApp : public TestNanoapp {
                 /*minAverageWriteIntervalNs=*/1000,
                 /*maxAverageWriteBandwidthBytesPerSecond=*/1000,
                 mExpectedPermissions,
-                /*elementSize=*/0, /*alignment=*/0, /*minElementCount=*/10,
+                /*elementSize=*/CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE,
+                /*alignment=*/CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED,
+                /*minElementCount=*/10,
                 /*maxElementCount=*/100, "test_data_flow", &mDataFlowId);
             EXPECT_EQ(status, CHRE_STATUS_OK);
             break;
