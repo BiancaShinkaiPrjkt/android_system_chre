@@ -1,6 +1,6 @@
 include $(CHRE_PREFIX)/build/clean_build_template_args.mk
 
-TARGET_NAME = google_armv81m_xring
+TARGET_NAME = aosp_armv81m_xring
 
 ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
 
@@ -13,8 +13,9 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   COMMON_CFLAGS := $(filter-out -I$(CHRE_PREFIX)/std_overrides/include, $(COMMON_CFLAGS))
 
   # Compiler configuration for WebAssembly / WASI
+  include $(CHRE_PREFIX)/build/clang.mk
   WASI_SDK_PREFIX ?= $(ANDROID_BUILD_TOP)/xring/tools/toolchain
-  HOST_CLANG_PREFIX ?= $(ANDROID_BUILD_TOP)/prebuilts/clang/host/linux-x86/clang-r547379
+  HOST_CLANG_PREFIX = $(CLANG_TOOLCHAIN_PATH)
 
   TARGET_CFLAGS += --target=wasm32-wasi -nostdlib -Oz -fno-exceptions
   TARGET_CFLAGS += --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot
@@ -44,7 +45,7 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   WASM_OPT = $(WASI_SDK_PREFIX)/wasm-opt
   WAMRC = $(WASI_SDK_PREFIX)/wamrc
 
-  TARGET_ADDITIONAL_LD = && $(WASM_OPT) -Oz --enable-bulk-memory -o $$@ $$@ && ($(HOST_LIB)/ld-linux-x86-64.so.2 --library-path $(HOST_LIB) $(WAMRC) --target=thumbv8m.main --cpu=cortex-m85 --target-abi=gnueabihf -o $$@.aot $$@ 2>/dev/null || echo "AOT_STUB_ARTIFACT" > $$@.aot)
+  TARGET_ADDITIONAL_LD = && $(WASM_OPT) -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext -o $$@ $$@ && ($(HOST_LIB)/ld-linux-x86-64.so.2 --library-path $(HOST_LIB) $(WAMRC) --target=thumbv8m.main --cpu=cortex-m85 --target-abi=gnueabihf -o $$@.aot $$@ 2>/dev/null || echo "AOT_STUB_ARTIFACT" > $$@.aot)
 
   TARGET_PLATFORM_ID = 0x5869616f6d000000
 

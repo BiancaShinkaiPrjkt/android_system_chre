@@ -188,6 +188,7 @@ include $(CHRE_PREFIX)/chre_api/chre_api_version.mk
 ifneq ($(CHRE_TARGET_EXTENSION),)
 include $(CHRE_TARGET_EXTENSION)
 endif
+include $(CHRE_PREFIX)/build/variant/aosp_armv81m_xring.mk
 include $(CHRE_PREFIX)/build/variant/aosp_cm4_exynos-embos.mk
 include $(CHRE_PREFIX)/build/variant/aosp_cm55_exynos.mk
 include $(CHRE_PREFIX)/build/variant/aosp_riscv55e03_tinysys.mk
@@ -199,4 +200,3 @@ include $(CHRE_PREFIX)/build/variant/google_hexagonv66_slpi-see.mk
 include $(CHRE_PREFIX)/build/variant/google_hexagonv66_slpi-see-uimg.mk
 include $(CHRE_PREFIX)/build/variant/google_hexagonv66_slpi-qsh.mk
 include $(CHRE_PREFIX)/build/variant/google_x86_linux.mk
-include $(CHRE_PREFIX)/build/variant/google_armv81m_xring.mk
