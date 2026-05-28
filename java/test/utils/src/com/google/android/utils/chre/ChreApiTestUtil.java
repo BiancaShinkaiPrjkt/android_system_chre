@@ -501,6 +501,10 @@ public class ChreApiTestUtil {
                         "ChreWifiConfigureScanMonitorAsync",
                         ChreApiTest.ChreWifiConfigureScanMonitorAsyncInput.parser(),
                         ChreApiTest.Status.parser()),
+                Service.unaryMethod(
+                        "ChreWifiRequestScanAsync",
+                        ChreApiTest.ChreWifiRequestScanAsyncInput.parser(),
+                        ChreApiTest.Status.parser()),
                 Service.serverStreamingMethod(
                         "ChreBleStartScanSync",
                         ChreApiTest.ChreBleStartScanAsyncInput.parser(),

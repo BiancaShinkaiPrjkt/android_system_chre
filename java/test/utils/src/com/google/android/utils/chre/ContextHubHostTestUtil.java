@@ -297,6 +297,7 @@ public class ContextHubHostTestUtil {
     private static String getNanoAppBinaryPathFromPlatformId(long platformId) {
         List<String> configValues;
         if (isChdts()) {
+            // TODO(b/520487091): Fix selection for AOCv2/3 devices
             configValues = Arrays.asList(
                 "476f6f676c000008,CHRE_on_AOCGoogle",
                 "554e495343000001,CHRE_on_ChsysGoogle",
