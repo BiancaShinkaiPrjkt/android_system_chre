@@ -51,14 +51,16 @@ pw::Result<DataFlowSink<ElementType> *> DataFlowSink<ElementType>::lookup(
 template <typename ElementType>
 pw::Result<ElementType> DataFlowSink<ElementType>::pop() const {
   ElementType element;
-  PW_TRY(popInternal(pw::as_writable_bytes(pw::span(&element, 1))).status());
+  pw::ByteSpan buffer = pw::as_writable_bytes(pw::span(&element, 1));
+  PW_TRY(popInternal(buffer));
   return element;
 }
 
 template <typename ElementType>
 pw::Status DataFlowSink<ElementType>::pop(
     pw::span<ElementType> elements) const {
-  return popInternal(pw::as_writable_bytes(elements));
+  pw::ByteSpan buffer = pw::as_writable_bytes(elements);
+  return popInternal(buffer);
 }
 
 template <typename ElementType>
