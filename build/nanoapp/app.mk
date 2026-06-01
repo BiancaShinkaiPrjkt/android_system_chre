@@ -192,6 +192,7 @@ include $(CHRE_TARGET_EXTENSION)
 endif
 include $(CHRE_PREFIX)/build/variant/aosp_armv81m_xring.mk
 include $(CHRE_PREFIX)/build/variant/aosp_cm4_exynos-embos.mk
+include $(CHRE_PREFIX)/build/variant/aosp_cm52_chsys.mk
 include $(CHRE_PREFIX)/build/variant/aosp_cm55_exynos.mk
 include $(CHRE_PREFIX)/build/variant/aosp_riscv55e03_tinysys.mk
 include $(CHRE_PREFIX)/build/variant/aosp_riscv55e300_tinysys.mk
