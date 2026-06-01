@@ -273,6 +273,7 @@ public class ContextHubHostTestUtil {
         if (isChdts()) {
             configValues = Arrays.asList(
                 "476f6f676c000008,CHRE_on_AOCGoogle",
+                "554e495343000001,CHRE_on_ChsysGoogle",
                 "476f6f676c00000a,CHRE_on_SLPIGoogle",
                 "476f6f676c000010,CHRE_on_M33Google",
                 "476f6f676c001000,CHRE_on_QSHGoogle",
