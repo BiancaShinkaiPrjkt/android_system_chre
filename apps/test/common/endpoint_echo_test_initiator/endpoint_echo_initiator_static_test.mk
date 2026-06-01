@@ -24,12 +24,8 @@ STATIC_TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/src/endpoint_ec
 
 # Compiler Flags ###############################################################
 
-# Defines
-STATIC_TEST_NANOAPP_CFLAGS += -DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_DEBUG
-STATIC_TEST_NANOAPP_CFLAGS += -DCHRE_ASSERTIONS_ENABLED
-
 # Includes
-STATIC_TEST_NANOAPP_CFLAGS += -I$(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/inc
+COMMON_CFLAGS += -I$(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/inc
 
 # PW RPC protos ################################################################
 
