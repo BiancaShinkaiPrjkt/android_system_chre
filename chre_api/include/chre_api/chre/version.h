@@ -220,6 +220,16 @@ extern "C" {
 #define CHRE_API_VERSION CHRE_API_VERSION_1_13
 
 /**
+ * The year the current CHRE_API_VERSION was last updated.
+ *
+ * This is used by the build system to calculate the patch version as the number
+ * of 4 hour ticks since the start of this year.
+ */
+#ifndef CHRE_API_VERSION_LAST_UPDATE_YEAR
+#define CHRE_API_VERSION_LAST_UPDATE_YEAR 2026
+#endif
+
+/**
  * Utility macro to extract only the API major version of a composite CHRE
  * version.
  *
