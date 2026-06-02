@@ -358,7 +358,7 @@ class WifiRequestManager : public NonCopyable {
   struct DebugLogEntry {
     static DebugLogEntry forScanRequest(uint16_t nanoappInstanceId,
                                         const chreWifiScanParams &scanParams,
-                                        bool syncResult);
+                                        bool syncResult, uint32_t timerHandle);
     static DebugLogEntry forScanResponse(uint16_t nanoappInstanceId,
                                          bool pending, uint8_t errorCode);
     static DebugLogEntry forScanEvent(const chreWifiScanEvent &scanEvent);
@@ -377,6 +377,7 @@ class WifiRequestManager : public NonCopyable {
         uint8_t radioChainPref : 2;
         uint8_t channelSet : 1;
         bool syncResult;
+        uint32_t timerHandle;
       } scanRequest;
 
       struct {
