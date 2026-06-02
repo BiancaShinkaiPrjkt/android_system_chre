@@ -20,7 +20,7 @@
 #include <utility>
 #include "chre_api/chre/version.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 namespace {
 
 using internal::ToString;
@@ -122,4 +122,4 @@ void ContextHubCallback::resetPromise() {
   promise = std::promise<void>{};
 }
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

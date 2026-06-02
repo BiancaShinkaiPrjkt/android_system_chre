@@ -22,7 +22,7 @@
 #include <string>
 
 #include "chre_api/chre/version.h"
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 bool isValidHexNumber(const std::string &number) {
   if (number.empty() ||
@@ -72,4 +72,4 @@ std::array<uint8_t, 16> parseUuid(const std::string &hex) {
   }
   return uuid;
 }
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

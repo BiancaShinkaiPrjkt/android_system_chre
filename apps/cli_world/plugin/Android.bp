@@ -22,7 +22,7 @@ cc_library_shared {
         "cli_world_plugin_ping.cc",
     ],
     include_dirs: [
-        "system/chre/host/tools/chre_aidl_hal_client",
+        "system/chre/host/tools/contexthub_cli",
         "system/chre/apps/cli_world/include",
     ],
     static_libs: [
@@ -48,7 +48,7 @@ cc_library_shared {
         "cli_world_plugin_stream.cc",
     ],
     include_dirs: [
-        "system/chre/host/tools/chre_aidl_hal_client",
+        "system/chre/host/tools/contexthub_cli",
         "system/chre/apps/cli_world/include",
     ],
     shared_libs: [
@@ -77,7 +77,7 @@ cc_library_shared {
         "cli_world_plugin_rpc.cc",
     ],
     include_dirs: [
-        "system/chre/host/tools/chre_aidl_hal_client",
+        "system/chre/host/tools/contexthub_cli",
         "system/chre/apps/cli_world/include",
         "system/chre/util/include",
     ],

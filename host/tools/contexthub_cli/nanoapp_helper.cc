@@ -27,7 +27,7 @@
 
 #include "chre_api/chre/version.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 namespace {
 // Locations should be searched in the sequence defined below:
@@ -227,4 +227,4 @@ void NanoappHelper::listNanoappsInPath(const std::string &path) {
   }
 }
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

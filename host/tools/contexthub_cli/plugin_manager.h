@@ -29,7 +29,7 @@
 #include "endpoint_callback.h"
 #include "plugin_interface.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 class PluginManager {
  public:
@@ -81,4 +81,4 @@ class PluginManager {
   std::vector<void *> mHandles;
 };
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

@@ -69,7 +69,7 @@ access to the CHRE socket.
 ## Command Line Tool (HAL Client)
 
 For development, testing, and debugging, CHRE provides an command-line
-tool called `chre_aidl_hal_client` located under `system/chre/host/tools`. This
+tool called `contexthub_cli` located under `system/chre/host/tools`. This
 tool interacts directly with the Context Hub AIDL HAL, allowing developers to
 perform basic operations like loading, unloading, and querying nanoapps, as well
 as sending raw byte messages.
@@ -85,7 +85,7 @@ streaming data, sync and async messaging, Protobuffer, and RPC.
 Plugins must be placed in the `/vendor/lib64/chre_plugins/` directory on
 the device.
 
-See the [chre_aidl_hal_client
-README](../host/tools/chre_aidl_hal_client/README.md)
+See the [contexthub_cli
+README](../host/tools/contexthub_cli/README.md)
 for detailed instructions on building and using the tool and its plugins.
 

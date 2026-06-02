@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-#ifndef ANDROID_CHRE_AIDL_HAL_CLIENT_COMMANDS_H
-#define ANDROID_CHRE_AIDL_HAL_CLIENT_COMMANDS_H
+#pragma once
 
 #include "nanoapp_helper.h"
 
@@ -29,7 +28,7 @@
 
 #include "chre_host/hal_client.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 /** Handlers that run directly after connecting to HAL. */
 void onEndpointConnected(const std::string &hexEndpointId);
@@ -99,7 +98,7 @@ struct CommandInfo {
 };
 
 /**
- * The commands that can be run directly by chre_aidl_hal_client.
+ * The commands that can be run directly by contexthub_cli.
  *
  * <p>Please keep Command in alphabetical order.
  */
@@ -485,5 +484,4 @@ class CommandHelper {
   static constexpr uint32_t kCommandLength = 40;
 };
 
-}  // namespace android::chre::chre_aidl_hal_client
-#endif  // ANDROID_CHRE_AIDL_HAL_CLIENT_COMMANDS_H
+}  // namespace android::chre::contexthub_cli

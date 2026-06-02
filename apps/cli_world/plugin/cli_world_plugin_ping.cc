@@ -24,7 +24,7 @@
 #include <iostream>
 #include <vector>
 
-namespace android::chre::chre_aidl_hal_client::cli_world {
+namespace android::chre::contexthub_cli::cli_world {
 
 using namespace ::chre::cli_world;
 
@@ -166,4 +166,4 @@ extern "C" IEndpointPlugin *getPluginInstance() {
   return &plugin;
 }
 
-}  // namespace android::chre::chre_aidl_hal_client::cli_world
+}  // namespace android::chre::contexthub_cli::cli_world

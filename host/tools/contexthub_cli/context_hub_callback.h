@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-#ifndef ANDROID_CHRE_AIDL_HAL_CLIENT_CONTEXT_HUB_CALLBACK_H
-#define ANDROID_CHRE_AIDL_HAL_CLIENT_CONTEXT_HUB_CALLBACK_H
+#pragma once
 
 #include <aidl/android/hardware/contexthub/BnContextHubCallback.h>
 #include <aidl/android/hardware/contexthub/IContextHub.h>
@@ -28,7 +27,7 @@
 #include "nanoapp_helper.h"
 #include "synchronized_queue.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 using aidl::android::hardware::contexthub::AsyncEventType;
 using aidl::android::hardware::contexthub::BnContextHubCallback;
@@ -196,6 +195,4 @@ class ContextHubCallback final : public BnContextHubCallback {
 
   std::unordered_set<uint16_t> mConnectedEndpoints;
 };
-}  // namespace android::chre::chre_aidl_hal_client
-
-#endif  // ANDROID_CHRE_AIDL_HAL_CLIENT_CONTEXT_HUB_CALLBACK_H
+}  // namespace android::chre::contexthub_cli

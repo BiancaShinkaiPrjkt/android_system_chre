@@ -24,7 +24,7 @@
 #include "endpoint_callback.h"
 #include "plugin_interface.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 /**
  * @brief Concrete implementation of the IPluginContext interface.
@@ -69,4 +69,4 @@ class PluginContext : public IPluginContext {
   const char *mServiceDescriptor;
 };
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

@@ -18,7 +18,7 @@
 #include <array>
 #include <iostream>
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 using aidl::android::hardware::contexthub::ContextHubMessage;
 using aidl::android::hardware::contexthub::EndpointId;
@@ -71,7 +71,7 @@ bool PluginContext::sendSessionMessage(const PluginMessage &message) {
     hostEndpoint.id.id = mHostEndpointId;
     hostEndpoint.id.hubId = kHubInfo.hubId;
     hostEndpoint.type = EndpointInfo::EndpointType::APP;
-    hostEndpoint.name = "chre_aidl_hal_client";
+    hostEndpoint.name = "contexthub_cli";
     hostEndpoint.version = 1;
 
     auto status = mCommunication->registerEndpoint(hostEndpoint);
@@ -167,7 +167,7 @@ bool PluginContext::sendLegacyMessage(const PluginMessage &message) {
         .hostEndpointId = static_cast<char16_t>(mHostEndpointId),
         .type =
             aidl::android::hardware::contexthub::HostEndpointInfo::Type::NATIVE,
-        .packageName = "chre_aidl_hal_client",
+        .packageName = "contexthub_cli",
     };
     auto status = mContextHub->onHostEndpointConnected(info);
     if (!status.isOk()) {
@@ -240,4 +240,4 @@ bool PluginContext::receiveMessage(PluginMessage &message, uint32_t timeoutMs) {
   }
 }
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

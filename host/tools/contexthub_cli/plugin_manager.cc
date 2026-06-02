@@ -26,7 +26,7 @@
 #include "plugin_context.h"
 #include "utils.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 namespace fs = std::filesystem;
 
@@ -237,4 +237,4 @@ std::vector<IEndpointPlugin *> PluginManager::getLoadedPlugins() const {
   return plugins;
 }
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

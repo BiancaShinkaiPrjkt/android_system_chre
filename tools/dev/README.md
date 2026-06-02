@@ -134,7 +134,7 @@ setting of "install_location" in the `env_config.json`.
 Typically, to effectively load the target binary additional on-device action is
 needed. By default, if `quick_flash_command` (see
 [Target Configuration Fields](#target-configuration-fields) for details) is set
-it will be executed. If it's not set but `chre_aidl_hal_client` exists under
+it will be executed. If it's not set but `contexthub_cli` exists under
 /vendor/bin while the target type is `nanoapp`, it will be used to unload and
 load the nanoapp. When `-R` option is provided, the above options will be
 skipped and the device will always be rebooted.

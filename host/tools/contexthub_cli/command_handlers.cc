@@ -39,7 +39,7 @@
 #include "chre_host/log.h"
 #include "chre_host/napp_header.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 using chre::HalClient;
 using chre::NanoAppBinaryHeader;
@@ -231,7 +231,7 @@ HostEndpointInfo createHostEndpointInfo(const std::string &hexEndpointId) {
   return {
       .hostEndpointId = hostEndpointId,
       .type = HostEndpointInfo::Type::NATIVE,
-      .packageName = "chre_aidl_hal_client",
+      .packageName = "contexthub_cli",
       .attributionTag{},
   };
 }
@@ -499,4 +499,4 @@ void runPlugin(const std::string &pluginHandle, const std::string &cmdName,
   }
 }
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

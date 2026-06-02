@@ -14,13 +14,12 @@
  * limitations under the License.
  */
 
-#ifndef ANDROID_CHRE_AIDL_HAL_CLIENT_UTILS_H
-#define ANDROID_CHRE_AIDL_HAL_CLIENT_UTILS_H
+#pragma once
 
 #include <string>
 #include <system_error>
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 /**
  * Throws a std::system_error with the provided message.
@@ -63,6 +62,4 @@ char16_t verifyAndConvertEndpointHexId(const std::string &number);
  * @return The 16-byte UUID array.
  */
 std::array<uint8_t, 16> parseUuid(const std::string &hex);
-}  // namespace android::chre::chre_aidl_hal_client
-
-#endif  // ANDROID_CHRE_AIDL_HAL_CLIENT_UTILS_H
+}  // namespace android::chre::contexthub_cli

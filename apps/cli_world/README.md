@@ -1,7 +1,7 @@
 # CLI World Nanoapp
 
 `cli_world` is a sample nanoapp designed to demonstrate the plugin system of the
-`chre_aidl_hal_client` tool.
+`contexthub_cli` tool.
 
 ## Purpose
 
@@ -37,13 +37,13 @@ adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_r
 ## Interacting with Plugins
 
 Use main tool command `listPlugins` to discover the runtime plugin handle
-for each plugin. For detailed instructions on the `chre_aidl_hal_client` tool,
-see the [chre_aidl_hal_client
-README](../../host/tools/chre_aidl_hal_client/README.md).
+for each plugin. For detailed instructions on the `contexthub_cli` tool,
+see the [contexthub_cli
+README](../../host/tools/contexthub_cli/README.md).
 
 1.  **Run `secure_ping` command from plugin 1:**
     ```bash
-    adb shell /vendor/bin/chre_aidl_hal_client runPlugin 1 secure_ping
+    adb shell /vendor/bin/contexthub_cli runPlugin 1 secure_ping
     ```
     *Performs a multi-step handshake with the nanoapp (Challenge -> Response -> Ack) using legacy connectionless messaging.*
 
@@ -56,7 +56,7 @@ README](../../host/tools/chre_aidl_hal_client/README.md).
 
 2.  **Run `stream_data` command from plugin 2:**
     ```bash
-    adb shell /vendor/bin/chre_aidl_hal_client runPlugin 2 stream_data 5000
+    adb shell /vendor/bin/contexthub_cli runPlugin 2 stream_data 5000
     ```
     *Streams simulated sensor data for the specified duration (5000 ms in this example) using session-based messaging.*
 
@@ -71,7 +71,7 @@ README](../../host/tools/chre_aidl_hal_client/README.md).
 
 3.  **Run `rpc_ping` command from plugin 3:**
     ```bash
-    adb shell /vendor/bin/chre_aidl_hal_client runPlugin 3 rpc_ping 1
+    adb shell /vendor/bin/contexthub_cli runPlugin 3 rpc_ping 1
     ```
     *Sends a ping with a number (1 in this example) using Pigweed RPC.*
 

@@ -19,7 +19,7 @@
 
 #include "nanoapp_helper.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 ScopedAStatus EndpointCallback::onEndpointStarted(
     const std::vector<EndpointInfo> &in_endpointInfos) {
@@ -85,7 +85,7 @@ ScopedAStatus EndpointCallback::onEndpointSessionOpenRequest(
     std::cout << " with service descriptor: " << in_serviceDescriptor.value();
   }
   std::cout << std::endl;
-  std::cout << "WARNING: chre_aidl_hal_client does not support "
+  std::cout << "WARNING: contexthub_cli does not support "
                "remote-initiated sessions. "
             << "This request will be ignored." << std::endl;
   return ScopedAStatus::ok();
@@ -188,4 +188,4 @@ void EndpointHelper::printEndpoints(std::vector<EndpointInfo> &endpoints) {
   std::cout << "----------------------------------------" << std::endl;
 }
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

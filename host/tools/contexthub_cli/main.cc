@@ -24,7 +24,7 @@
 
 #include "chre_host/hal_client.h"
 
-using namespace android::chre::chre_aidl_hal_client;
+using namespace android::chre::contexthub_cli;
 
 void executeCommand(const std::vector<std::string> &cmdLine) {
   if (auto func = CommandHelper::parseCommand<DirectCommandFunction>(
@@ -36,7 +36,7 @@ void executeCommand(const std::vector<std::string> &cmdLine) {
 }
 
 int main(int argc, char *argv[]) {
-  using namespace android::chre::chre_aidl_hal_client;
+  using namespace android::chre::contexthub_cli;
   // Start binder thread pool to enable callbacks.
   ABinderProcess_startThreadPool();
 

@@ -24,7 +24,7 @@
  *
  * It serves as a sample and test application for interacting with CHRE
  * via a command-line interface or similar host-side tools, such as
- * [chre_aidl_hal_client](host/tools/chre_aidl_hal_client).
+ * [contexthub_cli](host/tools/contexthub_cli).
  */
 
 #include <cinttypes>

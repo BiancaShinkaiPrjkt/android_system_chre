@@ -21,7 +21,7 @@
 #include <mutex>
 #include <queue>
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 /**
  * @brief A thread-safe, bounded queue for synchronizing data between threads.
@@ -72,4 +72,4 @@ class SynchronizedQueue {
   const size_t kMaxQueueSize;
 };
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

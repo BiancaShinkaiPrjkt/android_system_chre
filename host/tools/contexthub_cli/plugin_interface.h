@@ -21,10 +21,10 @@
 
 /**
  * @file plugin_interface.h
- * @brief Defines the interface for vendor plugins in chre_aidl_hal_client.
+ * @brief Defines the interface for vendor plugins in contexthub_cli.
  */
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 constexpr uint32_t PLUGIN_INTERFACE_VERSION_1 = 1;
 constexpr uint32_t PLUGIN_INTERFACE_VERSION_CURRENT =
@@ -231,4 +231,4 @@ typedef IEndpointPlugin *(*getPluginInstanceFunc)();
  */
 extern "C" IEndpointPlugin *getPluginInstance();
 
-}  // namespace android::chre::chre_aidl_hal_client
+}  // namespace android::chre::contexthub_cli

@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-#ifndef ANDROID_CHRE_AIDL_HAL_CLIENT_NANOAPP_HELPER_H
-#define ANDROID_CHRE_AIDL_HAL_CLIENT_NANOAPP_HELPER_H
+#pragma once
 
 #include <fstream>
 #include <map>
@@ -23,7 +22,7 @@
 
 #include "chre_host/napp_header.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 /**
  * Provides static utility functions for handling nanoapps.
@@ -158,6 +157,4 @@ class NanoappHelper {
    */
   static bool isNappFile(const std::string &path);
 };
-}  // namespace android::chre::chre_aidl_hal_client
-
-#endif  // ANDROID_CHRE_AIDL_HAL_CLIENT_NANOAPP_HELPER_H
+}  // namespace android::chre::contexthub_cli

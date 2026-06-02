@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-#ifndef ANDROID_CHRE_AIDL_HAL_CLIENT_SESSION_BASED_MESSAGING_H
-#define ANDROID_CHRE_AIDL_HAL_CLIENT_SESSION_BASED_MESSAGING_H
+#pragma once
 
 #include <condition_variable>
 #include <future>
@@ -35,7 +34,7 @@
 #include <android/binder_process.h>
 #include "synchronized_queue.h"
 
-namespace android::chre::chre_aidl_hal_client {
+namespace android::chre::contexthub_cli {
 
 using aidl::android::hardware::contexthub::AsyncEventType;
 using aidl::android::hardware::contexthub::BnContextHubCallback;
@@ -65,7 +64,7 @@ using aidl::android::hardware::contexthub::VendorHubInfo;
 using ndk::ScopedAStatus;
 
 const VendorHubInfo kVendorHubInfo = {
-    .name = "chre_aidl_hal_client_hub",
+    .name = "contexthub_cli_hub",
     .version = 1,
 };
 
@@ -210,6 +209,4 @@ class EndpointHelper {
   static void printEndpoints(std::vector<EndpointInfo> &endpoints);
 };
 
-}  // namespace android::chre::chre_aidl_hal_client
-
-#endif  // ANDROID_CHRE_AIDL_HAL_CLIENT_SESSION_BASED_MESSAGING_H
+}  // namespace android::chre::contexthub_cli
