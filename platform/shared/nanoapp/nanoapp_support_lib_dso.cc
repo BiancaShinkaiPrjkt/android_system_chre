@@ -598,7 +598,7 @@ bool chreSensorFlushAsync(uint32_t sensorHandle, const void *cookie) {
 }
 #endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 
-#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
 WEAK_SYMBOL
 bool chreSensorConfigureAsync(uint32_t sensorHandle,
                               enum chreSensorConfigureMode mode,
@@ -615,7 +615,7 @@ uint32_t chreSensorGetCapabilities() {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorGetCapabilities);
   return (fptr != nullptr) ? fptr() : CHRE_SENSOR_CAPABILITIES_NONE;
 }
-#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
 
 #if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 WEAK_SYMBOL
