@@ -556,7 +556,6 @@ cc_library_static {
     name: "chre_host_common",
     vendor: true,
     host_supported: true,
-    cpp_std: "c++20",
     srcs: [
         "host/common/log.cc",
     ],
@@ -1490,7 +1489,6 @@ java_library_static {
 
 cc_library_static {
     name: "chre_host_util",
-    cpp_std: "c++20",
     vendor_available: true,
     host_supported: true,
     export_include_dirs: [

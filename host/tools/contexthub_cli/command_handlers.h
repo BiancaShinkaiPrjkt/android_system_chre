@@ -19,6 +19,7 @@
 #include "nanoapp_helper.h"
 
 #include <sys/types.h>
+#include <algorithm>
 #include <functional>
 #include <iostream>
 #include <optional>

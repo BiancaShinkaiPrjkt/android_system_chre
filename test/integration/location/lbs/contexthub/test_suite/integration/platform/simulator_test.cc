@@ -635,17 +635,9 @@ class SimulatorCoreTest : public ::testing::Test {
   std::unique_ptr<DataFeedBase> feed_;
   std::unique_ptr<BleData> ble_data_;
 
-  SimulatorCoreTest() {
-    Simulator::ResetInstance();
-    sim_ = Simulator::GetInstance();
-  }
+  SimulatorCoreTest();
 
-  ~SimulatorCoreTest() override {
-    if (orig_cerr_ != nullptr) {
-      std::cerr.rdbuf(orig_cerr_);
-    }
-    buffer_.str("");
-  }
+  ~SimulatorCoreTest() override;
 
   void SetUp() override {
     gCurrentTest = this;
@@ -1173,6 +1165,18 @@ class BleData : public DataFeedBase {
  private:
   int8_t rssi_;
 };
+
+SimulatorCoreTest::SimulatorCoreTest() {
+  Simulator::ResetInstance();
+  sim_ = Simulator::GetInstance();
+}
+
+SimulatorCoreTest::~SimulatorCoreTest() {
+  if (orig_cerr_ != nullptr) {
+    std::cerr.rdbuf(orig_cerr_);
+  }
+  buffer_.str("");
+}
 
 class SimulatorBleTest : public SimulatorCoreTest {
  protected:

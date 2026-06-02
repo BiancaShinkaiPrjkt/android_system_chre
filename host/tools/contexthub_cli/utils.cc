@@ -15,9 +15,11 @@
  */
 
 #include "utils.h"
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
