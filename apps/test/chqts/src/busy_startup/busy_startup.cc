@@ -44,6 +44,7 @@
 
 #include <cinttypes>
 
+#include <chre/util/macros.h>
 #include <chre/util/nanoapp/log.h>
 
 #include <shared/macros.h>
@@ -96,6 +97,25 @@ static bool gInMethod = false;
 static uint32_t gInstanceId;
 static uint32_t gTimerId;
 static uint32_t gSensorHandle;
+static bool gSensorSupported = false;
+
+/**
+ * List of candidate sensors to test, in order of preference.
+ *
+ * This test dynamically selects the first available sensor from this list.
+ * If none of these sensors are supported by the device, the sensor stage
+ * of the test is safely skipped. This ensures compatibility with devices
+ * that lack certain sensors.
+ */
+static const uint8_t kCandidateSensors[] = {
+    CHRE_SENSOR_TYPE_ACCELEROMETER,
+    CHRE_SENSOR_TYPE_GYROSCOPE,
+    CHRE_SENSOR_TYPE_GEOMAGNETIC_FIELD,
+    CHRE_SENSOR_TYPE_PRESSURE,
+};
+
+static uint8_t gSensorType;
+static uint16_t gBiasEventType = 0;
 
 /**
  * RAII wrapper to automatically manage the gInMethod reentrancy flag.
@@ -273,10 +293,12 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
       } else {
         checkTimerEvent(intData);
       }
-    } else if (eventType == CHRE_EVENT_SENSOR_ACCELEROMETER_DATA) {
+    } else if (gSensorSupported &&
+               eventType == CHRE_EVENT_SENSOR_DATA_EVENT_BASE + gSensorType) {
       checkSensorEvent(eventData);
     } else if (eventType == CHRE_EVENT_SENSOR_SAMPLING_CHANGE ||
-               eventType == CHRE_EVENT_SENSOR_ACCELEROMETER_BIAS_INFO) {
+               (gSensorSupported && gBiasEventType != 0 &&
+                eventType == gBiasEventType)) {
       // This could have been generated when we configured the
       // sensor.  We just ignore it.
     } else {
@@ -323,19 +345,41 @@ bool nanoappStart(void) {
   // calling other methods.
   chreHeapFree(ptr);
 
-  // Confirm we can find and configure a sensor.
-  if (!chreSensorFindDefault(CHRE_SENSOR_TYPE_ACCELEROMETER, &gSensorHandle)) {
-    LOGE("Failed sensorFindDefault in start");
-    return false;
+  // Dynamically find a supported sensor
+  gSensorSupported = false;
+  for (size_t i = 0; i < ARRAY_SIZE(kCandidateSensors); ++i) {
+    uint8_t sensorType = kCandidateSensors[i];
+    if (chreSensorFindDefault(sensorType, &gSensorHandle)) {
+      gSensorType = sensorType;
+      gSensorSupported = true;
+
+      // Set the corresponding bias event ID to ignore later
+      if (sensorType == CHRE_SENSOR_TYPE_ACCELEROMETER) {
+        gBiasEventType = CHRE_EVENT_SENSOR_ACCELEROMETER_BIAS_INFO;
+      } else if (sensorType == CHRE_SENSOR_TYPE_GYROSCOPE) {
+        gBiasEventType = CHRE_EVENT_SENSOR_GYROSCOPE_BIAS_INFO;
+      } else if (sensorType == CHRE_SENSOR_TYPE_GEOMAGNETIC_FIELD) {
+        gBiasEventType = CHRE_EVENT_SENSOR_GEOMAGNETIC_FIELD_BIAS_INFO;
+      }
+
+      LOGI("Selected sensor type %" PRIu8 " for test", gSensorType);
+      break;
+    }
   }
 
-  // Configure accel request at 50 Hz (reasonable rate, e.g. for AR)
-  // TODO: Add a way to find the range of possible sample rates
-  if (!chreSensorConfigure(gSensorHandle, CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
-                           20 * nanoapp_testing::kOneMillisecondInNanoseconds,
-                           CHRE_SENSOR_LATENCY_ASAP)) {
-    LOGE("Failed sensorConfigure in start");
-    return false;
+  if (gSensorSupported) {
+    // Configure sensor request at 50 Hz (reasonable rate, e.g. for AR)
+    // TODO(b/517651843): Add a way to find the range of possible sample rates
+    if (!chreSensorConfigure(gSensorHandle,
+                             CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
+                             20 * nanoapp_testing::kOneMillisecondInNanoseconds,
+                             CHRE_SENSOR_LATENCY_ASAP)) {
+      LOGE("Failed sensorConfigure in start");
+      return false;
+    }
+  } else {
+    LOGW("No candidate sensors supported, skipping sensor stage");
+    markStageAndCheckSuccess(BUSY_STARTUP_STAGE_SENSOR);
   }
 
   // TODO(b/32326854): Confirm we can send a message to the host.
@@ -344,8 +388,8 @@ bool nanoappStart(void) {
 }
 
 void nanoappEnd(void) {
-  if (!chreSensorConfigureModeOnly(gSensorHandle,
-                                   CHRE_SENSOR_CONFIGURE_MODE_DONE)) {
+  if (gSensorSupported && !chreSensorConfigureModeOnly(
+                              gSensorHandle, CHRE_SENSOR_CONFIGURE_MODE_DONE)) {
     FAIL_AND_RETURN("Unable to configure sensor mode to DONE");
   }
 
