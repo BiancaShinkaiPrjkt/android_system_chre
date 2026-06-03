@@ -20,6 +20,7 @@
 #include <cinttypes>
 #include <cstdint>
 
+#include "chre/util/nanoapp/assert.h"
 #include "chre/util/nanoapp/data_flow_manager.h"
 #include "chre/util/nanoapp/data_flow_sink.h"
 #include "chre/util/nanoapp/data_flow_source.h"
@@ -27,6 +28,7 @@
 #include "chre/util/pigweed/rpc_server.h"
 #include "chre/util/singleton.h"
 #include "chre/util/time.h"
+#include "chre/util/unique_ptr.h"
 #include "chre_api/chre.h"
 #include "endpoint_echo_test.rpc.pb.h"
 
@@ -40,6 +42,10 @@ class EndpointEchoTestService final
   void RunNanoappGetEndpointInfoTest(
       const chre_rpc_HostEndpointInfo &request,
       ServerWriter<chre_rpc_ReturnStatus> &writer);
+
+  void RunHostToNanoappPerformanceTest(
+      const chre_rpc_PerformanceTestConfig &request,
+      ServerWriter<chre_rpc_PerformanceTestResult> &writer);
 };
 
 /**
@@ -85,6 +91,14 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
       EndpointEchoTestService::ServerWriter<chre_rpc_ReturnStatus> &&writer,
       chre::Optional<chre_rpc_HostEndpointInfo> hostEndpointInfo =
           chre::Optional<chre_rpc_HostEndpointInfo>());
+
+  /**
+   * Starts the performance test stream.
+   */
+  void startPerformanceTest(
+      const chre_rpc_PerformanceTestConfig &config,
+      EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
+          &&writer);
 
  private:
   /** The service descriptor for the echo service. */
@@ -144,13 +158,13 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
    * Initializes the variable size data flow.
    * @param info The info associated with the sink creation.
    */
-  void initVariableSizeDataFlow(const chreDataFlowSinkInfo &info);
+  bool initVariableSizeDataFlow(const chreDataFlowSinkInfo &info);
 
   /**
    * Initializes the fixed size data flow.
    * @param info The info associated with the sink creation.
    */
-  void initFixedSizeDataFlow(const chreDataFlowSinkInfo &info);
+  bool initFixedSizeDataFlow(const chreDataFlowSinkInfo &info);
 
   /**
    * Handles the data alert for the variable size data flow.
@@ -163,6 +177,23 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
   void handleFixedSizeDataAlert();
 
   /**
+   * Handles the data alert for the variable size data flow during performance
+   * test.
+   */
+  void handleVariableSizePerformanceDataAlert();
+
+  /**
+   * Handles the data alert for the fixed size data flow during performance
+   * test.
+   */
+  void handleFixedSizePerformanceDataAlert();
+
+  /**
+   * Handles overall performance test data alerts.
+   */
+  void handlePerformanceDataAlert(const chre::DataFlowSinkBase &sink);
+
+  /**
    * Closes and resets all data flow sinks and sources.
    *
    * This should be called when both the source and sink sides of the data flow
@@ -173,6 +204,9 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
 
   /** Runs the nanoapp-initiated part of the test. */
   void runNanoappToHostTest(TestPhase phase);
+
+  /** Sends the performance test status to the host. */
+  void sendPerformanceTestStatus(bool success, uint64_t elapsedNs = 0);
 
   /**
    * Sends the test status to the host using the provided writer.
@@ -276,8 +310,22 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
   /** The message to send for the test. */
   uint8_t mMessageBuffer[10];
 
+  /** Performance testing members. */
+  bool mPerformanceTestInProgress = false;
+  uint32_t mExpectedElements = 0;
+  uint32_t mElementsReceivedCount = 0;
+  uint64_t mStartTimestampNs = 0;
+  bool mIsFixedSizeDataFlow = false;
+  uint32_t mMinElementSize = 0;
+  uint32_t mMaxElementSize = 0;
+  chre::UniquePtr<uint8_t[]> mPerformanceDataBuffer;
+  chre::Optional<
+      EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>>
+      mPerformanceTestWriter;
+
   /** Data Flow members for echoing. */
   uint64_t mMessageDataFlowEndpointId = 0;
+  uint32_t mPerformanceDataFlowElementSize = 0;
 
   chre::Optional<chre::DataFlowSink<uint8_t>> mDataFlowSink;
   chre::Optional<chre::VariableDataFlowSink> mVariableDataFlowSink;

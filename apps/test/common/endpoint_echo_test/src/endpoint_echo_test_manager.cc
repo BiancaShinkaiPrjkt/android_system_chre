@@ -41,6 +41,14 @@ void EndpointEchoTestService::RunNanoappGetEndpointInfoTest(
                                                      request);
 }
 
+void EndpointEchoTestService::RunHostToNanoappPerformanceTest(
+    const chre_rpc_PerformanceTestConfig &request,
+    EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
+        &writer) {
+  EndpointEchoTestManagerSingleton::get()->startPerformanceTest(
+      request, std::move(writer));
+}
+
 bool EndpointEchoTestManager::start() {
   bool endpointSupported = (chreGetCapabilities() &
                             CHRE_CAPABILITIES_GENERIC_ENDPOINT_MESSAGES) != 0;
@@ -321,6 +329,30 @@ void EndpointEchoTestManager::runNanoappToHostTest(TestPhase phase) {
   }
 }
 
+void EndpointEchoTestManager::sendPerformanceTestStatus(bool success,
+                                                        uint64_t elapsedNs) {
+  if (!mPerformanceTestWriter.has_value()) {
+    LOGE("No writer available to send performance test status");
+    return;
+  }
+
+  chre_rpc_PerformanceTestResult result =
+      chre_rpc_PerformanceTestResult_init_default;
+  result.is_ack = false;
+  result.is_success = success;
+  result.elapsed_time_ns = elapsedNs;
+
+  setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  CHRE_ASSERT(mPerformanceTestWriter->Write(result).ok());
+  setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  mPerformanceTestWriter->Finish();
+  mPerformanceTestInProgress = false;
+
+  mDataFlowSink.reset();
+  mVariableDataFlowSink.reset();
+  mPerformanceDataBuffer.reset();
+}
+
 void EndpointEchoTestManager::sendTestStatus(
     EndpointEchoTestService::ServerWriter<chre_rpc_ReturnStatus> &writer,
     bool success, const char *errorMessage) {
@@ -347,6 +379,11 @@ void EndpointEchoTestManager::sendTestStatus(
 
 void EndpointEchoTestManager::sendTestStatus(bool success,
                                              const char *errorMessage) {
+  if (mPerformanceTestInProgress) {
+    sendPerformanceTestStatus(success, /* elapsedNs= */ 0);
+    return;
+  }
+
   if (!mWriter.has_value()) {
     LOGE("No writer available to send test status");
     return;
@@ -413,11 +450,13 @@ void EndpointEchoTestManager::validateEndpointInfo(
 }
 
 void EndpointEchoTestManager::closeDataFlows() {
-  if (mMessageDataFlowStopped && mEchoDataFlowSinkStopped) {
+  if (mPerformanceTestInProgress ||
+      (mMessageDataFlowStopped && mEchoDataFlowSinkStopped)) {
     mDataFlowSink.reset();
     mVariableDataFlowSink.reset();
     mDataFlowSource.reset();
     mVariableDataFlowSource.reset();
+    mPerformanceDataBuffer.reset();
     mMessageDataFlowStopped = false;
     mEchoDataFlowSinkStopped = false;
     mIsRemoteSinkConfigured = false;
@@ -426,69 +465,88 @@ void EndpointEchoTestManager::closeDataFlows() {
 
 void EndpointEchoTestManager::onDataFlowSinkRegistered(
     const chreDataFlowSinkInfo &info) {
-  mMessageDataFlowEndpointId = info.endpointId;
-
   LOGI("Data flow sink created: hubId=%" PRIx64 ", endpointId=%" PRIx64
-       ", dataFlowId=%" PRIu32 ", elementSize=%" PRIu32,
-       info.hubId, info.endpointId, info.dataFlowId, info.elementSize);
+       ", dataFlowId=%" PRIu32 ", elementSize=%" PRIu32
+       ", performanceTestInProgress=%s",
+       info.hubId, info.endpointId, info.dataFlowId, info.elementSize,
+       mPerformanceTestInProgress ? "true" : "false");
+
+  if (mPerformanceTestInProgress) {
+    mStartTimestampNs = chreGetTime();
+    mPerformanceDataFlowElementSize = info.elementSize;
+  } else {
+    mMessageDataFlowEndpointId = info.endpointId;
+  }
 
   if (info.elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) {
-    initVariableSizeDataFlow(info);
+    if (!initVariableSizeDataFlow(info)) {
+      failTest("Failed to initialize VariableDataFlow");
+    }
   } else {
-    initFixedSizeDataFlow(info);
+    if (!initFixedSizeDataFlow(info)) {
+      failTest("Failed to initialize DataFlow");
+    }
   }
 }
 
-void EndpointEchoTestManager::initVariableSizeDataFlow(
+bool EndpointEchoTestManager::initVariableSizeDataFlow(
     const chreDataFlowSinkInfo &info) {
-  LOGI("Creating VariableDataFlowSource");
-  auto source = chre::VariableDataFlowSource::createAsync(
-      CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
-      CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoVariableDataFlow",
-      mSourceCallback);
-  if (!source.ok()) {
-    LOGE("Failed to create VariableDataFlowSource");
-    failTest("Failed to create VariableDataFlowSource");
-    return;
+  if (!mPerformanceTestInProgress) {
+    LOGI("Creating VariableDataFlowSource");
+    auto source = chre::VariableDataFlowSource::createAsync(
+        CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
+        CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoVariableDataFlow",
+        mSourceCallback);
+    if (!source.ok()) {
+      LOGE("Failed to create VariableDataFlowSource");
+      return false;
+    }
+    mVariableDataFlowSource = std::move(source.value());
   }
-  mVariableDataFlowSource = std::move(source.value());
 
   LOGI("Creating VariableDataFlowSink");
   auto sink = chre::VariableDataFlowSink::create(info, mSinkCallback);
   if (!sink.ok()) {
     LOGE("Failed to create VariableDataFlowSink");
-    failTest("Failed to create VariableDataFlowSink");
-    return;
+    return false;
   }
   mVariableDataFlowSink = std::move(sink.value());
+  return true;
 }
 
-void EndpointEchoTestManager::initFixedSizeDataFlow(
+bool EndpointEchoTestManager::initFixedSizeDataFlow(
     const chreDataFlowSinkInfo &info) {
-  LOGI("Creating DataFlowSource");
-  auto source = chre::DataFlowSource<uint8_t>::createAsync(
-      CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
-      CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoDataFlow",
-      mSourceCallback);
-  if (!source.ok()) {
-    LOGE("Failed to create DataFlowSource");
-    failTest("Failed to create DataFlowSource");
-    return;
+  if (!mPerformanceTestInProgress) {
+    // The source is only used for the echo test, not the performance test.
+    LOGI("Creating DataFlowSource");
+    auto source = chre::DataFlowSource<uint8_t>::createAsync(
+        CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE, 0, 0,
+        CHRE_MESSAGE_PERMISSION_NONE, 1024, 16384, "EchoDataFlow",
+        mSourceCallback);
+    if (!source.ok()) {
+      LOGE("Failed to create DataFlowSource");
+      return false;
+    }
+    mDataFlowSource = std::move(source.value());
   }
-  mDataFlowSource = std::move(source.value());
 
   LOGI("Creating DataFlowSink");
   auto sink = chre::DataFlowSink<uint8_t>::create(info, mSinkCallback);
   if (!sink.ok()) {
-    LOGE("Failed to create DataFlowSink");
-    failTest("Failed to create DataFlowSink");
-    return;
+    LOGE("Failed to create DataFlowSink: %s", sink.status().str());
+    return false;
   }
   mDataFlowSink = std::move(sink.value());
+  return true;
 }
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSinkCallback::onDataAlert(
     const chre::DataFlowSinkBase &sink) {
+  if (mManager.mPerformanceTestInProgress) {
+    mManager.handlePerformanceDataAlert(sink);
+    return;
+  }
+
   LOGI("Received data flow alert");
   if (!mManager.mIsRemoteSinkConfigured) {
     LOGE("Received data flow alert before sink configure done");
@@ -646,8 +704,88 @@ void EndpointEchoTestManager::handleFixedSizeDataAlert() {
   }
 }
 
+void EndpointEchoTestManager::handleVariableSizePerformanceDataAlert() {
+  if (!mVariableDataFlowSink.has_value()) {
+    return;
+  }
+  auto offsetResult = mVariableDataFlowSink->getOffset();
+  if (offsetResult.ok()) {
+    uint32_t offset = offsetResult.value();
+    while (offset > 0) {
+      auto headSizeResult = mVariableDataFlowSink->getHeadSize();
+      if (headSizeResult.status().IsUnavailable() || !headSizeResult.ok()) {
+        break;
+      }
+      uint32_t numBytes = headSizeResult.value();
+      if (numBytes == 0) {
+        break;
+      }
+      CHRE_ASSERT(mMaxElementSize >= numBytes);
+      pw::ByteSpan element(
+          reinterpret_cast<std::byte *>(mPerformanceDataBuffer.get()),
+          numBytes);
+      if (!mVariableDataFlowSink->pop(element).ok()) {
+        break;
+      }
+      mElementsReceivedCount++;
+
+      auto newOffsetResult = mVariableDataFlowSink->getOffset();
+      if (!newOffsetResult.ok()) {
+        break;
+      }
+      offset = newOffsetResult.value();
+    }
+  }
+}
+
+void EndpointEchoTestManager::handleFixedSizePerformanceDataAlert() {
+  if (!mDataFlowSink.has_value()) {
+    return;
+  }
+  auto offsetResult = mDataFlowSink->getOffset();
+  if (offsetResult.ok()) {
+    uint32_t offset = offsetResult.value();
+    uint32_t elementSize = mMaxElementSize == 0 ? 1 : mMaxElementSize;
+    while (offset >= elementSize) {
+      CHRE_ASSERT(mMaxElementSize >= elementSize);
+      pw::span<uint8_t> element(mPerformanceDataBuffer.get(), elementSize);
+      if (!mDataFlowSink->pop(element).ok()) {
+        break;
+      }
+      mElementsReceivedCount++;
+
+      auto newOffsetResult = mDataFlowSink->getOffset();
+      if (!newOffsetResult.ok()) {
+        break;
+      }
+      offset = newOffsetResult.value();
+    }
+  }
+}
+
+void EndpointEchoTestManager::handlePerformanceDataAlert(
+    const chre::DataFlowSinkBase &sink) {
+  if (mVariableDataFlowSink.has_value() &&
+      &sink == &mVariableDataFlowSink.value()) {
+    handleVariableSizePerformanceDataAlert();
+  } else if (mDataFlowSink.has_value() && &sink == &mDataFlowSink.value()) {
+    handleFixedSizePerformanceDataAlert();
+  }
+
+  if (mElementsReceivedCount >= mExpectedElements) {
+    uint64_t elapsedNs = chreGetTime() - mStartTimestampNs;
+    sendPerformanceTestStatus(/* success= */ true, elapsedNs);
+    LOGI("Performance test completed. Elapsed time: %" PRIu64 " ns", elapsedNs);
+  }
+}
+
 void EndpointEchoTestManager::EndpointEchoDataFlowSinkCallback::onSourceStopped(
     const chre::DataFlowSinkBase &sink) {
+  if (mManager.mPerformanceTestInProgress) {
+    LOGW("Source unexpectedly stopped during performance test");
+    return;
+  }
+
   if (!mManager.mIsRemoteSinkConfigured ||
       (mManager.mVariableDataFlowSink.has_value() &&
        &sink != &mManager.mVariableDataFlowSink.value()) ||
@@ -668,6 +806,11 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSinkCallback::onSourceStopped(
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
     onSourceCreated(const chre::DataFlowSourceBase &source, pw::Status status) {
+  if (mManager.mPerformanceTestInProgress) {
+    LOGW("Unexpected source created during performance test");
+    return;
+  }
+
   LOGI("Source created: status=%d, dataFlowId=%" PRIu32,
        static_cast<int>(status.code()), source.dataFlowId());
 
@@ -702,6 +845,11 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
     onSinkConfigured(const chre::DataFlowSourceBase & /* source */,
                      uint64_t /* sinkHubId */, uint64_t /* sinkEndpointId */,
                      pw::Status status) {
+  if (mManager.mPerformanceTestInProgress) {
+    LOGW("Unexpected sink configured during performance test");
+    return;
+  }
+
   LOGI("Sink configured: status=%d", static_cast<int>(status.code()));
 
   if (!status.ok()) {
@@ -716,6 +864,11 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
     const chre::DataFlowSourceBase & /* source */, uint64_t /* sinkHubId */,
     uint64_t /* sinkEndpointId */) {
+  if (mManager.mPerformanceTestInProgress) {
+    LOGW("Unexpected sink stopped during performance test");
+    return;
+  }
+
   LOGI("Data flow sink stopped");
   mManager.mEchoDataFlowSinkStopped = true;
   mManager.closeDataFlows();
@@ -723,10 +876,49 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onDataAlert(
     const chre::DataFlowSourceBase & /* source */) {
+  if (mManager.mPerformanceTestInProgress) {
+    return;
+  }
+
   if (!mManager.mIsRemoteSinkConfigured) {
     LOGE("Received data flow alert before sink configure done");
     mManager.failTest("Received data flow alert before sink configure done");
     return;
   }
   LOGI("Received data flow alert for source");
+}
+
+void EndpointEchoTestManager::startPerformanceTest(
+    const chre_rpc_PerformanceTestConfig &config,
+    EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
+        &&writer) {
+  if (mPerformanceTestInProgress) {
+    LOGE("Performance test already in progress");
+    return;
+  }
+  mPerformanceTestInProgress = true;
+
+  // Reset any existing data flow interfaces to avoid interfering with
+  // performance tests.
+  closeDataFlows();
+
+  mExpectedElements = config.num_elements;
+  mIsFixedSizeDataFlow = config.is_fixed_size;
+  mMinElementSize = config.min_element_size;
+  mMaxElementSize = config.max_element_size;
+
+  mPerformanceDataBuffer = chre::MakeUniqueArray<uint8_t[]>(mMaxElementSize);
+  CHRE_ASSERT_NOT_NULL(mPerformanceDataBuffer.get());
+
+  mElementsReceivedCount = 0;
+  mStartTimestampNs = 0;
+  mPerformanceTestWriter = std::move(writer);
+
+  // Send initial ACK
+  chre_rpc_PerformanceTestResult ack =
+      chre_rpc_PerformanceTestResult_init_default;
+  ack.is_ack = true;
+  ack.is_success = true;
+  setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  CHRE_ASSERT(mPerformanceTestWriter->Write(ack).ok());
 }
