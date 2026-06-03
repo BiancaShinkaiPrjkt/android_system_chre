@@ -178,6 +178,7 @@ DLL_EXPORT bool chreMsgSend(void *message, size_t messageSize,
                             chreMessageFreeFunction *freeCallback) {
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
   bool success = false;
+  bool asyncFreeScheduled = false;
   chreMsgPreApiCall();
   {
     // Note that we place the GlobalApiLockGuard here to avoid holding
@@ -205,13 +206,14 @@ DLL_EXPORT bool chreMsgSend(void *message, size_t messageSize,
 
     success = messageHubManager.sendMessage(message, messageSize, messageType,
                                             sessionId, messagePermissions,
-                                            freeCallback, nanoapp->getAppId());
+                                            freeCallback, nanoapp->getAppId(),
+                                            asyncFreeScheduled);
 
     if (success && wokeHost) {
       wakeupStatsManager.blameWakeup(nanoapp, WakeupReason::NANOAPP_MESSAGE);
     }
   }
-  if (!success && freeCallback != nullptr) {
+  if (!asyncFreeScheduled && freeCallback != nullptr) {
     freeCallback(message, messageSize);
   }
   return success;

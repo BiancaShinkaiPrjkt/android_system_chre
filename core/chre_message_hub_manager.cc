@@ -319,8 +319,10 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
                                         uint16_t sessionId,
                                         uint32_t messagePermissions,
                                         chreMessageFreeFunction *freeCallback,
-                                        EndpointId fromEndpointId) {
+                                        EndpointId fromEndpointId,
+                                        bool &asyncFreeScheduled) {
   bool success = false;
+  asyncFreeScheduled = false;
   if ((message == nullptr) != (freeCallback == nullptr)) {
     // We don't allow this because a null callback with non-null message is
     // susceptible to bugs where the nanoapp modifies the data while it is still
@@ -329,14 +331,20 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
     // guarantees about when the callback is invoked.
     LOGE("Mixing null and non-null message and free callback is not allowed");
   } else {
-    pw::UniquePtr<std::byte[]> messageData =
-        mAllocator.MakeUniqueArrayWithCallback(
-            reinterpret_cast<std::byte *>(message), messageSize,
-            MessageFreeCallbackData{.freeCallback = freeCallback,
-                                    .nanoappId = fromEndpointId});
-    if (messageData == nullptr) {
-      LOG_OOM();
-    } else {
+    pw::UniquePtr<std::byte[]> messageData = nullptr;
+    if (message != nullptr) {
+      messageData = mAllocator.MakeUniqueArrayWithCallback(
+          reinterpret_cast<std::byte *>(message), messageSize,
+          MessageFreeCallbackData{.freeCallback = freeCallback,
+                                  .nanoappId = fromEndpointId});
+      if (messageData == nullptr) {
+        LOG_OOM();
+      } else {
+        asyncFreeScheduled = true;
+      }
+    }
+
+    if (message == nullptr || messageData != nullptr) {
       success = mChreMessageHub.sendMessage(std::move(messageData), messageType,
                                             messagePermissions, sessionId,
                                             fromEndpointId);

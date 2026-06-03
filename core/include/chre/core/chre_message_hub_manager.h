@@ -108,7 +108,8 @@ class ChreMessageHubManager : public NonCopyable {
   bool sendMessage(void *message, size_t messageSize, uint32_t messageType,
                    uint16_t sessionId, uint32_t messagePermissions,
                    chreMessageFreeFunction *freeCallback,
-                   message::EndpointId fromEndpointId);
+                   message::EndpointId fromEndpointId,
+                   bool &asyncFreeScheduled);
 
   //! Creates a session message to be bundled with a registration or request.
   //! This function verifies that the fromEndpointId is a member of the session.
