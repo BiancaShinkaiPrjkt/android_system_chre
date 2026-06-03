@@ -51,9 +51,9 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
 
     private static final int CHRE_SENSOR_TYPE_ACCELEROMETER = 1;
 
-    private static final int NUM_EVENTS_TO_GATHER = 10;
+    private static final int NUM_EVENTS_TO_GATHER = 100;
 
-    private static final long TIMEOUT_IN_NS = 5000000000L;
+    private static final long TIMEOUT_IN_NS = 10000000000L;
 
     /**
      * The multiplier used to allow for jitter in the intervals of the samples. This is
