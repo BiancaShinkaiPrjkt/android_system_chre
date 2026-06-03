@@ -85,7 +85,7 @@ same nanoapp/endpoint.
     Runs a command provided by a plugin.
 
 > [!NOTE]
-> The tool searches for plugins in `/vendor/lib64/chre_plugins/` by default.
+> The tool searches for plugins in `/vendor/lib64/contexthub_cli_plugins/` by default.
 
 ## Example Nanoapp
 

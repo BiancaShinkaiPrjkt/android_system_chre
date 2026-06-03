@@ -48,7 +48,6 @@ void sendMessageToNanoapp(const std::string &hexHostEndpointId,
                           const std::string &hexPayload);
 void unloadNanoapp(std::string &appIdOrName);
 void listPlugins();
-void initPlugins();
 void runPlugin(const std::string &pluginHandle, const std::string &cmdName,
                const std::vector<std::string> &cmdArgs, bool isInteractive);
 

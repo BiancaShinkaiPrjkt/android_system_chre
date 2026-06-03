@@ -32,7 +32,7 @@ namespace fs = std::filesystem;
 
 void PluginManager::ensurePluginsLoaded() {
   if (getLoadedPlugins().empty()) {
-    scanDirectory("/vendor/lib64/chre_plugins");
+    scanDirectory("/vendor/lib64/contexthub_cli_plugins");
   }
 }
 

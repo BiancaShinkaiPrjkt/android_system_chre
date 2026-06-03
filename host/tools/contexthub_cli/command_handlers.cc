@@ -479,10 +479,6 @@ void listPlugins() {
   gPluginManager.listPlugins();
 }
 
-void initPlugins() {
-  gPluginManager.ensurePluginsLoaded();
-}
-
 void runPlugin(const std::string &pluginHandle, const std::string &cmdName,
                const std::vector<std::string> &cmdArgs, bool isInteractive) {
   ensureHalClientInitialized();

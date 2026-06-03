@@ -82,7 +82,7 @@ developers to load vendor-specific and nanoapp-specific shared libraries
 The plugin system uses a generic send/receive interface, allowing plugins
 to actively manage the communication lifecycle, including support for
 streaming data, sync and async messaging, Protobuffer, and RPC.
-Plugins must be placed in the `/vendor/lib64/chre_plugins/` directory on
+Plugins must be placed in the `/vendor/lib64/contexthub_cli_plugins/` directory on
 the device.
 
 See the [contexthub_cli

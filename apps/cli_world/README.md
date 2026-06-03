@@ -28,10 +28,10 @@ m libcli_world_plugin_ping libcli_world_plugin_stream libcli_world_plugin_rpc
 ```bash
 adb root
 adb remount
-adb shell mkdir -p /vendor/lib64/chre_plugins/
-adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_ping.so /vendor/lib64/chre_plugins/
-adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_stream.so /vendor/lib64/chre_plugins/
-adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_rpc.so /vendor/lib64/chre_plugins/
+adb shell mkdir -p /vendor/lib64/contexthub_cli_plugins/
+adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_ping.so /vendor/lib64/contexthub_cli_plugins/
+adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_stream.so /vendor/lib64/contexthub_cli_plugins/
+adb push out/target/product/${TARGET_PRODUCT}/vendor/lib64/libcli_world_plugin_rpc.so /vendor/lib64/contexthub_cli_plugins/
 ```
 
 ## Interacting with Plugins
