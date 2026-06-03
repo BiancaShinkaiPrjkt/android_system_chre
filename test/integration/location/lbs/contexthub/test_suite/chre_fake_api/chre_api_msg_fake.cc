@@ -242,19 +242,20 @@ bool ChreApiMsgFunctionsImpl::Send(void* message, size_t messageSize,
                                    uint32_t messagePermissions,
                                    chreMessageFreeFunction* freeCallback) {
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  bool asyncFreeScheduled = false;
   bool success = false;
   {
     // Note that we place the GlobalApiLockGuard here to avoid holding
     // the lock when freeCallback is invoked.
     GlobalApiLockGuard lock;
     Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
-    success =
-        EventLoopManagerSingleton::get()
-            ->getChreMessageHubManager()
-            .sendMessage(message, messageSize, messageType, sessionId,
-                         messagePermissions, freeCallback, nanoapp->getAppId());
+    success = EventLoopManagerSingleton::get()
+                  ->getChreMessageHubManager()
+                  .sendMessage(message, messageSize, messageType, sessionId,
+                               messagePermissions, freeCallback,
+                               nanoapp->getAppId(), asyncFreeScheduled);
   }
-  if (!success && freeCallback != nullptr) {
+  if (!asyncFreeScheduled && freeCallback != nullptr) {
     freeCallback(message, messageSize);
   }
   return success;

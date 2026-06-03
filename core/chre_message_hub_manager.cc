@@ -319,8 +319,10 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
                                         uint16_t sessionId,
                                         uint32_t messagePermissions,
                                         chreMessageFreeFunction *freeCallback,
-                                        EndpointId fromEndpointId) {
+                                        EndpointId fromEndpointId,
+                                        bool &asyncFreeScheduled) {
   bool success = false;
+  asyncFreeScheduled = false;
   if ((message == nullptr) != (freeCallback == nullptr)) {
     // We don't allow this because a null callback with non-null message is
     // susceptible to bugs where the nanoapp modifies the data while it is still
@@ -337,6 +339,8 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
                                   .nanoappId = fromEndpointId});
       if (messageData == nullptr) {
         LOG_OOM();
+      } else {
+        asyncFreeScheduled = true;
       }
     }
 
