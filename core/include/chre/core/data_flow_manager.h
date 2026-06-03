@@ -171,7 +171,8 @@ class DataFlowManager : public NonCopyable {
       uint32_t dataFlowId, const struct chreDataFlowSinkPolicy *sinkPolicy,
       void *message, size_t messageSize, uint32_t messageType,
       uint16_t sessionId, uint32_t messagePermissions,
-      chreMessageFreeFunction *freeCallback);
+      chreMessageFreeFunction *freeCallback,
+      bool &asyncFreeScheduled);
 
   /**
    * Configures an existing data flow sink.
@@ -808,7 +809,7 @@ class DataFlowManager : public NonCopyable {
       uint32_t dataFlowId, const struct chreDataFlowSinkPolicy *sinkPolicy,
       bool hasMessage, void *message, size_t messageSize, uint32_t messageType,
       uint16_t sessionId, uint32_t messagePermissions,
-      chreMessageFreeFunction *freeCallback);
+      chreMessageFreeFunction *freeCallback, bool *asyncFreeScheduled);
 
   //! Helper function to start an asynchronous allocation of a sink metadata
   //! region.

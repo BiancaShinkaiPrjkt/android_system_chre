@@ -169,19 +169,21 @@ uint32_t DataFlowManager::sourceAddSinkAsync(
                                   /* message= */ nullptr, /* messageSize= */ 0,
                                   /* messageType= */ 0, /* sessionId= */ 0,
                                   /* messagePermissions= */ 0,
-                                  /* freeCallback= */ nullptr);
+                                  /* freeCallback= */ nullptr,
+                                  /* asyncFreeScheduled= */ nullptr);
 }
 
 uint32_t DataFlowManager::sourceAddSinkOverSessionAsync(
     Nanoapp *nanoapp, uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
     const struct chreDataFlowSinkPolicy *sinkPolicy, void *message,
     size_t messageSize, uint32_t messageType, uint16_t sessionId,
-    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
+    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback,
+    bool &asyncFreeScheduled) {
   validateContext();
-  return sourceAddSinkAsyncCommon(nanoapp, hubId, endpointId, dataFlowId,
-                                  sinkPolicy, /* hasMessage= */ true, message,
-                                  messageSize, messageType, sessionId,
-                                  messagePermissions, freeCallback);
+  return sourceAddSinkAsyncCommon(
+      nanoapp, hubId, endpointId, dataFlowId, sinkPolicy,
+      /* hasMessage= */ true, message, messageSize, messageType, sessionId,
+      messagePermissions, freeCallback, &asyncFreeScheduled);
 }
 
 uint32_t DataFlowManager::sourceConfigureSink(
@@ -1398,7 +1400,12 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
     Nanoapp *nanoapp, uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
     const struct chreDataFlowSinkPolicy *sinkPolicy, bool hasMessage,
     void *message, size_t messageSize, uint32_t messageType, uint16_t sessionId,
-    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
+    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback,
+    bool *asyncFreeScheduled) {
+  if (asyncFreeScheduled != nullptr) {
+    *asyncFreeScheduled = false;
+  }
+
   NanoappDataFlow *foundDataFlow = nullptr;
   ConsumerPolicyBuilder policyBuilder;
   uint32_t status =
@@ -1418,6 +1425,10 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
                                   nanoapp->getAppId());
     if (!sessionMessage.has_value()) {
       return CHRE_STATUS_INVALID_ARGUMENT;
+    }
+
+    if (asyncFreeScheduled != nullptr) {
+      *asyncFreeScheduled = true;
     }
   }
 

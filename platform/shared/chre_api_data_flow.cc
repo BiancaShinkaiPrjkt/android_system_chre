@@ -113,6 +113,7 @@ DLL_EXPORT uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
     uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   uint32_t success = CHRE_STATUS_UNIMPLEMENTED;
+  bool asyncFreeScheduled = false;
   chreDataFlowPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   {
@@ -122,10 +123,10 @@ DLL_EXPORT uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
                   .sourceAddSinkOverSessionAsync(
                       nanoapp, hubId, endpointId, dataFlowId, sinkPolicy,
                       message, messageSize, messageType, sessionId,
-                      messagePermissions, freeCallback);
+                      messagePermissions, freeCallback, asyncFreeScheduled);
   }
 
-  if (success != CHRE_STATUS_OK && freeCallback != nullptr) {
+  if (!asyncFreeScheduled && freeCallback != nullptr) {
     freeCallback(message, messageSize);
   }
   return success;
