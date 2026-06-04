@@ -22,6 +22,10 @@
 
 #include <cstdlib>
 
+#ifndef CHRE_IS_NANOAPP_BUILD
+#include "chre/variant/config.h"
+#endif
+
 //! Indicates that the dlsym call is attempting to lookup the provided symbol
 //! in another library (CHRE).
 #ifndef RTLD_NEXT
@@ -41,10 +45,15 @@ extern "C" {
  * entire elf file in memory (cannot be a FILE pointer, for example).
  *
  * @param elfBinary is a buffer containing the elf file
+ * @param elfLen The length of the elf file buffer
  * @param mapIntoTcm Indicates whether the elfBinary should be mapped into
  *     tightly coupled memory.
  */
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+void *dlopenbuf(void *elfBinary, size_t elfLen, bool mapIntoTcm);
+#else
 void *dlopenbuf(void *elfBinary, bool mapIntoTcm);
+#endif
 
 /**
  * Returns a (function) pointer to the symbol named by the input argument.
