@@ -86,9 +86,30 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     public void setUp() throws Exception {
         mDevice = getDevice();
 
-        // Ensure Wifi is enabled for tests requiring it
+        boolean stateChanged = false;
+
+        // Disable Airplane mode
+        String airplaneMode =
+                getDevice().executeShellCommand("settings get global airplane_mode_on").trim();
+        if (!airplaneMode.equals("0")) {
+            getDevice().executeShellV2Command("cmd connectivity airplane-mode disable");
+            stateChanged = true;
+        }
+        // Enable WiFi
         if (!getDevice().isWifiEnabled()) {
             getDevice().executeShellV2Command("svc wifi enable");
+            stateChanged = true;
+        }
+        // Enable Bluetooth
+        String bluetoothOn =
+                getDevice().executeShellCommand("settings get global bluetooth_on").trim();
+        if (!bluetoothOn.equals("1")) {
+            getDevice().executeShellV2Command("svc bluetooth enable");
+            stateChanged = true;
+        }
+        // Give CHRE and underlying hardware 3 seconds to fully initialize and sync state
+        if (stateChanged) {
+            Thread.sleep(3000);
         }
 
         // Note: APK installation is handled by Tradefed target_preparer in chdts.xml
