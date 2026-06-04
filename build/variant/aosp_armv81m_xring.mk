@@ -28,6 +28,8 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   TARGET_CFLAGS += -DCHRE_NO_ENDIAN_H -D__LITTLE_ENDIAN=1 -D__BYTE_ORDER=1 -D__BIG_ENDIAN=2 -DCHRE_ASSERTIONS_ENABLED
   TARGET_CFLAGS += -I$(ANDROID_BUILD_TOP)/xring/tools/nanoapp_build/build_env/include
 
+  TARGET_VARIANT_SRCS += $(CHRE_PREFIX)/platform/xring/nanoapp_metadata.cc
+
   TARGET_CC = $(HOST_CLANG_PREFIX)/bin/clang++ --target=wasm32-wasi --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot
   TARGET_CXX = $(HOST_CLANG_PREFIX)/bin/clang++ --target=wasm32-wasi --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot
   TARGET_AR = $(HOST_CLANG_PREFIX)/bin/llvm-ar
@@ -36,6 +38,7 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   TARGET_SO_LDFLAGS += --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot --target=wasm32-wasi -nostdlib
   TARGET_SO_LDFLAGS += -Wl,--export=nanoappStart -Wl,--export=nanoappEnd -Wl,--export=nanoappHandleEvent
   TARGET_SO_LDFLAGS += -Wl,--export=getNanoappInfo -Wl,--allow-undefined -Wl,--export-table -Wl,--no-entry
+  TARGET_SO_LDFLAGS += -Wl,--export=_chreNanoappUnstableId
   TARGET_SO_LDFLAGS += -Wl,--strip-all -z stack-size=2048 -Wl,--initial-memory=65536
 
   TARGET_LD = $(HOST_CLANG_PREFIX)/bin/clang++ --target=wasm32-wasi --sysroot=$(WASI_SDK_PREFIX)/share/wasi-sysroot
