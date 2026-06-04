@@ -21,9 +21,15 @@
 #include "chre/platform/shared/nanoapp_loader.h"
 #include "chre/util/unique_ptr.h"
 
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+void *dlopenbuf(void *elfBinary, size_t elfLen, bool mapIntoTcm) {
+  return chre::NanoappLoader::create(elfBinary, elfLen, mapIntoTcm);
+}
+#else
 void *dlopenbuf(void *elfBinary, bool mapIntoTcm) {
   return chre::NanoappLoader::create(elfBinary, mapIntoTcm);
 }
+#endif
 
 void *dlsym(void *handle, const char *symbol) {
   LOGV("Attempting to find %s", symbol);

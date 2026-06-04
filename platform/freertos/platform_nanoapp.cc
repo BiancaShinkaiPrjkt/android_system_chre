@@ -367,8 +367,22 @@ bool PlatformNanoapp::openNanoapp() {
     } else if (mDsoHandle != nullptr) {
       LOGE("Trying to reopen an existing buffer");
     } else {
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+      auto *binStart = static_cast<uint8_t *>(binaryStart);
+      auto *binBase = static_cast<uint8_t *>(mAppBinary);
+
+      if (binStart < binBase || binStart > binBase + mAppBinaryLen) {
+        LOGE("Invalid binary start address provided by authenticator");
+        success = false;
+      } else {
+        size_t elfLen = mAppBinaryLen - (binStart - binBase);
+        mDsoHandle = dlopenbuf(binaryStart, elfLen, mExpectedTcmCapable);
+        success = verifyNanoappInfo();
+      }
+#else
       mDsoHandle = dlopenbuf(binaryStart, mExpectedTcmCapable);
       success = verifyNanoappInfo();
+#endif
     }
   }
 
