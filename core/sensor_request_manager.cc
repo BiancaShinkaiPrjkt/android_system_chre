@@ -787,9 +787,11 @@ void SensorRequestManager::handleSensorDataEvent(uint32_t sensorHandle,
             .handleOneShotSensorEventSync(sensorHandle, extraData);
       };
 
-      EventLoopManagerSingleton::get()->deferCallback(
-          SystemCallbackType::SensorOneShotEvent,
-          NestedDataPtr<uint32_t>(sensorHandle), callback, event);
+      if (!EventLoopManagerSingleton::get()->deferCallback(
+              SystemCallbackType::SensorOneShotEvent,
+              NestedDataPtr<uint32_t>(sensorHandle), callback, event)) {
+        mPlatformSensorManager.releaseSensorDataEvent(event);
+      }
     } else {
       EventLoopManagerSingleton::get()->postEventOrDie(
           eventType, event, sensorDataEventFree, kBroadcastInstanceId,
@@ -832,9 +834,11 @@ void SensorRequestManager::handleSamplingStatusUpdate(
 
     // Schedule a deferred callback to handle sensor status change in the main
     // thread.
-    EventLoopManagerSingleton::get()->deferCallback(
-        SystemCallbackType::SensorStatusUpdate,
-        NestedDataPtr<uint32_t>(sensorHandle), callback, status);
+    if (!EventLoopManagerSingleton::get()->deferCallback(
+            SystemCallbackType::SensorStatusUpdate,
+            NestedDataPtr<uint32_t>(sensorHandle), callback, status)) {
+      releaseSamplingStatusUpdate(status);
+    }
   }
 }
 
