@@ -18,11 +18,13 @@
 
 #include <gtest/gtest.h>
 
+#include "chre/core/event_loop.h"
 #include "chre/core/event_loop_manager.h"
 #include "chre/platform/linux/platform_log.h"
 #include "chre/platform/linux/task_util/task_manager.h"
+#include "chre/platform/linux/thread_context.h"
 #include "chre/platform/shared/init.h"
-#include "chre/util/system/message_router.h"
+#include "chre/platform/shared/init_ble_socket.h"
 #include "chre/util/time.h"
 #include "chre_api/chre/version.h"
 #include "inc/test_util.h"
@@ -31,22 +33,12 @@
 #include "pw_bluetooth_proxy/h4_packet.h"
 #include "pw_containers/vector.h"
 #include "pw_function/function.h"
+#include "pw_span/span.h"
 
-using ::chre::message::MessageRouter;
-using ::chre::message::MessageRouterSingleton;
-using ::chre::message::Session;
 using pw::bluetooth::proxy::H4PacketWithH4;
 using pw::bluetooth::proxy::H4PacketWithHci;
 
 namespace chre {
-namespace {
-
-constexpr size_t kMaxMessageHubs = 5;
-constexpr size_t kMaxSessions = 25;
-pw::Vector<MessageRouter::MessageHubRecord, kMaxMessageHubs> gMessageHubs;
-pw::Vector<Session, kMaxSessions> gSessions;
-
-}  // anonymous namespace
 
 /**
  * This base class initializes and runs the event loop.
@@ -62,10 +54,9 @@ pw::Vector<Session, kMaxSessions> gSessions;
  * to the TestEventQueue once a fixed timeout has elapsed since the start of
  * this test.
  */
-void TestBase::SetUp() {
+void TestBase::SetUpBase(pw::span<EventLoop> eventLoops) {
   setWaitTimeout(getTimeoutNs() / 2);
 
-  MessageRouterSingleton::init(gMessageHubs, gSessions);
   chre::PlatformLogSingleton::init();
   TaskManagerSingleton::init();
   TestEventQueueSingleton::init();
@@ -73,14 +64,12 @@ void TestBase::SetUp() {
       pw::bind_member<&MockBtOffload::sendToHost>(&mMockBtOffload),
       pw::bind_member<&MockBtOffload::sendToController>(&mMockBtOffload),
       /*le_acl_credits_to_reserve=*/2,
-      /*br_edr_acl_credits_to_reserve=*/0);
+      /*br_edr_acl_credits_to_reserve=*/2, &mPwAllocator);
+  mRfcommProxyHost.emplace(mProxyHost.value(), mPwAllocator);
 
-  initBleSocketManager(mProxyHost.value());
-  chre::initCommon();
+  initBleSocketManager(mProxyHost.value(), mRfcommProxyHost.value());
+  chre::initCommon(eventLoops);
   EventLoopManagerSingleton::get()->lateInit();
-
-  mChreThread = std::thread(
-      []() { EventLoopManagerSingleton::get()->getEventLoop().run(); });
 
   auto callback = [](void *) {
     LOGE("Test timed out ...");
@@ -97,8 +86,6 @@ void TestBase::TearDown() {
   mSystemTimer.cancel();
   // Free memory allocated for event on the test queue.
   TestEventQueueSingleton::get()->flush();
-  EventLoopManagerSingleton::get()->getEventLoop().stop();
-  mChreThread.join();
 
   chre::deinitCommon();
   TestEventQueueSingleton::deinit();
@@ -106,10 +93,9 @@ void TestBase::TearDown() {
   deleteNanoappInfos();
   unregisterAllTestNanoapps();
   chre::PlatformLogSingleton::deinit();
-  MessageRouterSingleton::deinit();
 }
 
-TEST_F(TestBase, CanLoadAndStartSingleNanoapp) {
+TEST_F(SingleThreadTestBase, CanLoadAndStartSingleNanoapp) {
   constexpr uint64_t kAppId = 0x0123456789abcdef;
   constexpr uint32_t kAppVersion = 0;
   constexpr uint32_t kAppPerms = 0;
@@ -124,32 +110,37 @@ TEST_F(TestBase, CanLoadAndStartSingleNanoapp) {
   waitForEvent(CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
 }
 
-TEST_F(TestBase, CanLoadAndStartMultipleNanoapps) {
+TEST_F(SingleThreadTestBase, CanLoadAndStartMultipleNanoapps) {
   constexpr uint64_t kAppId1 = 0x123;
   constexpr uint64_t kAppId2 = 0x456;
   constexpr uint32_t kAppVersion = 0;
   constexpr uint32_t kAppPerms = 0;
-  loadNanoapp("Test nanoapp", kAppId1, kAppVersion, kAppPerms,
-              defaultNanoappStart, defaultNanoappHandleEvent,
-              defaultNanoappEnd);
-
-  loadNanoapp("Test nanoapp", kAppId2, kAppVersion, kAppPerms,
-              defaultNanoappStart, defaultNanoappHandleEvent,
-              defaultNanoappEnd);
+  TestNanoappInfo info1;
+  info1.name = "Test nanoapp 1";
+  info1.id = kAppId1;
+  info1.version = kAppVersion;
+  info1.perms = kAppPerms;
+  loadNanoapp(MakeUnique<TestNanoapp>(info1));
+  TestNanoappInfo info2;
+  info2.name = "Test nanoapp 2";
+  info2.id = kAppId2;
+  info2.version = kAppVersion;
+  info2.perms = kAppPerms;
+  loadNanoapp(MakeUnique<TestNanoapp>(info2));
 
   uint16_t id1;
-  EXPECT_TRUE(EventLoopManagerSingleton::get()
-                  ->getEventLoop()
-                  .findNanoappInstanceIdByAppId(kAppId1, &id1));
+  EXPECT_TRUE(
+      getEventLoopForRequestedPriority(NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL)
+          ->findNanoappInstanceIdByAppId(kAppId1, &id1));
   uint16_t id2;
-  EXPECT_TRUE(EventLoopManagerSingleton::get()
-                  ->getEventLoop()
-                  .findNanoappInstanceIdByAppId(kAppId2, &id2));
+  EXPECT_TRUE(
+      getEventLoopForRequestedPriority(NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL)
+          ->findNanoappInstanceIdByAppId(kAppId2, &id2));
 
   EXPECT_NE(id1, id2);
 }
 
-TEST_F(TestBase, methods) {
+TEST_F(SingleThreadTestBase, methods) {
   CREATE_CHRE_TEST_EVENT(SOME_EVENT, 0);
 
   class App : public TestNanoapp {
@@ -177,6 +168,117 @@ TEST_F(TestBase, methods) {
   uint64_t appId = loadNanoapp(MakeUnique<App>(TestNanoappInfo{.id = 0x456}));
 
   sendEventToNanoapp(appId, SOME_EVENT);
+}
+
+// Basic test to ensure getting ID works on start and end
+TEST_F(SingleThreadTestBase, GetIdOnStartAndEnd) {
+  constexpr uint64_t kAppId = 0x1234567890abcdef;
+  class App : public TestNanoapp {
+   public:
+    explicit App(TestNanoappInfo info) : TestNanoapp(info) {}
+    bool start() override {
+      uint64_t appId = chreGetAppId();
+      uint16_t instanceId = chreGetInstanceId();
+      LOGI("start: id=0x%" PRIx64 " instance=%" PRIu16, appId, instanceId);
+      mInstanceId = instanceId;
+      mAppId = appId;
+      return kAppId == appId;
+    }
+
+    void end() override {
+      uint64_t appId = chreGetAppId();
+      uint16_t instanceId = chreGetInstanceId();
+      LOGI("end: id=0x%" PRIx64 " instance=%" PRIu16, appId, instanceId);
+      CHRE_ASSERT(mAppId == appId);
+      CHRE_ASSERT(mInstanceId == instanceId);
+    }
+
+   private:
+    uint64_t mAppId;
+    uint16_t mInstanceId;
+  };
+
+  uint64_t appId = loadNanoapp(MakeUnique<App>(TestNanoappInfo{.id = kAppId}));
+  unloadNanoapp(appId);
+}
+
+TEST_F(SingleThreadTestBase, PostEventWithNullEventIsHandledGracefully) {
+  // This test verifies that calling EventLoop::postEvent with a null event
+  // does not cause a crash and returns false, which is the expected behavior
+  // for a failed push to the event queue.
+  EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
+  bool success = eventLoop.postEvent(nullptr);
+  EXPECT_FALSE(success);
+}
+
+template <size_t kNumEventLoops>
+void MultiThreadTestBaseT<kNumEventLoops>::SetUp() {
+  mEventLoops.emplace();
+  pw::span<EventLoop> span(mEventLoops->data(), mEventLoops->size());
+  SetUpBase(span);
+
+  ASSERT_EQ(mChreThreads.size(), mEventLoops->size());
+  for (size_t i = 0; i < mChreThreads.size(); i++) {
+    mChreThreads[i] = std::thread([i, this]() {
+      registerThreadContext(getEventLoop(i));
+      getEventLoop(i)->run();
+    });
+  }
+}
+
+template <size_t kNumEventLoops>
+void MultiThreadTestBaseT<kNumEventLoops>::TearDown() {
+  for (EventLoop &eventLoop : *mEventLoops) {
+    eventLoop.stop();
+  }
+  for (std::thread &chreThread : mChreThreads) {
+    chreThread.join();
+  }
+  TestBase::TearDown();
+}
+
+template <size_t kNumEventLoops>
+void MultiThreadTestBaseT<kNumEventLoops>::printEventLoopInfo() {
+  LOGD("MultiThreadTestBase::printEventLoopInfo:");
+  for (size_t i = 0; i < kNumEventLoops; ++i) {
+    const char *priorityType = "";
+    if (i == 0) {
+      priorityType = " (Normal)";
+    } else if (i == 1) {
+      priorityType = " (Foreground)";
+    }
+    LOGD("  EventLoop[%zu]%s: %p", i, priorityType, getEventLoop(i));
+  }
+}
+
+TEST_F(MultiThreadTestBase, CanLoadAndStartMultiThreadNanoapp) {
+  constexpr uint64_t kAppId1 = 0x0123456789abcdef;
+  constexpr uint32_t kAppVersion = 0;
+  constexpr uint32_t kAppPerms = 0;
+  TestNanoappInfo info1;
+  info1.name = "Test nanoapp 1";
+  info1.id = kAppId1;
+  info1.version = kAppVersion;
+  info1.perms = kAppPerms;
+  info1.requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL;
+  loadNanoapp(MakeUnique<TestNanoapp>(info1));
+  EXPECT_NE(
+      getEventLoopForRequestedPriority(NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL)
+          ->findNanoappByAppId(kAppId1),
+      nullptr);
+
+  constexpr uint64_t kAppId2 = 0xfedcba9876543210;
+  TestNanoappInfo info2;
+  info2.name = "Test nanoapp 2";
+  info2.id = kAppId2;
+  info2.version = kAppVersion;
+  info2.perms = kAppPerms;
+  info2.requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND;
+  loadNanoapp(MakeUnique<TestNanoapp>(info2));
+  EXPECT_NE(getEventLoopForRequestedPriority(
+                NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND)
+                ->findNanoappByAppId(kAppId2),
+            nullptr);
 }
 
 // Explicitly instantiate the TestEventQueueSingleton to reduce codesize.

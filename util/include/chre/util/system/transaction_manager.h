@@ -19,6 +19,7 @@
 
 #include <cstdint>
 
+#include "chre/core/event_loop.h"
 #include "chre/util/array_queue.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/optional.h"
@@ -106,11 +107,12 @@ class TransactionManager : public NonCopyable {
    * onTransactionFailed().
    *
    * @param groupId ID used to serialize groups of transactions
+   * @param eventLoop The event loop to use for invoking callbacks
    * @param[out] transactionId Assigned ID, set prior to calling
    *         onTransactionAttempt()
    * @return false if kMaxTransactions are pending, true otherwise
    */
-  bool add(uint16_t groupId, uint32_t *transactionId);
+  bool add(uint16_t groupId, EventLoop *eventLoop, uint32_t *transactionId);
 
   /**
    * Complete a transaction, by removing it from the active set of transactions.
@@ -135,10 +137,12 @@ class TransactionManager : public NonCopyable {
  private:
   //! Stores transaction-related data.
   struct Transaction {
-    Transaction(uint32_t id_, uint16_t groupId_) : id(id_), groupId(groupId_) {}
+    Transaction(uint32_t id_, uint16_t groupId_, EventLoop *eventLoop_)
+        : id(id_), groupId(groupId_), eventLoop(eventLoop_) {}
 
     uint32_t id;
     uint16_t groupId;
+    EventLoop *eventLoop = nullptr;
 
     //! Counts up by 1 on each attempt, 0 when pending first attempt
     uint8_t attemptCount = 0;
@@ -210,11 +214,11 @@ class TransactionManager : public NonCopyable {
   void updateTimer();
 
   //! Sets the timer to expire after a delay
-  void setTimer(Nanoseconds delay);
+  void setTimer(Nanoseconds delay, EventLoop *eventLoop);
 
   //! Sets the timer to expire at the given time, or effectively immediately if
   //! expiry is in the past
-  void setTimerAbsolute(Nanoseconds expiry);
+  void setTimerAbsolute(Nanoseconds expiry, EventLoop *eventLoop);
 
   //! Processes any timed out transactions and reset the timer as needed
   void handleTimerExpiry();

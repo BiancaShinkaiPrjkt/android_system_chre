@@ -69,9 +69,13 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
 
     private boolean mVerifyAudioGaps = false;
 
+    private final boolean mIsStatic;
+
     private final AtomicBoolean mChreAudioEnabled = new AtomicBoolean(false);
 
     private final AtomicReference<ChreTestCommon.TestResult> mTestResult = new AtomicReference<>();
+
+    private static final long AUDIO_CONCURRENCY_TEST_NANOAPP_ID = 0x476f6f6754000004L;
 
     // Options for updating test results
     private enum UpdateOption {
@@ -85,6 +89,18 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         mContextHubInfo = info;
         mNanoAppBinary = binary;
         mNanoAppId = mNanoAppBinary.getNanoAppId();
+        mIsStatic = false;
+
+        mContextHubClient = mContextHubManager.createClient(mContextHubInfo, this);
+    }
+
+    public ContextHubAudioConcurrencyTestExecutor(
+            ContextHubManager manager, ContextHubInfo info) {
+        mContextHubManager = manager;
+        mContextHubInfo = info;
+        mNanoAppBinary = null;
+        mNanoAppId = AUDIO_CONCURRENCY_TEST_NANOAPP_ID;
+        mIsStatic = true;
 
         mContextHubClient = mContextHubManager.createClient(mContextHubInfo, this);
     }
@@ -135,7 +151,14 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
     public void init() {
         Assert.assertFalse("init() must not be invoked when already initialized", mInitAttempted);
         mInitAttempted = true;
-        ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppBinary);
+
+        if (!mIsStatic) {
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                    mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
 
         mVerifyAudioGaps = shouldVerifyAudioGaps();
     }
@@ -180,7 +203,10 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         Assert.assertTrue("deinit() must be invoked after init()", mInitAttempted);
         mInitAttempted = false;
 
-        ChreTestUtil.unloadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppId);
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
         mContextHubClient.close();
     }
 

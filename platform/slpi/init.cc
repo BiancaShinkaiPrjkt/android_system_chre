@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <cstddef>
 #include <type_traits>
 
 extern "C" {
@@ -35,6 +36,7 @@ extern "C" {
 #include "chre/platform/slpi/fastrpc.h"
 #include "chre/platform/slpi/uimg_util.h"
 #include "chre/util/lock_guard.h"
+#include "chre/variant/config.h"
 
 #ifdef CHRE_SLPI_SEE
 #include "chre/platform/slpi/see/island_vote_client.h"
@@ -80,7 +82,10 @@ constexpr unsigned short kThreadPriority = 192;
 constexpr time_timetick_type kThreadStatusPollingIntervalUsec = 5000;  // 5ms
 
 //! Buffer to use for the CHRE thread's stack.
-typename std::aligned_storage<kStackSize>::type gStack;
+struct alignas(std::max_align_t) Storage {
+  std::byte data[kStackSize];
+};
+Storage gStack;
 
 //! QuRT OS handle for the CHRE thread.
 qurt_thread_t gThreadHandle;
@@ -147,6 +152,12 @@ bool inEventLoopThread() {
   return (qurt_thread_get_id() == gThreadHandle);
 }
 
+EventLoop *getCurrentEventLoop() {
+  static_assert(CHRE_MULTI_THREADING_ENABLED == 0,
+                "CHRE multi-threading is not implemented on this platform");
+  return inEventLoopThread() ? &EventLoopManagerSingleton::get()->getEventLoop()
+                             : nullptr;
+}
 }  // namespace chre
 
 /**

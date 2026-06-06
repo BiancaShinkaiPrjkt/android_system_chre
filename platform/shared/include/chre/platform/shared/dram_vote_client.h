@@ -20,6 +20,7 @@
 #include "chre/platform/mutex.h"
 #include "chre/util/lock_guard.h"
 #include "chre/util/singleton.h"
+#include "chre/util/thread_annotations.h"
 #include "chre/util/time.h"
 
 namespace chre {
@@ -47,10 +48,20 @@ class DramVoteClient : public NonCopyable {
   void voteDramAccess(bool enabled);
 
   /**
+   * Conditionally makes a DRAM access request. See voteDramAccess(bool).
+   *
+   * @param condition The condition to check before making the request.
+   * @param enabled Whether to request DRAM access.
+   */
+  void voteDramAccess(bool (*condition)(), bool enabled);
+
+  /**
    * Increment the DRAM vote count when a client needs to perform some DRAM
    * activity. A DRAM vote is issued when the count increments from 0.
+   *
+   * @param expected Whether this vote was expected or if it should be logged.
    */
-  void incrementDramVoteCount();
+  void incrementDramVoteCount(bool expected = false);
 
   /**
    * Decrement the DRAM vote count when a client finishes some activity that has
@@ -64,6 +75,10 @@ class DramVoteClient : public NonCopyable {
   //! The maximum allowed duration to be voted into DRAM by
   //! incrementDramVoteCount before a FATAL_ERROR is triggered.
   static constexpr Seconds kMaxDramDuration = Seconds(300);
+
+  //! Tracks whether any DRAM requests have come from unexpected sources to
+  //! determine if we should log the behavior.
+  bool mUnexpectedDramUsage = false;
 
   //! Last DRAM request made through voteDramAccess().
   bool mLastDramRequest = false;
@@ -79,6 +94,14 @@ class DramVoteClient : public NonCopyable {
 
   //! Used to protect access to member variables from other threads.
   Mutex mMutex;
+
+  /**
+   * Makes a DRAM access request. An actual vote to the memory manager may not
+   * be cast depending on the current mode and mDramVoteCount.
+   *
+   * @param enabled Whether to request DRAM access.
+   */
+  void voteDramAccessLocked(bool enabled) CHRE_REQUIRES(mMutex);
 
   /**
    * Issue a vote to the underlying system. This must be implemented by each
@@ -102,6 +125,23 @@ class DramVoteClient : public NonCopyable {
 typedef Singleton<DramVoteClient> DramVoteClientSingleton;
 
 extern template class Singleton<DramVoteClient>;
+
+/**
+ * An RAII-style guard that safely manages temporary DRAM access votes.
+ *
+ * Increments the DRAM vote count upon construction, and automatically
+ * decrements it upon destruction.
+ */
+class DramAccessGuard : public NonCopyable {
+ public:
+  DramAccessGuard() {
+    DramVoteClientSingleton::get()->incrementDramVoteCount(/*expected=*/true);
+  }
+
+  ~DramAccessGuard() {
+    DramVoteClientSingleton::get()->decrementDramVoteCount();
+  }
+};
 
 }  // namespace chre
 

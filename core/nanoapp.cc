@@ -26,6 +26,7 @@
 #include "chre_api/chre/version.h"
 
 #include <algorithm>
+#include <cinttypes>
 #include <cstdint>
 
 #if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5
@@ -36,12 +37,15 @@ namespace chre {
 
 constexpr size_t Nanoapp::kMaxSizeWakeupBuckets;
 
-Nanoapp::Nanoapp()
-    : Nanoapp(EventLoopManagerSingleton::get()->getNextInstanceId()) {}
+Nanoapp::Nanoapp() {
+  // Reserve space for event registrations to reduce memory fragmentation
+  mRegisteredEvents.reserve(4);
 
-Nanoapp::Nanoapp(uint16_t instanceId) {
   // Push first bucket onto wakeup bucket queue
   cycleWakeupBuckets(SystemTime::getMonotonicTime());
+}
+
+Nanoapp::Nanoapp(uint16_t instanceId) : Nanoapp() {
   mInstanceId = instanceId;
 }
 
@@ -162,11 +166,25 @@ void Nanoapp::processEvent(Event *event) {
   mWakeupBuckets.back().eventProcessTime += eventTimeMs;
 }
 
-void Nanoapp::blameHostWakeup() {
-  if (mWakeupBuckets.back().wakeupCount < UINT16_MAX) {
-    ++mWakeupBuckets.back().wakeupCount;
+void Nanoapp::blameHostWakeup(WakeupReason reason) {
+  if (reason == WakeupReason::NANOAPP_MESSAGE) {
+    if (mWakeupBuckets.back().messageWakeupCount < UINT16_MAX) {
+      ++mWakeupBuckets.back().messageWakeupCount;
+    }
+    if (mNumMessageWakeupsSinceBoot < UINT32_MAX) {
+      ++mNumMessageWakeupsSinceBoot;
+    }
+  } else if (reason == WakeupReason::METRIC_LOG) {
+    if (mWakeupBuckets.back().telemetryWakeupCount < UINT16_MAX) {
+      ++mWakeupBuckets.back().telemetryWakeupCount;
+    }
+    if (mNumTelemetryWakeupsSinceBoot < UINT32_MAX) {
+      ++mNumTelemetryWakeupsSinceBoot;
+    }
+  } else {
+    LOGE("Nanoapp 0x%" PRIx64 ": invalid wakeup reason %" PRIu8, getAppId(),
+         static_cast<uint8_t>(reason));
   }
-  if (mNumWakeupsSinceBoot < UINT32_MAX) ++mNumWakeupsSinceBoot;
 }
 
 void Nanoapp::blameHostMessageSent() {
@@ -181,20 +199,21 @@ void Nanoapp::cycleWakeupBuckets(Nanoseconds timestamp) {
     mWakeupBuckets.erase(0);
   }
   mWakeupBuckets.push_back(
-      BucketedStats(0, 0, 0, timestamp.toRawNanoseconds()));
+      BucketedStats(0, 0, 0, 0, timestamp.toRawNanoseconds()));
 }
 
 void Nanoapp::logStateToBuffer(DebugDumpWrapper &debugDump) const {
-  debugDump.print(" Id=%" PRIu16 " 0x%016" PRIx64 " ", getInstanceId(),
+  debugDump.print(" Id=0x%" PRIx16 " 0x%016" PRIx64 " ", getInstanceId(),
                   getAppId());
   PlatformNanoapp::logStateToBuffer(debugDump);
+  uint32_t perm = getAppPermissions();
   debugDump.print(" v%" PRIu32 ".%" PRIu32 ".%" PRIu32 " tgtAPI=%" PRIu32
-                  ".%" PRIu32 "\n",
+                  ".%" PRIu32 " perm=0x%08" PRIx32 "\n",
                   CHRE_EXTRACT_MAJOR_VERSION(getAppVersion()),
                   CHRE_EXTRACT_MINOR_VERSION(getAppVersion()),
                   CHRE_EXTRACT_PATCH_VERSION(getAppVersion()),
                   CHRE_EXTRACT_MAJOR_VERSION(getTargetApiVersion()),
-                  CHRE_EXTRACT_MINOR_VERSION(getTargetApiVersion()));
+                  CHRE_EXTRACT_MINOR_VERSION(getTargetApiVersion()), perm);
 }
 
 void Nanoapp::logMemAndComputeHeader(DebugDumpWrapper &debugDump) const {
@@ -261,27 +280,34 @@ void Nanoapp::logMessageHistoryHeader(DebugDumpWrapper &debugDump) const {
 
   // Print table header
   debugDump.print("\n%33s|", " Nanoapp ");
-  debugDump.print("%11s|", " Total w/u ");
-  // Wakeup Histogram = 2 + (4 * kMaxSizeWakeupBuckets);
-  debugDump.print("%22s|", " Wakeup Histogram ");
+  debugDump.print("%12s|", " Msg W/u ");
+  // Msg W/u Histogram = 2 + (4 * kMaxSizeWakeupBuckets) + 0 = 22;
+  debugDump.print("%21s|", " Msg W/u Histogram ");
+  debugDump.print("%15s|", " Telemetry W/u ");
+  // Tel W/u Histogram = 2 + (4 * kMaxSizeWakeupBuckets) + 0 = 22;
+  debugDump.print("%21s|", " Tel W/u Histogram ");
   debugDump.print("%12s|", " Total Msgs ");
-  // Message Histogram = 2 + (4 * kMaxSizeWakeupBuckets);
-  debugDump.print("%22s|", " Message Histogram ");
+  // Message Histogram = 2 + (4 * kMaxSizeWakeupBuckets) + 0 = 22;
+  debugDump.print("%21s|", " Message Histogram ");
   debugDump.print("%12s|", " Event Time ");
-  // Event Time Histogram (ms) = 2 + (7 * kMaxSizeWakeupBuckets);
-  debugDump.print("%37s", " Event Time Histogram (ms) ");
+  // Event Time Histogram (ms) = 39;
+  debugDump.print("%40s", " Event Time Histogram (ms) ");
 
-  debugDump.print("\n%33s|%11s|", "", "");
+  debugDump.print("\n%33s|%12s|", "", "");
   for (int32_t i = kMaxSizeWakeupBuckets - 1; i >= 0; --i) {
     debugDump.print(" %3s", bucketTags[i]);
   }
-  debugDump.print("  |%12s|", "");
+  debugDump.print(" |%15s|", "");
   for (int32_t i = kMaxSizeWakeupBuckets - 1; i >= 0; --i) {
     debugDump.print(" %3s", bucketTags[i]);
   }
-  debugDump.print("  |%12s|", "");
+  debugDump.print(" |%12s|", "");
   for (int32_t i = kMaxSizeWakeupBuckets - 1; i >= 0; --i) {
-    debugDump.print(" %7s", bucketTags[i]);
+    debugDump.print(" %3s", bucketTags[i]);
+  }
+  debugDump.print(" |%12s|    ", "");
+  for (int32_t i = kMaxSizeWakeupBuckets - 1; i >= 0; --i) {
+    debugDump.print(" %6s", bucketTags[i]);
   }
   debugDump.print("\n");
 }
@@ -289,19 +315,32 @@ void Nanoapp::logMessageHistoryHeader(DebugDumpWrapper &debugDump) const {
 void Nanoapp::logMessageHistoryEntry(DebugDumpWrapper &debugDump) const {
   debugDump.print("%32s |", getAppName());
 
-  // Print wakeupCount and histogram
-  debugDump.print(" %9" PRIu32 " | ", mNumWakeupsSinceBoot);
+  // Print message wakeup total and histogram
+  debugDump.print(" %10" PRIu32 " |", mNumMessageWakeupsSinceBoot);
   for (size_t i = kMaxSizeWakeupBuckets - 1; i > 0; --i) {
     if (i >= mWakeupBuckets.size()) {
       debugDump.print(" --,");
     } else {
-      debugDump.print(" %2" PRIu16 ",", mWakeupBuckets[i].wakeupCount);
+      debugDump.print(" %2" PRIu16 ",", mWakeupBuckets[i].messageWakeupCount);
     }
   }
-  debugDump.print(" %2" PRIu16 "  |", mWakeupBuckets.front().wakeupCount);
+  debugDump.print(" %2" PRIu16 "  |",
+                  mWakeupBuckets.front().messageWakeupCount);
+
+  // Print telemetry wakeup total and histogram
+  debugDump.print(" %13" PRIu32 " |", mNumTelemetryWakeupsSinceBoot);
+  for (size_t i = kMaxSizeWakeupBuckets - 1; i > 0; --i) {
+    if (i >= mWakeupBuckets.size()) {
+      debugDump.print(" --,");
+    } else {
+      debugDump.print(" %2" PRIu16 ",", mWakeupBuckets[i].telemetryWakeupCount);
+    }
+  }
+  debugDump.print(" %2" PRIu16 "  |",
+                  mWakeupBuckets.front().telemetryWakeupCount);
 
   // Print hostMessage count and histogram
-  debugDump.print(" %10" PRIu32 " | ", mNumMessagesSentSinceBoot);
+  debugDump.print(" %10" PRIu32 " |", mNumMessagesSentSinceBoot);
   for (size_t i = kMaxSizeWakeupBuckets - 1; i > 0; --i) {
     if (i >= mWakeupBuckets.size()) {
       debugDump.print(" --,");
@@ -312,7 +351,7 @@ void Nanoapp::logMessageHistoryEntry(DebugDumpWrapper &debugDump) const {
   debugDump.print(" %2" PRIu16 "  |", mWakeupBuckets.front().hostMessageCount);
 
   // Print eventProcessingTime count and histogram
-  debugDump.print(" %10" PRIu64 " | ", mEventProcessTimeSinceBoot);
+  debugDump.print(" %10" PRIu64 " |", mEventProcessTimeSinceBoot);
   for (size_t i = kMaxSizeWakeupBuckets - 1; i > 0; --i) {
     if (i >= mWakeupBuckets.size()) {
       debugDump.print("     --,");

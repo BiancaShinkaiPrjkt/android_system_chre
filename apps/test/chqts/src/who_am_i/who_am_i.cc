@@ -30,7 +30,10 @@
 
 #include "chre_api/chre.h"
 
+#ifdef CHRE_NANOAPP_INTERNAL
 namespace chre {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 namespace {
 
 //! A buffer to store the host endpoint ID of a messaging client.
@@ -38,8 +41,8 @@ uint8_t messageBuffer[2];
 
 }  // anonymous namespace
 
-extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
-                                   uint16_t eventType, const void *eventData) {
+void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
+                        const void *eventData) {
   if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
     auto *msg = static_cast<const chreMessageFromHostData *>(eventData);
 
@@ -58,10 +61,19 @@ extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
   }
 }
 
-extern "C" bool nanoappStart(void) {
+bool nanoappStart(void) {
   return true;
 }
 
-extern "C" void nanoappEnd(void) {}
+void nanoappEnd(void) {}
 
-}  // namespace chre
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(WhoAmI, 0x476f6f6754fffffa, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

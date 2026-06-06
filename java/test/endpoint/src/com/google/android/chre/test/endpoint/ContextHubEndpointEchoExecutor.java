@@ -15,6 +15,9 @@
  */
 package com.google.android.chre.test.endpoint;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.Context;
 import android.hardware.contexthub.HubDiscoveryInfo;
 import android.hardware.contexthub.HubEndpoint;
@@ -29,6 +32,7 @@ import android.hardware.contexthub.HubServiceInfo;
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.ContextHubTransaction;
+import android.hardware.location.HubInfo;
 import android.hardware.location.NanoAppBinary;
 import android.hardware.location.NanoAppState;
 import android.util.Log;
@@ -38,12 +42,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.test.InstrumentationRegistry;
 
-import com.google.android.utils.chre.pigweed.ChreRpcClient;
 import com.google.android.utils.chre.ChreApiTestUtil;
 import com.google.android.utils.chre.ChreTestUtil;
-import com.google.protobuf.ByteString;
+import com.google.android.utils.chre.pigweed.ChreRpcClient;
 import com.google.protobuf.Empty;
-import com.google.protobuf.MessageLite;
 
 import org.junit.Assert;
 import org.junit.Assume;
@@ -52,7 +54,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executor;
@@ -61,11 +65,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import dev.chre.rpc.proto.EndpointEchoTest;
-import dev.pigweed.pw_rpc.Call.ServerStreamingFuture;
-import dev.pigweed.pw_rpc.Call.UnaryFuture;
-import dev.pigweed.pw_rpc.MethodClient;
 import dev.pigweed.pw_rpc.Service;
-import dev.pigweed.pw_rpc.UnaryResult;
 
 /**
  * A test to validate endpoint connection and messaging with an service on the device. The device
@@ -96,11 +96,19 @@ public class ContextHubEndpointEchoExecutor {
     /** The ID of the above nanoapp */
     private static final long ECHO_SERVICE_NANOAPP_ID = 0x476f6f6754000012L;
 
+    /** The ID of the RPC service in the above nanoapp */
+    private static final long ECHO_SERVICE_NANOAPP_RPC_SERVICE_ID = 0xb157d6b46418c40bL;
+
+    /** The version of the RPC service in the above nanoapp */
+    private static final int ECHO_SERVICE_NANOAPP_RPC_SERVICE_VERSION = 0x01000000;
+
     /** A local hub endpoint currently registered with the service. */
     private HubEndpoint mRegisteredEndpoint = null;
 
     /** Whether the echo service nanoapp is loaded */
     private boolean mIsEchoNanoappLoaded = false;
+
+    private final long mNanoAppId;
 
     static class TestLifecycleCallback implements HubEndpointLifecycleCallback {
         TestLifecycleCallback() {
@@ -161,7 +169,9 @@ public class ContextHubEndpointEchoExecutor {
         @Override
         public void onMessageReceived(HubEndpointSession session, HubMessage message) {
             Log.d(TAG, "onMessageReceived: session=" + session + ", message=" + message);
-            mMessageQueue.add(message);
+            if (!mMessageQueue.offer(message)) {
+                Log.e(TAG, "Message queue is full. Dropping message from session: " + session);
+            }
         }
 
         public HubMessage waitForMessage() throws InterruptedException {
@@ -175,7 +185,9 @@ public class ContextHubEndpointEchoExecutor {
         @Override
         public void onEndpointsStarted(@NonNull List<HubDiscoveryInfo> discoveryInfoList) {
             Log.d(TAG, "onEndpointsStarted: discovery size=" + discoveryInfoList.size());
-            mEndpointStartedQueue.add(discoveryInfoList);
+            if (!mEndpointStartedQueue.offer(discoveryInfoList)) {
+                Log.e(TAG, "Endpoint 'started' queue is full! Dropping event.");
+            }
         }
 
         @Override
@@ -183,11 +195,13 @@ public class ContextHubEndpointEchoExecutor {
                 @NonNull List<HubDiscoveryInfo> discoveryInfoList, int reason) {
             Log.d(
                     TAG,
-                    "onEndpointsStarted: discovery size="
+                    "onEndpointsStopped: discovery size="
                             + discoveryInfoList.size()
                             + ", reason="
                             + reason);
-            mEndpointStoppedQueue.add(Pair.create(discoveryInfoList, reason));
+            if (!mEndpointStoppedQueue.offer(Pair.create(discoveryInfoList, reason))) {
+                Log.e(TAG, "Endpoint 'stopped' queue is full. Dropping event.");
+            }
         }
 
         public List<HubDiscoveryInfo> waitForStarted() throws InterruptedException {
@@ -218,22 +232,53 @@ public class ContextHubEndpointEchoExecutor {
     }
 
     public ContextHubEndpointEchoExecutor(ContextHubManager manager) {
-        this(manager, /* info= */ null, /* EchoNanoappBinary= */ null);
+        this(manager, null, null);
     }
 
     public ContextHubEndpointEchoExecutor(
-            ContextHubManager manager, ContextHubInfo info, NanoAppBinary EchoNanoappBinary) {
-        if (EchoNanoappBinary != null) {
-            Assert.assertEquals(EchoNanoappBinary.getNanoAppId(), ECHO_SERVICE_NANOAPP_ID);
-        }
+            ContextHubManager manager, ContextHubInfo info) {
+        this(manager, info, null);
+    }
+
+    public ContextHubEndpointEchoExecutor(
+            ContextHubManager manager, ContextHubInfo info, NanoAppBinary echoNanoappBinary) {
         mContextHubManager = manager;
         mContextHubInfo = info;
-        mEchoNanoappBinary = EchoNanoappBinary;
+        mEchoNanoappBinary = echoNanoappBinary;
         mIsEchoNanoappLoaded = false;
+
+        if (echoNanoappBinary != null) {
+            Assert.assertEquals(echoNanoappBinary.getNanoAppId(), ECHO_SERVICE_NANOAPP_ID);
+            mNanoAppId = echoNanoappBinary.getNanoAppId();
+        } else {
+            mNanoAppId = ECHO_SERVICE_NANOAPP_ID;
+        }
+    }
+
+    /**
+     * Returns true if CHRE is implemented and the nanoapp is statically compiled in firmware.
+     */
+    private boolean isStaticMode() {
+        return mContextHubInfo != null && mEchoNanoappBinary == null;
+    }
+
+    /**
+     * Returns true if CHRE is implemented and the nanoapp must be dynamically loaded.
+     */
+    private boolean isDynamicMode() {
+        return mContextHubInfo != null && mEchoNanoappBinary != null;
     }
 
     public void init() {
-        loadEchoNanoapp();
+        if (isDynamicMode()) {
+            loadEchoNanoappAndWait();
+        } else if (isStaticMode()) {
+            ChreTestUtil.assertNanoAppLoaded(
+                    mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
+            mIsEchoNanoappLoaded = true;
+        } else {
+            mIsEchoNanoappLoaded = false;
+        }
     }
 
     /** Deinitialization code that should be called in e.g. @After. */
@@ -251,12 +296,14 @@ public class ContextHubEndpointEchoExecutor {
      * @return The list of hub discovery info which contains the echo service.
      */
     public List<HubDiscoveryInfo> getEchoServiceList() {
-        loadEchoNanoapp();
+        loadEchoNanoappAndWait();
 
         List<HubDiscoveryInfo> infoList = new ArrayList<>();
         checkApiSupport(
                 (manager) -> infoList.addAll(manager.findEndpoints(ECHO_SERVICE_DESCRIPTOR)));
-        Assert.assertNotEquals(infoList.size(), 0);
+        if (mIsEchoNanoappLoaded) {
+            Assert.assertNotEquals(infoList.size(), 0);
+        }
         for (HubDiscoveryInfo info : infoList) {
             printHubDiscoveryInfo(info);
             HubEndpointInfo endpointInfo = info.getHubEndpointInfo();
@@ -413,7 +460,6 @@ public class ContextHubEndpointEchoExecutor {
                             manager.registerEndpointDiscoveryCallback(
                                     callback, ECHO_SERVICE_DESCRIPTOR));
         }
-        callback.clear();
 
         checkDynamicEndpointDiscovery(callback);
         checkApiSupport((manager) -> manager.unregisterEndpointDiscoveryCallback(callback));
@@ -476,7 +522,7 @@ public class ContextHubEndpointEchoExecutor {
             return; // skip rest of the test
         }
 
-        loadEchoNanoapp();
+        loadEchoNanoappAndWait();
 
         ChreRpcClient rpcClient = getRpcClientForEchoNanoapp();
         ChreApiTestUtil util = new ChreApiTestUtil();
@@ -492,6 +538,73 @@ public class ContextHubEndpointEchoExecutor {
         Assert.assertTrue(status.getErrorMessage(), status.getStatus());
 
         unregisterRegisteredEndpoint();
+    }
+
+    /**
+     * A test to verify that registered host endpoint info and can be read by the nanoapp via
+     * chreMsgGetEndpointInfo API.
+     */
+    public void testChreGetEndpointInfo() throws Exception {
+        Context context = InstrumentationRegistry.getTargetContext();
+        String packageName = context.getPackageName();
+
+        TestLifecycleCallback callback = new TestLifecycleCallback(/* acceptSession= */ true);
+        TestEchoMessageCallback messageCallback = new TestEchoMessageCallback();
+        mRegisteredEndpoint =
+                registerDefaultEndpoint(
+                        callback, messageCallback, /* executor= */ null, createEchoServiceInfo());
+
+        if (mContextHubInfo == null || mEchoNanoappBinary == null) {
+            return; // skip rest of the test
+        }
+
+        loadEchoNanoappAndWait();
+
+        ChreRpcClient rpcClient = getRpcClientForEchoNanoapp();
+        ChreApiTestUtil util = new ChreApiTestUtil();
+
+        EndpointEchoTest.HostEndpointInfo request =
+                EndpointEchoTest.HostEndpointInfo.newBuilder()
+                        .setExpectedName(packageName)
+                        .setExpectedTag(TAG)
+                        .setExpectedType(HubEndpointInfo.TYPE_APP)
+                        .setExpectedVersion(mRegisteredEndpoint.getVersion())
+                        .build();
+
+        List<EndpointEchoTest.ReturnStatus> responses =
+                util.callServerStreamingRpcMethodSync(
+                        rpcClient,
+                        "chre.rpc.EndpointEchoTestService.RunNanoappGetEndpointInfoTest",
+                        request);
+        Assert.assertNotNull(responses);
+        Assert.assertEquals(responses.size(), 1);
+        EndpointEchoTest.ReturnStatus status = responses.get(0);
+        Assert.assertTrue(status.getErrorMessage(), status.getStatus());
+
+        unregisterRegisteredEndpoint();
+    }
+
+    /** A test to see if the getHubs API returns a valid list of hubs. */
+    public void testGetHubs() throws Exception {
+        List<HubInfo> hubs = new ArrayList<>();
+        checkApiSupport((manager) -> hubs.addAll(manager.getHubs()));
+        assertThat(hubs).isNotEmpty();
+        Set<Long> hubIds = new HashSet<>();
+        for (HubInfo hub : hubs) {
+            Log.d(TAG, "Found hub: " + hub);
+            assertWithMessage("Hub type is invalid")
+                    .that(hub.getType())
+                    .isAnyOf(HubInfo.TYPE_CONTEXT_HUB, HubInfo.TYPE_VENDOR_HUB);
+            Assert.assertFalse(
+                    "Hub ID 0x" + Long.toHexString(hub.getId()) + " is not unique",
+                    hubIds.contains(hub.getId()));
+            if (hub.getType() == HubInfo.TYPE_CONTEXT_HUB) {
+                Assert.assertNotNull("ContextHubInfo is null", hub.getContextHubInfo());
+            } else if (hub.getType() == HubInfo.TYPE_VENDOR_HUB) {
+                Assert.assertNotNull("VendorHubInfo is null", hub.getVendorHubInfo());
+            }
+            hubIds.add(hub.getId());
+        }
     }
 
     private void printHubDiscoveryInfo(HubDiscoveryInfo info) {
@@ -562,9 +675,7 @@ public class ContextHubEndpointEchoExecutor {
                 (manager) -> manager.openSession(endpoint, target, ECHO_SERVICE_DESCRIPTOR));
     }
 
-    /**
-     * Same as openSessionOrFail but with no service descriptor.
-     */
+    /** Same as openSessionOrFail but with no service descriptor. */
     private void openSessionOrFailNoDescriptor(HubEndpoint endpoint, HubEndpointInfo target) {
         checkApiSupport((manager) -> manager.openSession(endpoint, target));
     }
@@ -596,12 +707,14 @@ public class ContextHubEndpointEchoExecutor {
             return;
         }
 
+        callback.clear();
         loadEchoNanoapp();
         List<HubDiscoveryInfo> discoveryList = callback.waitForStarted();
         Assert.assertNotNull(discoveryList);
         Assert.assertNotEquals(discoveryList.size(), 0);
         Assert.assertTrue(checkNanoappInDiscoveryList(discoveryList));
 
+        callback.clear();
         unloadEchoNanoapp();
         Pair<List<HubDiscoveryInfo>, Integer> discoveryListAndReason = callback.waitForStopped();
         Assert.assertNotNull(discoveryListAndReason);
@@ -644,10 +757,30 @@ public class ContextHubEndpointEchoExecutor {
 
     /** Loads the echo service nanoapp if it is not already loaded. */
     private void loadEchoNanoapp() {
-        if (!mIsEchoNanoappLoaded && mContextHubInfo != null && mEchoNanoappBinary != null) {
-            ChreTestUtil.loadNanoAppAssertSuccess(
-                    mContextHubManager, mContextHubInfo, mEchoNanoappBinary);
+        if (!mIsEchoNanoappLoaded && mContextHubInfo != null) {
+            if (mEchoNanoappBinary != null) {
+                ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mEchoNanoappBinary);
+            } else {
+                ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
+            }
             mIsEchoNanoappLoaded = true;
+        }
+    }
+
+    /** Loads the echo service nanoapp and waits for its endpoint to be discovered. */
+    private void loadEchoNanoappAndWait() {
+        if (!mIsEchoNanoappLoaded && mContextHubInfo != null) {
+            TestDiscoveryCallback callback = new TestDiscoveryCallback();
+            checkApiSupport(
+                    (manager) -> manager.registerEndpointDiscoveryCallback(
+                            callback, ECHO_SERVICE_DESCRIPTOR));
+            EndpointTestHelper.loadAndDiscoverNanoapp(
+                    this::loadEchoNanoapp,
+                    callback::waitForStarted,
+                    () -> checkApiSupport(
+                            (manager) -> manager.unregisterEndpointDiscoveryCallback(callback)));
         }
     }
 
@@ -661,18 +794,45 @@ public class ContextHubEndpointEchoExecutor {
     }
 
     private ChreRpcClient getRpcClientForEchoNanoapp() {
+        NanoAppState echoNanoAppState = getNanoAppStateForNanoappId(ECHO_SERVICE_NANOAPP_ID);
+        Assert.assertNotNull(mEchoNanoappBinary);
+
         Service endpointEchoTestRpcService =
                 new Service(
                         "chre.rpc.EndpointEchoTestService",
                         Service.serverStreamingMethod(
                                 "RunNanoappToHostTest",
                                 Empty.parser(),
+                                EndpointEchoTest.ReturnStatus.parser()),
+                        Service.serverStreamingMethod(
+                                "RunNanoappGetEndpointInfoTest",
+                                EndpointEchoTest.HostEndpointInfo.parser(),
                                 EndpointEchoTest.ReturnStatus.parser()));
-        return new ChreRpcClient(
-                mContextHubManager,
-                mContextHubInfo,
-                mEchoNanoappBinary.getNanoAppId(),
-                List.of(endpointEchoTestRpcService),
-                /* callback= */ null);
+        ChreRpcClient rpcClient =
+                new ChreRpcClient(
+                        mContextHubManager,
+                        mContextHubInfo,
+                        mEchoNanoappBinary.getNanoAppId(),
+                        List.of(endpointEchoTestRpcService),
+                        /* callback= */ null);
+        Assert.assertTrue(
+                rpcClient.hasService(
+                        echoNanoAppState,
+                        ECHO_SERVICE_NANOAPP_ID,
+                        ECHO_SERVICE_NANOAPP_RPC_SERVICE_ID,
+                        ECHO_SERVICE_NANOAPP_RPC_SERVICE_VERSION));
+        return rpcClient;
+    }
+
+    private NanoAppState getNanoAppStateForNanoappId(long nanoappId) {
+        List<NanoAppState> nanoAppStates =
+                ChreTestUtil.queryNanoAppsAssertSuccess(mContextHubManager, mContextHubInfo);
+        for (NanoAppState nanoAppState : nanoAppStates) {
+            if (nanoAppState.getNanoAppId() == nanoappId) {
+                return nanoAppState;
+            }
+        }
+        Assert.fail("Nanoapp with ID 0x" + Long.toHexString(nanoappId) + " not found");
+        return null;
     }
 }

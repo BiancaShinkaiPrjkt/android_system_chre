@@ -44,16 +44,14 @@ bool PowerControlManagerBase::voteBigImage(bool bigImage) {
 }
 
 void PowerControlManagerBase::onHostWakeSuspendEvent(bool awake) {
-  if (mHostIsAwake != awake) {
-    mHostIsAwake = awake;
-
+  if (mHostIsAwake.exchange(awake) != awake) {
     if (!awake) {
       EventLoopManagerSingleton::get()
           ->getHostCommsManager()
           .resetBlameForNanoappHostWakeup();
     }
 
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         mHostIsAwake ? CHRE_EVENT_HOST_AWAKE : CHRE_EVENT_HOST_ASLEEP,
         nullptr /* eventData */, nullptr /* freeCallback */);
 

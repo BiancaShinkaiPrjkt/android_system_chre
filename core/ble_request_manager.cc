@@ -19,6 +19,7 @@
 #include "chre/core/ble_request_manager.h"
 
 #include "chre/core/event_loop_manager.h"
+#include "chre/platform/context.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/platform/log.h"
 #include "chre/util/fixed_size_vector.h"
@@ -158,7 +159,7 @@ bool BleRequestManager::flushAsync(Nanoapp *nanoapp, const void *cookie) {
   const BleRequest *foundRequest =
       mRequests.findRequest(nanoapp->getInstanceId(), nullptr);
   if (foundRequest == nullptr) {
-    LOGE("Nanoapp with instance ID: %" PRIu16
+    LOGE("Nanoapp with instance ID: 0x%" PRIx16
          " does not have an existing BLE request and cannot flush",
          nanoapp->getInstanceId());
   } else if (mFlushRequestQueue.full()) {
@@ -201,23 +202,21 @@ bool BleRequestManager::configure(BleRequest &&request) {
     if (compliant) {
       success = updateRequests(std::move(request), hasExistingRequest,
                                &requestChanged, &requestIndex);
-      if (success) {
-        if (!mPlatformRequestInProgress) {
-          if (!requestChanged) {
-            handleAsyncResult(instanceId, enabled, true /* success */,
-                              CHRE_ERROR_NONE, request.getCookie());
-            if (requestIndex < mRequests.getRequests().size()) {
-              mRequests.getMutableRequests()[requestIndex].setRequestStatus(
-                  RequestStatus::APPLIED);
-            }
-          } else {
-            success = controlPlatform();
-            if (!success) {
-              handleNanoappEventRegistration(instanceId, enabled,
-                                             false /* success */,
-                                             true /* forceUnregister */);
-              mRequests.removeRequest(requestIndex, &requestChanged);
-            }
+      if (success && !mPlatformRequestInProgress) {
+        if (!requestChanged) {
+          handleAsyncResult(instanceId, enabled, true /* success */,
+                            CHRE_ERROR_NONE, request.getCookie());
+          if (requestIndex < mRequests.getRequests().size()) {
+            mRequests.getMutableRequests()[requestIndex].setRequestStatus(
+                RequestStatus::APPLIED);
+          }
+        } else {
+          success = controlPlatform();
+          if (!success) {
+            handleNanoappEventRegistration(instanceId, enabled,
+                                           false /* success */,
+                                           true /* forceUnregister */);
+            mRequests.removeRequest(requestIndex, &requestChanged);
           }
         }
       }
@@ -278,7 +277,7 @@ void BleRequestManager::handleAdvertisementEvent(
     populateLegacyAdvertisingReportFields(
         const_cast<chreBleAdvertisingReport &>(event->reports[i]));
   }
-  EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+  EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_BLE_ADVERTISEMENT, event, freeAdvertisingEventCallback);
 }
 
@@ -338,6 +337,8 @@ void BleRequestManager::handlePlatformChangeSync(bool enable,
 
   mResyncPending = false;
   mSettingChangePending = false;
+
+  postScanStatusChangeEventIfNeeded();
 }
 
 void BleRequestManager::dispatchPendingRequests() {
@@ -373,14 +374,18 @@ void BleRequestManager::handleNanoappEventRegistration(uint16_t instanceId,
                                                        bool enabled,
                                                        bool success,
                                                        bool forceUnregister) {
-  Nanoapp *nanoapp =
-      EventLoopManagerSingleton::get()->getEventLoop().findNanoappByInstanceId(
-          instanceId);
-  if (nanoapp != nullptr) {
-    if (success && enabled) {
-      nanoapp->registerForBroadcastEvent(CHRE_EVENT_BLE_ADVERTISEMENT);
-    } else if (!enabled || forceUnregister) {
-      nanoapp->unregisterForBroadcastEvent(CHRE_EVENT_BLE_ADVERTISEMENT);
+  EventLoop *eventLoop =
+      EventLoopManagerSingleton::get()->getEventLoopByInstanceId(instanceId);
+  if (eventLoop != nullptr) {
+    Nanoapp *nanoapp = eventLoop->findNanoappByInstanceId(instanceId);
+    if (nanoapp != nullptr) {
+      if (success && enabled) {
+        nanoapp->registerForBroadcastEvent(CHRE_EVENT_BLE_ADVERTISEMENT);
+        nanoapp->registerForBroadcastEvent(CHRE_EVENT_BLE_SCAN_STATUS_CHANGE);
+        nanoapp->registerForBroadcastEvent(CHRE_EVENT_BLE_BATCH_COMPLETE);
+      } else if (!enabled || forceUnregister) {
+        nanoapp->unregisterForBroadcastEvent(CHRE_EVENT_BLE_ADVERTISEMENT);
+      }
     }
   }
 }
@@ -459,7 +464,7 @@ void BleRequestManager::resolvePendingRssiRequest(uint8_t errorCode,
   event->connectionHandle = mPendingRssiRequests.front().connectionHandle;
   event->rssi = rssi;
 
-  EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+  EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_BLE_RSSI_READ, event, freeEventDataCallback,
       mPendingRssiRequests.front().instanceId);
 
@@ -505,9 +510,54 @@ void BleRequestManager::handleFlushCompleteTimeout() {
   handleFlushCompleteInternal(CHRE_ERROR_TIMEOUT);
 }
 
-bool BleRequestManager::getScanStatus(struct chreBleScanStatus * /* status */) {
-  // TODO(b/266820139): Implement this
-  return false;
+void BleRequestManager::handleScanBatchComplete() {
+  auto *batchCompleteEvent = memoryAlloc<struct chreBatchCompleteEvent>();
+  if (batchCompleteEvent == nullptr) {
+    FATAL_ERROR("Failed to alloc chreBatchCompleteEvent");
+  }
+  memset(batchCompleteEvent, 0, sizeof(chreBatchCompleteEvent));
+  batchCompleteEvent->eventType = CHRE_EVENT_BLE_ADVERTISEMENT;
+  EventLoopManagerSingleton::get()->postEventOrDie(
+      CHRE_EVENT_BLE_BATCH_COMPLETE, batchCompleteEvent, freeEventDataCallback);
+}
+
+bool BleRequestManager::getScanStatus(struct chreBleScanStatus *status) {
+  if (status == nullptr) {
+    return false;
+  }
+  memset(status, 0, sizeof(struct chreBleScanStatus));
+  status->enabled = bleSettingEnabled() && mRequests.isMaximalRequestEnabled();
+  if (status->enabled) {
+    status->reportDelayMs =
+        mRequests.getCurrentMaximalRequest().getReportDelayMs();
+  } else {
+    status->reportDelayMs = 0;
+  }
+  return true;
+}
+
+void BleRequestManager::postScanStatusChangeEventIfNeeded() {
+  chreBleScanStatus currentStatus;
+  if (!getScanStatus(&currentStatus)) {
+    LOGE("Failed to get scan status");
+    return;
+  }
+
+  bool isScanStatusChanged = (memcmp(&mLastScanStatus, &currentStatus,
+                                     sizeof(struct chreBleScanStatus)) != 0);
+
+  if (isScanStatusChanged) {
+    auto *status = memoryAlloc<struct chreBleScanStatus>();
+    if (status == nullptr) {
+      FATAL_ERROR("Failed to allocate chreBleScanStatus");
+    }
+    memset(status, 0, sizeof(struct chreBleScanStatus));
+    status->enabled = currentStatus.enabled;
+    status->reportDelayMs = currentStatus.reportDelayMs;
+    EventLoopManagerSingleton::get()->postEventOrDie(
+        CHRE_EVENT_BLE_SCAN_STATUS_CHANGE, status, freeEventDataCallback);
+    mLastScanStatus = currentStatus;
+  }
 }
 
 void BleRequestManager::onSettingChanged(Setting setting, bool /* state */) {
@@ -517,6 +567,7 @@ void BleRequestManager::onSettingChanged(Setting setting, bool /* state */) {
     } else {
       updatePlatformRequest();
     }
+    postScanStatusChangeEventIfNeeded();
   }
 }
 
@@ -619,7 +670,7 @@ void BleRequestManager::sendFlushCompleteEventOrDie(
   event->errorCode = errorCode;
   event->reserved = 0;
   event->cookie = flushRequest.cookie;
-  EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+  EventLoopManagerSingleton::get()->postEventOrDie(
       CHRE_EVENT_BLE_FLUSH_COMPLETE, event, freeEventDataCallback,
       flushRequest.nanoappInstanceId);
 }
@@ -666,7 +717,7 @@ void BleRequestManager::postAsyncResultEventFatal(uint16_t instanceId,
     event->cookie = cookie;
     event->reserved = 0;
 
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         CHRE_EVENT_BLE_ASYNC_RESULT, event, freeEventDataCallback, instanceId);
   }
 }

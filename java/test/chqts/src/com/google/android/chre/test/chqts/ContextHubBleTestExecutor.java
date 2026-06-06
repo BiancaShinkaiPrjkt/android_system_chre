@@ -19,6 +19,7 @@ package com.google.android.chre.test.chqts;
 import static android.bluetooth.BluetoothDevice.TRANSPORT_LE;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 
@@ -137,6 +138,11 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
      */
     private static final int CHRE_BLE_RSSI_NONE = 127;
 
+    /**
+     * CHRE API version 1.12.0, where v1.9 API assertions are enforced.
+     */
+    private static final int CHRE_API_VERSION_1_12 = (1 << 24) | (12 << 16);
+
     private BluetoothAdapter mBluetoothAdapter = null;
     private BluetoothLeAdvertiser mBluetoothLeAdvertiser = null;
     private BluetoothLeScanner mBluetoothLeScanner = null;
@@ -226,7 +232,15 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
 
     public ContextHubBleTestExecutor(NanoAppBinary nanoapp) {
         super(nanoapp);
+        initializeBle();
+    }
 
+    public ContextHubBleTestExecutor(long nanoAppId) {
+        super(nanoAppId);
+        initializeBle();
+    }
+
+    private void initializeBle() {
         BluetoothManager bluetoothManager = mContext.getSystemService(BluetoothManager.class);
         assertThat(bluetoothManager).isNotNull();
         mBluetoothAdapter = bluetoothManager.getAdapter();
@@ -240,7 +254,7 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
     /**
      * Creates a new GATT server and registers a primary service with the give UUID.
      */
-    public BluetoothGattServer createGattServer(String expectedMacAddress) {
+    public BluetoothGattServer createGattServer() {
         if (mContextGatt == null) {
             Log.e(TAG, "Context is null.");
             return null;
@@ -457,10 +471,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
         return builder.build();
     }
 
-    /**
-     * Generates a Filter that only known Broadcaster Address
-     */
-    public static ChreApiTest.ChreBleScanFilter getBroadcasterAddressFilter(String macAddress) {
+    /** Generates a Filter that only known Broadcaster Address */
+    public static ChreApiTest.ChreBleScanFilterV1_9 getBroadcasterAddressFilter(String macAddress) {
         byte[] macBytes = parseMacStringToBytes(macAddress);
 
         ChreApiTest.ChreBleBroadcasterAddressFilter broadcasterAddressFilter =
@@ -468,8 +480,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                         .setBroadcasterAddress(ByteString.copyFrom(macBytes))
                         .build();
 
-        ChreApiTest.ChreBleScanFilter.Builder builder =
-                ChreApiTest.ChreBleScanFilter.newBuilder()
+        ChreApiTest.ChreBleScanFilterV1_9.Builder builder =
+                ChreApiTest.ChreBleScanFilterV1_9.newBuilder()
                         .setRssiThreshold(RSSI_THRESHOLD)
                         .addBroadcasterAddressFilters(broadcasterAddressFilter);
         return builder.build();
@@ -605,14 +617,50 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
     }
 
     /**
+     * Starts a BLE scan with the v1_9 APIs and asserts it was started successfully in a synchronous
+     * manner. This waits for the event to be received and returns the status in the event.
+     *
+     * @param scanFilter The scan filter.
+     */
+    public void chreBleStartScanSyncV1_9(ChreApiTest.ChreBleScanFilterV1_9 scanFilter)
+            throws Exception {
+        ChreApiTest.ChreBleStartScanAsyncInputV1_9.Builder inputBuilder =
+                ChreApiTest.ChreBleStartScanAsyncInputV1_9.newBuilder()
+                        .setMode(ChreApiTest.ChreBleScanMode.CHRE_BLE_SCAN_MODE_FOREGROUND)
+                        .setReportDelayMs(REPORT_DELAY_MS)
+                        .setHasFilter(false);
+        if (scanFilter != null) {
+            inputBuilder.setHasFilter(true);
+            inputBuilder.setFilter(scanFilter);
+        }
+
+        ChreApiTestUtil util = new ChreApiTestUtil();
+        List<ChreApiTest.GeneralSyncMessage> response =
+                util.callServerStreamingRpcMethodSync(
+                        getRpcClient(),
+                        "chre.rpc.ChreApiTestService.ChreBleStartScanSyncV1_9",
+                        inputBuilder.build());
+        assertThat(response).isNotEmpty();
+        for (ChreApiTest.GeneralSyncMessage status : response) {
+            assertThat(status.getStatus()).isTrue();
+        }
+    }
+
+    /**
      * Stops a BLE scan and asserts it was started successfully in a synchronous manner.
      * This waits for the event to be received and returns the status in the event.
      */
     public void chreBleStopScanSync() throws Exception {
         ChreApiTestUtil util = new ChreApiTestUtil();
-        List<ChreApiTest.GeneralSyncMessage> response =
-                util.callServerStreamingRpcMethodSync(getRpcClient(),
-                        "chre.rpc.ChreApiTestService.ChreBleStopScanSync");
+        List<ChreApiTest.GeneralSyncMessage> response;
+        int currentApiVersion = mContextHub.getStaticSwVersion();
+        if (currentApiVersion >= CHRE_API_VERSION_1_12) {
+            response = util.callServerStreamingRpcMethodSync(getRpcClient(),
+                    "chre.rpc.ChreApiTestService.ChreBleStopScanSyncV1_9");
+        } else {
+            response = util.callServerStreamingRpcMethodSync(getRpcClient(),
+                    "chre.rpc.ChreApiTestService.ChreBleStopScanSync");
+        }
         assertThat(response).isNotEmpty();
         for (ChreApiTest.GeneralSyncMessage status: response) {
             assertThat(status.getStatus()).isTrue();
@@ -666,6 +714,11 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
         if (scanFilter == null) {
             throw new IllegalAccessException("Scan filters must not be empty or null");
         }
+
+        assertWithMessage("mBluetoothLeScanner is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeScanner)
+                .isNotNull();
+
         ScanSettings scanSettings = new ScanSettings.Builder()
                 .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
@@ -678,6 +731,9 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
      * Stops a BLE scan on the host side.
      */
     public void stopBleScanOnHost() {
+        assertWithMessage("mBluetoothLeScanner is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeScanner)
+                .isNotNull();
         mBluetoothLeScanner.stopScan(mScanCallback);
     }
 
@@ -688,6 +744,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
         if (mIsAdvertising.get()) {
             return;
         }
+
+        assertWithMessage("mBluetoothLeAdvertiser is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeAdvertiser)
+                .isNotNull();
 
         AdvertisingSetParameters parameters = new AdvertisingSetParameters.Builder()
                 .setLegacyMode(true)
@@ -717,6 +777,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
             return;
         }
 
+        assertWithMessage("mBluetoothLeAdvertiser is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeAdvertiser)
+                .isNotNull();
+
         AdvertisingSetParameters parameters = new AdvertisingSetParameters.Builder()
                 .setLegacyMode(true)
                 .setConnectable(false)
@@ -744,6 +808,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
         if (mIsAdvertising.get()) {
             return;
         }
+
+        assertWithMessage("mBluetoothLeAdvertiser is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeAdvertiser)
+                .isNotNull();
 
         AdvertisingSetParameters parameters = new AdvertisingSetParameters.Builder()
                 .setLegacyMode(true)
@@ -773,6 +841,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
             return;
         }
 
+        assertWithMessage("mBluetoothLeAdvertiser is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeAdvertiser)
+                .isNotNull();
+
         AdvertisingSetParameters parameters = new AdvertisingSetParameters.Builder()
                 .setLegacyMode(true)
                 .setConnectable(false)
@@ -801,6 +873,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
             return;
         }
 
+        assertWithMessage("mBluetoothLeAdvertiser is null, please check if bluetooth is enabled")
+                .that(mBluetoothLeAdvertiser)
+                .isNotNull();
+
         mBluetoothLeAdvertiser.stopAdvertisingSet(mAdvertisingSetCallback);
         mAdvertisingStopLatch.await();
         assertThat(mIsAdvertising.get()).isFalse();
@@ -822,6 +898,9 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
     public String getMacAddress() throws Exception {
         if (mBluetoothAdapter == null) {
             Log.e(TAG, "getMacAddress mBluetoothAdapter is equal to null");
+            assertWithMessage("mBluetoothAdapter is null, please check if bluetooth is enabled")
+                    .that(mBluetoothAdapter)
+                    .isNotNull();
         }
 
         return mBluetoothAdapter.getAddress();

@@ -93,6 +93,12 @@ extern "C" {
  */
 #define CHRE_EVENT_FIRST_USER_VALUE  UINT16_C(0x8000)
 
+
+/**
+ * A reserved event type value that will never be sent to a nanoapp.
+ */
+#define CHRE_EVENT_INVALID UINT16_C(0x0000)
+
 /**
  * nanoappHandleEvent argument: struct chreMessageFromHostData
  *
@@ -269,6 +275,13 @@ extern "C" {
  */
 #define CHRE_EVENT_MSG_FIRST_EVENT UINT16_C(0x0360)
 #define CHRE_EVENT_MSG_LAST_EVENT UINT16_C(0x036F)
+
+/**
+ * First event in the block reserved for the data flow APIs.
+ * These events are defined in chre/data_flow.h.
+ */
+#define CHRE_EVENT_DATA_FLOW_FIRST_EVENT UINT16_C(0x0370)
+#define CHRE_EVENT_DATA_FLOW_LAST_EVENT UINT16_C(0x037F)
 
 /**
  * First in the extended range of values dedicated for internal CHRE

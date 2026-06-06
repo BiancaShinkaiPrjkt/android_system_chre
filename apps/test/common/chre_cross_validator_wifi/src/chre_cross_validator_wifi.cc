@@ -20,21 +20,34 @@
 
 #include "chre_api/chre.h"
 
+#ifdef CHRE_NANOAPP_INTERNAL
 namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
 
-extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
-                                   uint16_t eventType, const void *eventData) {
-  cross_validator_wifi::ManagerSingleton::get()->handleEvent(
+void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
+                        const void *eventData) {
+  chre::cross_validator_wifi::ManagerSingleton::get()->handleEvent(
       senderInstanceId, eventType, eventData);
 }
 
-extern "C" bool nanoappStart(void) {
-  cross_validator_wifi::ManagerSingleton::init();
+bool nanoappStart(void) {
+  chre::cross_validator_wifi::ManagerSingleton::init();
   return true;
 }
 
-extern "C" void nanoappEnd(void) {
-  cross_validator_wifi::ManagerSingleton::deinit();
+void nanoappEnd(void) {
+  chre::cross_validator_wifi::ManagerSingleton::deinit();
 }
 
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
 }  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(ChreCrossValidatorWifi, 0x476f6f6754000005, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_WIFI);
+#endif  // CHRE_NANOAPP_INTERNAL

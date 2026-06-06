@@ -22,9 +22,12 @@
 #include "chre/util/memory.h"
 #include "chre/util/unique_ptr.h"
 
+#include <atomic>
 #include <chrono>
 #include <cinttypes>
 #include <cstdint>
+#include <mutex>
+#include <vector>
 
 /**
  * A simulated implementation of the Sensor PAL for the linux platform.
@@ -49,21 +52,55 @@ struct chreSensorInfo gSensors[] = {
         .minInterval = 0,
         .sensorIndex = CHRE_SENSOR_INDEX_DEFAULT,
     },
+    // Sensor 1 - SMD.
+    {
+        .sensorName = "Test SMD",
+        .sensorType = CHRE_SENSOR_TYPE_SIGNIFICANT_MOTION,
+        .isOnChange = 0,
+        .isOneShot = 1,
+        .reportsBiasEvents = 0,
+        .supportsPassiveMode = 0,
+        .unusedFlags = 0,
+        .minInterval = 0,
+        .sensorIndex = CHRE_SENSOR_INDEX_DEFAULT,
+    },
 };
 
 //! Task to deliver asynchronous sensor data after a CHRE request.
-std::optional<uint32_t> gSensor0TaskId;
-bool gIsSensor0Enabled = false;
+std::optional<uint32_t> gSensorTaskIds[ARRAY_SIZE(gSensors)];
+std::atomic_bool gIsSensorEnabled[ARRAY_SIZE(gSensors)];
+std::atomic_bool gManualOneShotEventModeEnabled = false;
+
+struct PendingAsyncCallback {
+  uint32_t sensorInfoIndex;
+  uint32_t configureRequestId;
+  uint8_t errorCode;
+};
+std::vector<PendingAsyncCallback> gPendingAsyncCallbacks;
+bool gHoldAsyncCallbacks = false;
+std::mutex gAsyncCallbackMutex;
+std::atomic<uint32_t> gNextConfigureRequestId(0);
 
 void stopSensor0Task() {
-  if (gSensor0TaskId.has_value()) {
-    TaskManagerSingleton::get()->cancelTask(gSensor0TaskId.value());
-    gSensor0TaskId.reset();
+  if (gSensorTaskIds[0].has_value()) {
+    TaskManagerSingleton::get()->cancelTask(gSensorTaskIds[0].value());
+    gSensorTaskIds[0].reset();
+  }
+}
+
+void stopSensor1Task() {
+  if (gSensorTaskIds[1].has_value()) {
+    TaskManagerSingleton::get()->cancelTask(gSensorTaskIds[1].value());
+    gSensorTaskIds[1].reset();
   }
 }
 
 void chrePalSensorApiClose() {
   stopSensor0Task();
+  stopSensor1Task();
+  std::lock_guard<std::mutex> lock(gAsyncCallbackMutex);
+  gPendingAsyncCallbacks.clear();
+  gHoldAsyncCallbacks = false;
 }
 
 bool chrePalSensorApiOpen(const struct chrePalSystemApi *systemApi,
@@ -112,39 +149,88 @@ void sendSensor0Events() {
   data->header.accuracy = CHRE_SENSOR_ACCURACY_UNRELIABLE;
   data->header.reserved = 0;
 
-  gCallbacks->dataEventCallback(0, data.release());
+  gCallbacks->dataEventCallback(/* sensorInfoIndex= */ 0, data.release());
 }
 
-bool chrePalSensorApiConfigureSensor(uint32_t sensorInfoIndex,
-                                     enum chreSensorConfigureMode mode,
-                                     uint64_t intervalNs, uint64_t latencyNs) {
+void sendSensor1Events() {
+  auto data = chre::MakeUniqueZeroFill<struct chreSensorOccurrenceData>();
+
+  data->header.baseTimestamp = gSystemApi->getCurrentTime();
+  data->header.sensorHandle = 1;
+  data->header.readingCount = 1;
+  data->header.accuracy = CHRE_SENSOR_ACCURACY_UNRELIABLE;
+  data->header.reserved = 0;
+
+  gCallbacks->dataEventCallback(/* sensorInfoIndex= */ 1, data.release());
+}
+
+bool chrePalSensorApiConfigureSensorInternal(
+    uint32_t sensorInfoIndex, enum chreSensorConfigureMode mode,
+    uint64_t intervalNs, uint64_t latencyNs, bool isAsync,
+    uint32_t configureRequestId =
+        CHRE_PAL_SENSOR_CONFIGURE_UNSUPPORTED_REQUEST_ID) {
   UNUSED_VAR(latencyNs);
   if (sensorInfoIndex > ARRAY_SIZE(gSensors) - 1) {
     return false;
   }
 
-  if (sensorInfoIndex != 0) {
-    // Only sensor 0 is supported for now.
-    return false;
+  bool success = false;
+  if (sensorInfoIndex == 0) {
+    if (mode == CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS) {
+      stopSensor0Task();
+      gSensorTaskIds[0] = TaskManagerSingleton::get()->addTask(
+          sendSensor0Events, std::chrono::nanoseconds(intervalNs));
+      success = gSensorTaskIds[0].has_value();
+      gIsSensorEnabled[0] = success;
+    } else if (mode == CHRE_SENSOR_CONFIGURE_MODE_DONE) {
+      stopSensor0Task();
+      gIsSensorEnabled[0] = false;
+      success = true;
+    }
+  } else if (sensorInfoIndex == 1) {
+    if (mode == CHRE_SENSOR_CONFIGURE_MODE_ONE_SHOT) {
+      stopSensor1Task();
+      if (!gManualOneShotEventModeEnabled) {
+        gSensorTaskIds[1] =
+            TaskManagerSingleton::get()->addTask(sendSensor1Events);
+      }
+      success = gManualOneShotEventModeEnabled || gSensorTaskIds[1].has_value();
+      gIsSensorEnabled[1] = success;
+    } else if (mode == CHRE_SENSOR_CONFIGURE_MODE_DONE) {
+      stopSensor1Task();
+      gIsSensorEnabled[1] = false;
+      success = true;
+    }
+  } else {
+    LOGE("Failed to configure sensor: invalid sensor info index %" PRIu32,
+         sensorInfoIndex);
+    success = false;
   }
 
-  if (mode == CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS) {
-    stopSensor0Task();
-    gIsSensor0Enabled = true;
-    sendSensor0StatusUpdate(intervalNs, true /*enabled*/);
-    gSensor0TaskId = TaskManagerSingleton::get()->addTask(
-        sendSensor0Events, std::chrono::nanoseconds(intervalNs));
-    return gSensor0TaskId.has_value();
+  if (isAsync) {
+    std::lock_guard<std::mutex> lock(gAsyncCallbackMutex);
+    if (gHoldAsyncCallbacks) {
+      gPendingAsyncCallbacks.push_back(
+          {sensorInfoIndex, configureRequestId,
+           static_cast<uint8_t>(success ? CHRE_ERROR_NONE : CHRE_ERROR)});
+    } else {
+      gCallbacks->configureSensorAsyncCallback(
+          sensorInfoIndex, configureRequestId,
+          success ? CHRE_ERROR_NONE : CHRE_ERROR);
+    }
+  }
+  if (sensorInfoIndex == 0) {
+    sendSensor0StatusUpdate(intervalNs, success && gIsSensorEnabled[0]);
   }
 
-  if (mode == CHRE_SENSOR_CONFIGURE_MODE_DONE) {
-    stopSensor0Task();
-    gIsSensor0Enabled = false;
-    sendSensor0StatusUpdate(intervalNs, false /*enabled*/);
-    return true;
-  }
+  return success;
+}
 
-  return false;
+bool chrePalSensorApiConfigureSensor(uint32_t sensorInfoIndex,
+                                     enum chreSensorConfigureMode mode,
+                                     uint64_t intervalNs, uint64_t latencyNs) {
+  return chrePalSensorApiConfigureSensorInternal(
+      sensorInfoIndex, mode, intervalNs, latencyNs, /* isAsync= */ false);
 }
 
 bool chrePalSensorApiFlush(uint32_t sensorInfoIndex, uint32_t *flushRequestId) {
@@ -181,10 +267,41 @@ void chrePalSensorApiReleaseBiasEvent(void *bias) {
   chre::memoryFree(bias);
 }
 
+bool chrePalSensorApiConfigureSensorAsync(uint32_t sensorInfoIndex,
+                                          enum chreSensorConfigureMode mode,
+                                          uint64_t intervalNs,
+                                          uint64_t latencyNs,
+                                          uint32_t *configureRequestId) {
+  uint32_t reqId = gNextConfigureRequestId.fetch_add(1);
+  if (reqId == CHRE_PAL_SENSOR_CONFIGURE_UNSUPPORTED_REQUEST_ID) {
+    reqId = gNextConfigureRequestId.fetch_add(1);
+  }
+  if (configureRequestId != nullptr) {
+    *configureRequestId = reqId;
+  }
+  return chrePalSensorApiConfigureSensorInternal(
+      sensorInfoIndex, mode, intervalNs, latencyNs, /* isAsync= */ true, reqId);
+}
+
+uint32_t chrePalSensorApiGetCapabilities() {
+  return CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC;
+}
+
 }  // namespace
 
-bool chrePalSensorIsSensor0Enabled() {
-  return gIsSensor0Enabled;
+bool chrePalSensorIsEnabled(uint32_t sensorHandle) {
+  if (sensorHandle >= ARRAY_SIZE(gSensors)) {
+    return false;
+  }
+  return gIsSensorEnabled[sensorHandle];
+}
+
+void chrePalSensorSetManualOneShotEventMode(bool enable) {
+  gManualOneShotEventModeEnabled = enable;
+}
+
+void chrePalSensorSendOneShotSignificantMotionDataEvent() {
+  sendSensor1Events();
 }
 
 const chrePalSensorApi *chrePalSensorGetApi(uint32_t requestedApiVersion) {
@@ -200,6 +317,8 @@ const chrePalSensorApi *chrePalSensorGetApi(uint32_t requestedApiVersion) {
       .releaseSensorDataEvent = chrePalSensorApiReleaseSensorDataEvent,
       .releaseSamplingStatusEvent = chrePalSensorApiReleaseSamplingStatusEvent,
       .releaseBiasEvent = chrePalSensorApiReleaseBiasEvent,
+      .configureSensorAsync = chrePalSensorApiConfigureSensorAsync,
+      .getCapabilities = chrePalSensorApiGetCapabilities,
 
   };
 
@@ -208,5 +327,21 @@ const chrePalSensorApi *chrePalSensorGetApi(uint32_t requestedApiVersion) {
     return nullptr;
   } else {
     return &kApi;
+  }
+}
+
+void chrePalSensorSetHoldAsyncCallbacks(bool enable) {
+  std::vector<PendingAsyncCallback> callbacksToFire;
+  {
+    std::lock_guard<std::mutex> lock(gAsyncCallbackMutex);
+    gHoldAsyncCallbacks = enable;
+    if (!enable) {
+      callbacksToFire = std::move(gPendingAsyncCallbacks);
+      gPendingAsyncCallbacks.clear();
+    }
+  }
+  for (const auto &cb : callbacksToFire) {
+    gCallbacks->configureSensorAsyncCallback(
+        cb.sensorInfoIndex, cb.configureRequestId, cb.errorCode);
   }
 }

@@ -25,9 +25,12 @@
 
 #define LOG_TAG "[PingTest]"
 
+#ifdef CHRE_NANOAPP_INTERNAL
 namespace chre {
-
 namespace {
+#else
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
 
 //! The message payload to use when responding to a ping request.
 const char *kPingResponseMsg = "Pong!";
@@ -59,17 +62,19 @@ void handleMessageFromHost(uint32_t senderInstanceId,
   }
 
   if (!success) {
-    test_shared::sendTestResultToHost(
+    chre::test_shared::sendTestResultToHost(
         hostData->hostEndpoint,
         ping_test_MessageType_TEST_RESULT /* messageType */,
         false /* success */);
   }
 }
 
+#ifndef CHRE_NANOAPP_INTERNAL
 }  // anonymous namespace
+#endif  // CHRE_NANOAPP_INTERNAL
 
-extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
-                                   uint16_t eventType, const void *eventData) {
+void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
+                        const void *eventData) {
   if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
     handleMessageFromHost(
         senderInstanceId,
@@ -81,10 +86,20 @@ extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
   }
 }
 
-extern "C" bool nanoappStart(void) {
+bool nanoappStart(void) {
   return true;
 }
 
-extern "C" void nanoappEnd(void) {}
+void nanoappEnd(void) {}
 
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
 }  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(PingTest, 0x476f6f6754000007, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

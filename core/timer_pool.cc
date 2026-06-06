@@ -18,6 +18,7 @@
 #include "chre/core/event.h"
 #include "chre/core/event_loop.h"
 #include "chre/core/event_loop_manager.h"
+#include "chre/platform/context.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/platform/log.h"
 #include "chre/platform/system_time.h"
@@ -39,14 +40,24 @@ TimerPool::TimerPool() {
   }
 }
 
+TimerHandle TimerPool::setNanoappTimer(const Nanoapp *nanoapp,
+                                       Nanoseconds duration, const void *cookie,
+                                       bool isOneShot) {
+  CHRE_ASSERT(nanoapp != nullptr);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  return setTimer(
+      nanoapp->getInstanceId(), duration, cookie, nullptr /* systemCallback */,
+      SystemCallbackType::TimerPoolTimerExpired, isOneShot, eventLoop);
+}
+
 TimerHandle TimerPool::setSystemTimer(Nanoseconds duration,
                                       SystemEventCallbackFunction *callback,
                                       SystemCallbackType callbackType,
-                                      void *data) {
+                                      void *data, EventLoop *eventLoop) {
   CHRE_ASSERT(callback != nullptr);
   TimerHandle timerHandle =
       setTimer(kSystemInstanceId, duration, data, callback, callbackType,
-               true /* isOneShot */);
+               true /* isOneShot */, eventLoop);
 
   if (timerHandle == CHRE_TIMER_INVALID) {
     FATAL_ERROR("Failed to set system timer");
@@ -77,8 +88,9 @@ uint32_t TimerPool::cancelAllNanoappTimers(const Nanoapp *nanoapp) {
 TimerHandle TimerPool::setTimer(uint16_t instanceId, Nanoseconds duration,
                                 const void *cookie,
                                 SystemEventCallbackFunction *systemCallback,
-                                SystemCallbackType callbackType,
-                                bool isOneShot) {
+                                SystemCallbackType callbackType, bool isOneShot,
+                                EventLoop *eventLoop) {
+  CHRE_ASSERT(eventLoop != nullptr);
   LockGuard<Mutex> lock(mMutex);
 
   TimerRequest timerRequest;
@@ -90,6 +102,7 @@ TimerHandle TimerPool::setTimer(uint16_t instanceId, Nanoseconds duration,
   timerRequest.systemCallback = systemCallback;
   timerRequest.callbackType = callbackType;
   timerRequest.isOneShot = isOneShot;
+  timerRequest.eventLoop = eventLoop;
 
   bool success = insertTimerRequestLocked(timerRequest);
 
@@ -121,10 +134,11 @@ bool TimerPool::cancelTimer(uint16_t instanceId, TimerHandle timerHandle) {
       getTimerRequestByTimerHandleLocked(timerHandle, &index);
 
   if (timerRequest == nullptr) {
-    LOGW("nappId=%" PRIu16 " tried to cancel expired/invalid timer %" PRIu32,
+    LOGW("nappId=0x%" PRIx16 " tried to cancel expired/invalid timer %" PRIu32,
          instanceId, timerHandle);
   } else if (timerRequest->instanceId != instanceId) {
-    LOGW("nappId=%" PRIu16 " tried to cancel timer %" PRIu32 " it doesn't own",
+    LOGW("nappId=0x%" PRIx16 " tried to cancel timer %" PRIu32
+         " it doesn't own",
          instanceId, timerHandle);
   } else {
     removeTimerRequestLocked(index);
@@ -262,25 +276,17 @@ bool TimerPool::handleExpiredTimersAndScheduleNextLocked() {
     if (currentTime >= currentTimerRequest.expirationTime) {
       handledExpiredTimer = true;
 
-      // This timer has expired, so post an event if it is a nanoapp timer, or
-      // submit a deferred callback if it's a system timer.
-      bool success;
-      if (currentTimerRequest.instanceId == kSystemInstanceId) {
-        success = EventLoopManagerSingleton::get()->deferCallback(
-            currentTimerRequest.callbackType,
-            const_cast<void *>(currentTimerRequest.cookie),
-            currentTimerRequest.systemCallback);
-      } else {
-        success = EventLoopManagerSingleton::get()->deferCallback(
-            SystemCallbackType::TimerPoolTimerExpired,
-            NestedDataPtr<TimerHandle>(currentTimerRequest.timerHandle),
-            TimerPool::handleTimerExpiredCallback, this);
-      }
-      if (!success) {
+      // This timer has expired, so defer a callback to handle it in the
+      // appropriate event loop context
+      if (!EventLoopManagerSingleton::get()->deferCallback(
+              currentTimerRequest.callbackType,
+              NestedDataPtr<TimerHandle>(currentTimerRequest.timerHandle),
+              TimerPool::handleTimerExpiredCallback, this,
+              currentTimerRequest.eventLoop)) {
         LOGW("Failed to defer timer callback");
       }
 
-      rescheduleAndRemoveExpiredTimersLocked(currentTimerRequest);
+      rescheduleOrMarkTimerFiredLocked(currentTimerRequest);
     } else {
       if (currentTimerRequest.expirationTime.toRawNanoseconds() <
           kTimerAlreadyFiredExpiration) {
@@ -297,18 +303,16 @@ bool TimerPool::handleExpiredTimersAndScheduleNextLocked() {
   return handledExpiredTimer;
 }
 
-void TimerPool::rescheduleAndRemoveExpiredTimersLocked(
+void TimerPool::rescheduleOrMarkTimerFiredLocked(
     const TimerRequest &request) {
-  if (request.isOneShot && request.instanceId == kSystemInstanceId) {
-    popTimerRequestLocked();
-  } else {
-    TimerRequest copyRequest = request;
-    copyRequest.expirationTime =
-        request.isOneShot ? Nanoseconds(kTimerAlreadyFiredExpiration)
-                          : request.expirationTime + request.duration;
-    popTimerRequestLocked();
-    CHRE_ASSERT(insertTimerRequestLocked(copyRequest));
-  }
+  // One-shot timers are kept in the list but marked as "fired" so they don't
+  // re-trigger, and fully removed only when cancelled or invoked.
+  TimerRequest copyRequest = request;
+  copyRequest.expirationTime =
+      request.isOneShot ? Nanoseconds(kTimerAlreadyFiredExpiration)
+                        : request.expirationTime + request.duration;
+  popTimerRequestLocked();
+  CHRE_ASSERT(insertTimerRequestLocked(copyRequest));
 }
 
 bool TimerPool::hasNanoappTimers(uint16_t instanceId) {
@@ -361,10 +365,16 @@ void TimerPool::handleTimerExpiredCallback(uint16_t /* type */, void *data,
     }
   }
 
-  if (!EventLoopManagerSingleton::get()->getEventLoop().distributeEventSync(
-          CHRE_EVENT_TIMER, const_cast<void *>(currentTimerRequest.cookie),
-          currentTimerRequest.instanceId)) {
-    LOGW("Failed to deliver timer event");
+  if (currentTimerRequest.instanceId == kSystemInstanceId) {
+    currentTimerRequest.systemCallback(
+        static_cast<uint16_t>(currentTimerRequest.callbackType),
+        const_cast<void *>(currentTimerRequest.cookie), nullptr);
+  } else {
+    if (!currentTimerRequest.eventLoop->distributeEventSync(
+            CHRE_EVENT_TIMER, const_cast<void *>(currentTimerRequest.cookie),
+            currentTimerRequest.instanceId)) {
+      LOGW("Failed to deliver timer event");
+    }
   }
 }
 

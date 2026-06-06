@@ -23,9 +23,11 @@
 #include "chre/platform/assert.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/macros.h"
+#include "test_util.h"
 
 #include <stdint.h>
 
+using chre::CopyOnlyMemoryTrackingType;
 using chre::DynamicVector;
 
 namespace {
@@ -830,4 +832,18 @@ TEST(DynamicVector, AlignedAllocExceedsMaxAlignIsTrivial) {
                 0);
     }
   }
+}
+
+TEST(DynamicVector, SwapDoesNotLeakWithCopyOnly) {
+  CopyOnlyMemoryTrackingType::sActiveAllocations = 0;
+  {
+    chre::DynamicVector<CopyOnlyMemoryTrackingType> vec;
+    vec.push_back(CopyOnlyMemoryTrackingType());
+    vec.push_back(CopyOnlyMemoryTrackingType());
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 2);
+
+    vec.swap(0, 1);
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 2);
+  }
+  EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
 }

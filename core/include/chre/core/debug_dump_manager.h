@@ -18,15 +18,21 @@
 #define CHRE_CORE_DEBUG_DUMP_MANAGER_H_
 
 #include <cstdarg>
-#include <cstdbool>
 #include <cstdint>
 
+#include "chre/core/multi_threading_api_mutex.h"
 #include "chre/core/nanoapp.h"
+#include "chre/platform/atomic.h"
 #include "chre/platform/platform_debug_dump_manager.h"
 #include "chre/util/optional.h"
 #include "chre/util/system/debug_dump.h"
+#include "chre/util/thread_annotations.h"
 
 namespace chre {
+
+// An externally accessible debug dump string used for testing.
+inline constexpr char kEventLoopDebugDumpFormatString[] =
+    "\n--- Event Loop %" PRIu32 " Debug Dump ---\n";
 
 /**
  * A helper class that manages the CHRE framework and nanoapp debug dump
@@ -45,31 +51,52 @@ class DebugDumpManager : public PlatformDebugDumpManager {
   void appendNanoappLog(const Nanoapp &nanoapp, const char *formatStr,
                         va_list args);
 
+  /**
+   * Starts the full debug dump collection process.
+   *
+   * This function initiates the collection of debug dumps from the CHRE
+   * framework and then proceeds to collect debug dumps from each event loop
+   * and the nanoapps running on them.
+   *
+   * This function must be called from the main event loop.
+   */
+  void startFullDebugDumpCollection()
+      CHRE_REQUIRES(getMultiThreadingApiMutex());
+
+  /**
+   * Performs a debug dump for the nanoapps on this thread.
+   */
+  void handleNanoappDebugDump() CHRE_REQUIRES(getMultiThreadingApiMutex());
+
  private:
   //! Utility to hold the framework and nanoapp debug dumps.
   DebugDumpWrapper mDebugDump{kDebugDumpStrMaxSize};
 
-  //! Whether the DebugDumpManager is collecting nanoapp debug dumps.
-  bool mCollectingNanoappDebugDumps = false;
+  uint32_t mCurrentDebugDumpEventLoopIndex = 0;
+  bool mCollectingDebugDumps = false;
 
   //! Instance ID of the nanoapp that was last logging debug dumps in this
   //! session.
   Optional<uint32_t> mLastNanoappId;
 
   /**
+   * Append CHRE capabilities to the debug dump.
+   */
+  void appendCapabilities();
+
+  /**
    * Collect CHRE framework debug dumps.
+   *
+   * Should only be called from the main CHRE event loop.
    */
-  void collectFrameworkDebugDumps();
+  void collectFrameworkDebugDumps() CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   /**
-   * Send collected framework debug dumps to the host.
+   * Send collected debug dumps to the host.
+   *
+   * Can be called from any event loop.
    */
-  void sendFrameworkDebugDumps();
-
-  /**
-   * Send collected nanoapp debug dumps to the host.
-   */
-  void sendNanoappDebugDumps();
+  void sendDebugDumps();
 };
 
 }  // namespace chre

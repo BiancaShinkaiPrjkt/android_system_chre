@@ -26,6 +26,8 @@ import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
+import android.util.Log;
 
 import androidx.test.InstrumentationRegistry;
 
@@ -39,6 +41,7 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -54,6 +57,8 @@ public class ContextHubHostTestUtil {
             new String[]{"GtsGmscoreHostTestCases", "GtsLocationContextMultiDeviceTestCases"};
 
     public static String multiDeviceExternalNanoappPath = null;
+
+    private static final String TAG = "ContextHubHostTestUtil";
 
     /**
      * Returns the path to the directory containing the nanoapp binaries.
@@ -89,6 +94,7 @@ public class ContextHubHostTestUtil {
             Assert.assertTrue("None of the test nanoapps are available on the platform: " + path,
                     haveNanoApps);
         }
+        Log.i(TAG, "Using nanoapp binary from path: " + path);
         return path;
     }
 
@@ -178,6 +184,9 @@ public class ContextHubHostTestUtil {
      * @return true if the device is in the allowlist, false otherwise
      */
     public static boolean deviceInAllowlist() {
+        if (isChdts()) {
+            return true;
+        }
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_device_whitelist");
         Assert.assertTrue("Could not find device allowlist from dynamic config",
@@ -203,6 +212,9 @@ public class ContextHubHostTestUtil {
      * @return true if the device is in the denylist, false otherwise
      */
     public static boolean deviceInDenylist() {
+        if (isChdts()) {
+            return false;
+        }
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_device_blacklist");
         Assert.assertTrue("Could not find device denylist from dynamic config",
@@ -225,9 +237,39 @@ public class ContextHubHostTestUtil {
      * @return true if the device is in the aoc v2 device list.
      */
     private static boolean deviceInAocV2List() {
+        if (isChdts()) {
+            return false;
+        }
+
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v2_list");
         Assert.assertTrue("Could not find aoc v2 device list from dynamic config",
+                configValues != null);
+
+        String deviceName = Build.DEVICE;
+        for (String element : configValues) {
+            String[] delimited = element.split(",");
+            if (delimited.length != 0 && delimited[0].equals(deviceName)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Determines if the device under test should run the aoc v3 asset directory.
+     *
+     * @return true if the device is in the aoc v3 device list.
+     */
+    private static boolean deviceInAocV3List() {
+        if (isChdts()) {
+            return false;
+        }
+
+        DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
+        List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v3_list");
+        Assert.assertTrue("Could not find aoc v3 device list from dynamic config",
                 configValues != null);
 
         String deviceName = Build.DEVICE;
@@ -253,11 +295,26 @@ public class ContextHubHostTestUtil {
      * @return the path to the nanoapps
      */
     private static String getNanoAppBinaryPathFromPlatformId(long platformId) {
-        DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
-        List<String> configValues =
-                deviceDynamicConfig.getValues("chre_platform_id_nanoapp_dir_pairs");
-        Assert.assertTrue("Could not find nanoapp asset list from dynamic config",
-                configValues != null);
+        List<String> configValues;
+        if (isChdts()) {
+            configValues = Arrays.asList(
+                "476f6f676c000008,CHRE_on_AOCGoogle",
+                "554e495343000001,CHRE_on_ChsysGoogle",
+                "476f6f676c00000a,CHRE_on_SLPIGoogle",
+                "476f6f676c000010,CHRE_on_M33Google",
+                "476f6f676c001000,CHRE_on_QSHGoogle",
+                "476f6f676c001001,CHRE_on_QSHGooglev83",
+                "476f6f676c003000,CHRE_on_TinysysGoogle",
+                "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300",
+                "5869616f6d000000,CHRE_on_XringGoogle"
+            );
+        } else {
+            DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
+            configValues =
+                    deviceDynamicConfig.getValues("chre_platform_id_nanoapp_dir_pairs");
+            Assert.assertTrue("Could not find nanoapp asset list from dynamic config",
+                    configValues != null);
+        }
 
         String platformIdHexString = Long.toHexString(platformId);
         String path = null;
@@ -265,8 +322,12 @@ public class ContextHubHostTestUtil {
             String[] delimited = element.split(",");
             if (delimited.length == 2 && delimited[0].equals(platformIdHexString)) {
                 path = delimited[1];
-                if (path.equals("CHRE_on_AOCGoogle") && deviceInAocV2List()) {
-                    path = "CHRE_on_AOCv2Google";
+                if (path.equals("CHRE_on_AOCGoogle")) {
+                    if (deviceInAocV3List()) {
+                        path = "CHRE_on_AOCv3Google";
+                    } else if (deviceInAocV2List()) {
+                        path = "CHRE_on_AOCv2Google";
+                    }
                 }
                 break;
             }
@@ -290,6 +351,10 @@ public class ContextHubHostTestUtil {
      * @return the path to the nanoapps
      */
     private static String getNanoAppBinaryPathFromHubName(String contextHubName) {
+        if (isChdts()) {
+            return null;
+        }
+
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues =
                 deviceDynamicConfig.getValues("chre_hubname_nanoapp_dir_pairs");
@@ -363,5 +428,53 @@ public class ContextHubHostTestUtil {
                 manager).isNotNull();
         // Use a denylist on platforms that should not run CHQTS.
 
+    }
+
+    /**
+     * @return Returns true if the test is CHDTS.
+     */
+    private static boolean isChdts() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        return "com.android.chre.chdts.app".equals(context.getPackageName());
+    }
+
+    /**
+     * @return Returns the duration of stress test in seconds.
+     * If stressTestDurationSeconds <=0, the stress test will be disabled.
+     */
+    public static long getStressTestDurationSeconds() {
+        Bundle extras = InstrumentationRegistry.getArguments();
+        if (extras == null || TextUtils.isEmpty(extras.getString("stressTestDurationSeconds"))) {
+            return 0;
+        }
+        try {
+            long duration = Long.parseLong(extras.getString("stressTestDurationSeconds"));
+            return duration;
+        } catch (NumberFormatException e) {
+            Assert.fail("Failed to parse stressTestDurationSeconds: "
+                    + extras.getString("stressTestDurationSeconds"));
+            return 0;
+        }
+    }
+
+    /**
+     * Returns true if the test should bypass dynamic loading and run in static nanoapp mode.
+     */
+    public static boolean isStaticNanoappsMode() {
+        if (!isChdts()) {
+            Log.w(TAG, "Not running in CHDTS mode. Ignoring static_nanoapps flag.");
+            return false;
+        }
+        Bundle extras = InstrumentationRegistry.getArguments();
+        if (extras == null || !extras.containsKey("static_nanoapps")) {
+            return false;
+        }
+        String value = extras.getString("static_nanoapps");
+
+        if (TextUtils.isEmpty(value)) {
+            Log.w(TAG, "static_nanoapps flag supplied but empty");
+            return false;
+        }
+        return Boolean.parseBoolean(value);
     }
 }

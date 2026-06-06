@@ -19,6 +19,9 @@
 #include "chre/core/sensor_request_manager.h"
 
 #include "chre/core/event_loop_manager.h"
+#include "chre/core/multi_threading_api_mutex.h"
+#include "chre/platform/context.h"
+#include "chre/target_variant/config.h"
 #include "chre/util/macros.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre/util/system/debug_dump.h"
@@ -86,6 +89,12 @@ void sensorDataEventFree(uint16_t eventType, void *eventData) {
       .releaseSensorDataEvent(eventType, eventData);
 }
 
+void sensorOneShotDataEventFree(uint16_t eventType, void *eventData) {
+  EventLoopManagerSingleton::get()
+      ->getSensorRequestManager()
+      .releaseOneShotSensorDataEvent(eventType, eventData);
+}
+
 /**
  * Posts a CHRE_EVENT_SENSOR_SAMPLING_CHANGE event to the specified Nanoapp.
  *
@@ -102,7 +111,7 @@ void postSamplingStatusEvent(uint16_t instanceId, uint32_t sensorHandle,
     event->sensorHandle = sensorHandle;
     event->status = status;
 
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         CHRE_EVENT_SENSOR_SAMPLING_CHANGE, event, freeEventDataCallback,
         instanceId);
   }
@@ -125,6 +134,23 @@ void postSamplingStatus(uint32_t sensorHandle,
   }
 }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+/**
+ * @param instanceId The instance ID of the nanoapp.
+ * @return A non-null pointer to the nanoapp if it is found in any event loop.
+ */
+Nanoapp *getNanoappFromInstanceId(uint16_t instanceId) {
+  EventLoop *eventLoop =
+      EventLoopManagerSingleton::get()->getEventLoopByInstanceId(instanceId);
+  if (eventLoop == nullptr) {
+    LOGE("Failed to find event loop for instanceId %" PRIu16, instanceId);
+    return nullptr;
+  }
+
+  return eventLoop->findNanoappByInstanceId(instanceId);
+}
+#endif
+
 }  // namespace
 
 SensorRequestManager::~SensorRequestManager() {
@@ -140,6 +166,17 @@ void SensorRequestManager::init() {
   mPlatformSensorManager.init();
 
   mSensors = mPlatformSensorManager.getSensors();
+
+  // Reserve space for mPendingOneShotSensorEvents to reduce fragmentation.
+  size_t oneShotSensorCount = 0;
+  for (const auto &sensor : mSensors) {
+    if (sensor.isOneShot()) {
+      oneShotSensorCount++;
+    }
+  }
+  if (oneShotSensorCount > 0) {
+    mPendingOneShotSensorEvents.reserve(oneShotSensorCount);
+  }
 }
 
 bool SensorRequestManager::getSensorHandle(uint8_t sensorType,
@@ -162,16 +199,106 @@ bool SensorRequestManager::getSensorHandle(uint8_t sensorType,
   return sensorHandleIsValid;
 }
 
-bool SensorRequestManager::setSensorRequest(
-    Nanoapp *nanoapp, uint32_t sensorHandle,
-    const SensorRequest &sensorRequest) {
-  CHRE_ASSERT(nanoapp);
+void SensorRequestManager::onSensorRequestRemoveSuccess(Nanoapp *nanoapp,
+                                                        Sensor &sensor,
+                                                        uint32_t sensorHandle) {
+  cancelFlushRequests(sensorHandle, nanoapp->getInstanceId());
 
+  // Only unregister if nanoapp no longer has an outstanding request
+  // for a sensor + target group mask.
+  uint8_t sensorType = sensor.getSensorType();
+  uint16_t activeMask =
+      getActiveTargetGroupMask(nanoapp->getInstanceId(), sensorType);
+  uint16_t inactiveMask = sensor.getTargetGroupMask() & ~activeMask;
+  if (inactiveMask != 0) {
+    uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
+    nanoapp->unregisterForBroadcastEvent(eventType, inactiveMask);
+
+    uint16_t biasEventType;
+    if (sensor.getBiasEventType(&biasEventType)) {
+      // Per API requirements, turn off bias reporting when
+      // unsubscribing from the sensor.
+      nanoapp->unregisterForBroadcastEvent(biasEventType, inactiveMask);
+    }
+  }
+}
+
+void SensorRequestManager::onSensorRequestAddSuccess(
+    Nanoapp *nanoapp, Sensor &sensor, const SensorRequest &request) {
+  uint8_t sensorType = sensor.getSensorType();
+  uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
+  nanoapp->registerForBroadcastEvent(eventType, sensor.getTargetGroupMask());
+
+  if (request.getBiasUpdatesRequested()) {
+    uint16_t biasEventType;
+    if (sensor.getBiasEventType(&biasEventType)) {
+      nanoapp->registerForBroadcastEvent(biasEventType,
+                                         sensor.getTargetGroupMask());
+    }
+  }
+
+  // Deliver last valid event to new clients of on-change sensors
+  if (sensor.getLastEvent() != nullptr) {
+    EventLoopManagerSingleton::get()->postEventOrDie(
+        eventType, sensor.getLastEvent(), nullptr /* freeCallback */,
+        nanoapp->getInstanceId());
+  }
+}
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+void SensorRequestManager::dispatchNextSensorRequest(Sensor &sensor,
+                                                     uint32_t sensorHandle) {
+  while (sensor.hasPendingRequests() && !sensor.isRequestInFlight()) {
+    Sensor::SensorRequestWithCookie requestWithCookie =
+        sensor.getNextPendingRequest();
+    const SensorRequest &request = requestWithCookie.request;
+
+    Nanoapp *nanoapp = getNanoappFromInstanceId(request.getInstanceId());
+    uint16_t nanoappInstanceId = request.getInstanceId();
+    const void *cookie = requestWithCookie.cookie;
+    if (nanoapp == nullptr) {
+      LOGE("Failed to find nanoapp with instanceId 0x%" PRIx16,
+           request.getInstanceId());
+    } else {
+      bool success = setSensorRequest(nanoapp, sensorHandle, request,
+                                      /* isAsyncRequest= */ true);
+      if (!sensor.isRequestInFlight()) {
+        if (success) {
+          // This means that our request was no-op. Send the configure complete
+          // event to the nanoapp immediately.
+          postConfigureCompleteEvent(sensorHandle, CHRE_ERROR_NONE, cookie,
+                                     nanoappInstanceId,
+                                     sensor.getTargetGroupMask());
+        } else {
+          postConfigureCompleteEvent(sensorHandle, CHRE_ERROR, cookie,
+                                     nanoappInstanceId,
+                                     sensor.getTargetGroupMask());
+        }
+      } else {
+        setConfigureTimeoutTimer(sensorHandle);
+      }
+    }
+    if (!sensor.isRequestInFlight()) {
+      sensor.popNextPendingRequest();
+    }
+  }
+}
+#endif
+
+bool SensorRequestManager::setSensorRequest(Nanoapp *nanoapp,
+                                            uint32_t sensorHandle,
+                                            const SensorRequest &sensorRequest,
+                                            bool isAsyncRequest) {
+  CHRE_ASSERT(nanoapp);
   bool success = false;
   bool requestChanged = false;
 
   if (sensorHandle >= mSensors.size()) {
     LOG_INVALID_HANDLE(sensorHandle);
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  } else if (mSensors[sensorHandle].isRequestInFlight()) {
+    LOGE("Sensor has a pending async config request");
+#endif
   } else {
     Sensor &sensor = mSensors[sensorHandle];
     if (isSensorRequestValid(sensor, sensorRequest)) {
@@ -184,8 +311,6 @@ bool SensorRequestManager::setSensorRequest(
       }
 
       size_t requestIndex;
-      uint8_t sensorType = sensor.getSensorType();
-      uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
       bool nanoappHasRequest =
           sensor.getRequestMultiplexer().findRequest(nanoapp->getInstanceId(),
                                                      &requestIndex) != nullptr;
@@ -196,26 +321,10 @@ bool SensorRequestManager::setSensorRequest(
           // request. The existing request is removed from the multiplexer. The
           // nanoapp is unregistered from events of this type if this request
           // was successful.
-          success = removeRequest(sensor, requestIndex, &requestChanged);
-          if (success) {
-            cancelFlushRequests(sensorHandle, nanoapp->getInstanceId());
-
-            // Only unregister if nanoapp no longer has an outstanding request
-            // for a sensor + target group mask.
-            uint16_t activeMask =
-                getActiveTargetGroupMask(nanoapp->getInstanceId(), sensorType);
-            uint16_t inactiveMask = sensor.getTargetGroupMask() & ~activeMask;
-            if (inactiveMask != 0) {
-              nanoapp->unregisterForBroadcastEvent(eventType, inactiveMask);
-
-              uint16_t biasEventType;
-              if (sensor.getBiasEventType(&biasEventType)) {
-                // Per API requirements, turn off bias reporting when
-                // unsubscribing from the sensor.
-                nanoapp->unregisterForBroadcastEvent(biasEventType,
-                                                     inactiveMask);
-              }
-            }
+          success = removeRequest(sensor, requestIndex, &requestChanged,
+                                  isAsyncRequest);
+          if (success && (!isAsyncRequest || !requestChanged)) {
+            onSensorRequestRemoveSuccess(nanoapp, sensor, sensorHandle);
           }
         } else {
           // The sensor is being configured to Off, but is already Off (there is
@@ -235,22 +344,9 @@ bool SensorRequestManager::setSensorRequest(
           request.setBiasUpdatesRequested(true);
         }
 
-        success = addRequest(sensor, request, &requestChanged);
-        if (success) {
-          nanoapp->registerForBroadcastEvent(eventType,
-                                             sensor.getTargetGroupMask());
-
-          if (request.getBiasUpdatesRequested()) {
-            nanoapp->registerForBroadcastEvent(biasEventType,
-                                               sensor.getTargetGroupMask());
-          }
-
-          // Deliver last valid event to new clients of on-change sensors
-          if (sensor.getLastEvent() != nullptr) {
-            EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
-                eventType, sensor.getLastEvent(), nullptr /* freeCallback */,
-                nanoapp->getInstanceId());
-          }
+        success = addRequest(sensor, request, &requestChanged, isAsyncRequest);
+        if (success && (!isAsyncRequest || !requestChanged)) {
+          onSensorRequestAddSuccess(nanoapp, sensor, request);
         }
       } else {
         // Ensure bias events stay requested if they were previously enabled.
@@ -261,7 +357,8 @@ bool SensorRequestManager::setSensorRequest(
         }
         // The request changes the mode to the enabled state and there was an
         // existing request. The existing request is updated.
-        success = updateRequest(sensor, requestIndex, request, &requestChanged);
+        success = updateRequest(sensor, requestIndex, request, &requestChanged,
+                                isAsyncRequest);
       }
 
       // TODO: Allow translating the sensor request
@@ -302,18 +399,6 @@ bool SensorRequestManager::removeAllRequests(uint32_t sensorHandle) {
     LOG_INVALID_HANDLE(sensorHandle);
   } else {
     Sensor &sensor = mSensors[sensorHandle];
-    uint8_t sensorType = sensor.getSensorType();
-    uint16_t eventType = getSampleEventTypeForSensorType(sensorType);
-    for (const SensorRequest &request : sensor.getRequests()) {
-      Nanoapp *nanoapp = EventLoopManagerSingleton::get()
-                             ->getEventLoop()
-                             .findNanoappByInstanceId(request.getInstanceId());
-      if (nanoapp != nullptr) {
-        nanoapp->unregisterForBroadcastEvent(eventType,
-                                             sensor.getTargetGroupMask());
-      }
-    }
-
     cancelFlushRequests(sensorHandle);
     success = removeAllRequests(sensor);
   }
@@ -364,6 +449,7 @@ bool SensorRequestManager::configureBiasEvents(Nanoapp *nanoapp,
   } else if (mSensors[sensorHandle].getBiasEventType(&eventType)) {
     Sensor &sensor = mSensors[sensorHandle];
     size_t requestIndex;
+
     bool nanoappHasRequest =
         sensor.getRequestMultiplexer().findRequest(nanoapp->getInstanceId(),
                                                    &requestIndex) != nullptr;
@@ -381,8 +467,8 @@ bool SensorRequestManager::configureBiasEvents(Nanoapp *nanoapp,
           sensor.getRequestMultiplexer().getRequests()[requestIndex];
       previousRequest.setBiasUpdatesRequested(enable);
       bool requestChanged;
-      success =
-          updateRequest(sensor, requestIndex, previousRequest, &requestChanged);
+      success = updateRequest(sensor, requestIndex, previousRequest,
+                              &requestChanged, /* isAsyncRequest= */ false);
       if (success) {
         if (enable) {
           nanoapp->registerForBroadcastEvent(eventType,
@@ -438,16 +524,30 @@ bool SensorRequestManager::flushAsync(Nanoapp *nanoapp, uint32_t sensorHandle,
   return success;
 }
 
-void SensorRequestManager::releaseSensorDataEvent(uint16_t eventType,
+void SensorRequestManager::releaseSensorDataEvent(uint16_t /* eventType */,
                                                   void *eventData) {
-  // Remove all requests if it's a one-shot sensor and only after data has been
-  // delivered to all clients.
   mPlatformSensorManager.releaseSensorDataEvent(eventData);
-  uint8_t sensorType = getSensorTypeForSampleEventType(eventType);
-  uint32_t sensorHandle;
-  if (getDefaultSensorHandle(sensorType, &sensorHandle) &&
-      mSensors[sensorHandle].isOneShot()) {
-    removeAllRequests(sensorHandle);
+}
+
+void SensorRequestManager::releaseOneShotSensorDataEvent(uint16_t eventType,
+                                                         void *eventData) {
+  // Release the one-shot sensor data event when it has been delivered to
+  // all clients.
+  for (size_t i = 0; i < mPendingOneShotSensorEvents.size(); i++) {
+    auto &eventRef = mPendingOneShotSensorEvents[i];
+    if (eventRef.eventData == eventData) {
+      EventLoop *eventLoop = getCurrentEventLoop();
+      CHRE_ASSERT(eventLoop != nullptr);
+      const Event *event = eventLoop->getCurrentFreeingEvent();
+      CHRE_ASSERT(event != nullptr);
+      eventLoop->unregisterEventForNanoapp(event->targetInstanceId, eventType,
+                                           event->targetAppGroupMask);
+      if (eventRef.refCount-- == 1) {
+        mPlatformSensorManager.releaseSensorDataEvent(eventData);
+        mPendingOneShotSensorEvents.erase(i);
+        break;
+      }
+    }
   }
 }
 
@@ -478,6 +578,184 @@ void SensorRequestManager::handleFlushCompleteEvent(uint32_t sensorHandle,
   }
 }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+bool SensorRequestManager::handleSensorBiasConfiguration(
+    Sensor &sensor, const SensorRequest &newMaxRequest,
+    const SensorRequest &oldMaxRequest) {
+  bool success = true;
+  bool biasChanged = (newMaxRequest.getBiasUpdatesRequested() !=
+                      oldMaxRequest.getBiasUpdatesRequested());
+  if (biasChanged) {
+    uint64_t latency = newMaxRequest.getMode() != SensorMode::Off
+                           ? newMaxRequest.getLatency().toRawNanoseconds()
+                           : 0;
+    if (!mPlatformSensorManager.configureBiasEvents(
+            sensor, newMaxRequest.getBiasUpdatesRequested(), latency)) {
+      LOGE("Failed to configure platform sensor bias");
+      success = false;
+    }
+  }
+  return success;
+}
+
+void SensorRequestManager::handleSensorConfigureFailure(
+    Sensor &sensor, const Sensor::SensorRequestWithCookie *inFlightReq,
+    bool initialConfigureSuccess) {
+  uint16_t nanoappInstanceId = inFlightReq->request.getInstanceId();
+  auto action = inFlightReq->action;
+  size_t requestIndex;
+  bool hasRequest = sensor.getRequestMultiplexer().findRequest(
+                        nanoappInstanceId, &requestIndex) != nullptr;
+
+  if (hasRequest) {
+    bool requestChanged = false;
+    if (action == SensorRequestAction::Add) {
+      sensor.getRequestMultiplexer().removeRequest(requestIndex,
+                                                   &requestChanged);
+    } else if (action == SensorRequestAction::Update &&
+               inFlightReq->prevNanoappRequest.has_value()) {
+      sensor.getRequestMultiplexer().updateRequest(
+          requestIndex, inFlightReq->prevNanoappRequest.value(),
+          &requestChanged);
+    }
+
+    // We only need to revert the platform sensor data configuration if the
+    // initial platform configuration succeeded (which can happen if we are
+    // rolling back due to a subsequent failure, such as bias configuration
+    // failure).
+    if (initialConfigureSuccess && requestChanged) {
+      // Revert platform data configuration because bias configuration failed
+      if (!mPlatformSensorManager.configureSensor(sensor,
+                                                  sensor.getMaximalRequest())) {
+        LOGE("Failed to revert platform sensor data request");
+        // If we failed to roll back to the previous state, the system could be
+        // in a broken state (for example, a sensor disablement failed, leading
+        // to power issues), so we assert here to catch unexpected bugs.
+        CHRE_ASSERT(false);
+      }
+    }
+  }
+}
+
+void SensorRequestManager::handleSensorConfigureSuccess(
+    Sensor &sensor, uint32_t sensorHandle,
+    const Sensor::SensorRequestWithCookie *inFlightReq) {
+  uint16_t nanoappInstanceId = inFlightReq->request.getInstanceId();
+  auto action = inFlightReq->action;
+  const SensorRequest &newMaxRequest = sensor.getMaximalRequest();
+
+  Nanoapp *nanoapp = getNanoappFromInstanceId(nanoappInstanceId);
+  if (nanoapp != nullptr) {
+    if (action == SensorRequestAction::Add) {
+      onSensorRequestAddSuccess(nanoapp, sensor, inFlightReq->request);
+    } else if (action == SensorRequestAction::Remove) {
+      onSensorRequestRemoveSuccess(nanoapp, sensor, sensorHandle);
+    }
+
+    // Clear sensor-wide cached events ONLY if the entire sensor is now
+    // disabled
+    if (newMaxRequest.getMode() == SensorMode::Off) {
+      sensor.clearLastEvent();
+    }
+  } else {
+    size_t requestIndex;
+    bool hasRequest = sensor.getRequestMultiplexer().findRequest(
+                          nanoappInstanceId, &requestIndex) != nullptr;
+    if (action == SensorRequestAction::Add && hasRequest) {
+      // Clean up orphaned request if the nanoapp was destroyed while the add
+      // was in-flight
+      bool ignored;
+      sensor.getRequestMultiplexer().removeRequest(requestIndex, &ignored);
+    }
+  }
+}
+
+void SensorRequestManager::handleSensorConfigureAsyncEventSync(
+    uint32_t sensorHandle, uint8_t errorCode) {
+  if (sensorHandle >= mSensors.size()) {
+    LOG_INVALID_HANDLE(sensorHandle);
+    return;
+  }
+
+  Sensor &sensor = mSensors[sensorHandle];
+  const auto *inFlightReq = sensor.getInFlightRequest();
+
+  if (inFlightReq == nullptr) {
+    LOGE("No pending async configure request for sensor handle %" PRIu32,
+         sensorHandle);
+  } else {
+    sensor.cancelPendingConfigureRequestTimer();
+    uint16_t nanoappInstanceId = inFlightReq->request.getInstanceId();
+    const SensorRequest &oldMaxRequest =
+        inFlightReq->prevSensorMaximalRequest.value();
+    const SensorRequest &newMaxRequest = sensor.getMaximalRequest();
+    const void *cookie = inFlightReq->cookie;
+
+    bool initialConfigureSuccess = (errorCode == CHRE_ERROR_NONE);
+    bool overallSuccess = initialConfigureSuccess;
+
+    if (initialConfigureSuccess) {
+      if (!handleSensorBiasConfiguration(sensor, newMaxRequest,
+                                         oldMaxRequest)) {
+        overallSuccess = false;
+        errorCode = CHRE_ERROR;
+      }
+    }
+
+    if (!overallSuccess) {
+      handleSensorConfigureFailure(sensor, inFlightReq,
+                                   initialConfigureSuccess);
+    } else {
+      handleSensorConfigureSuccess(sensor, sensorHandle, inFlightReq);
+    }
+
+    postConfigureCompleteEvent(sensorHandle, errorCode, cookie,
+                               nanoappInstanceId, sensor.getTargetGroupMask());
+    sensor.popNextPendingRequest();
+  }
+
+  dispatchNextSensorRequest(sensor, sensorHandle);
+}
+
+void SensorRequestManager::setConfigureTimeoutTimer(uint32_t sensorHandle) {
+  if (sensorHandle < mSensors.size()) {
+    Sensor &sensor = mSensors[sensorHandle];
+    auto callback = [](uint16_t /*type*/, void *data, void * /*extraData*/) {
+      LOGE("Configure request timed out");
+      NestedDataPtr<uint32_t> cbSensorHandle(data);
+      EventLoopManagerSingleton::get()
+          ->getSensorRequestManager()
+          .handleSensorConfigureAsyncEventSync(cbSensorHandle,
+                                               CHRE_ERROR_TIMEOUT);
+    };
+
+    sensor.setConfigureRequestTimerHandle(
+        EventLoopManagerSingleton::get()->setDelayedCallback(
+            SystemCallbackType::SensorConfigureTimeout,
+            NestedDataPtr<uint32_t>(sensorHandle), callback,
+            Nanoseconds(CHRE_SENSOR_CONFIGURE_COMPLETE_TIMEOUT_NS)));
+  }
+}
+
+void SensorRequestManager::handleSensorConfigureAsyncEvent(
+    uint32_t sensorHandle, uint32_t configureRequestId, uint8_t errorCode) {
+  UNUSED_VAR(configureRequestId);
+
+  auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
+    uint32_t cbSensorHandle = NestedDataPtr<uint32_t>(data);
+    uint8_t cbErrorCode = NestedDataPtr<uint8_t>(extraData);
+    EventLoopManagerSingleton::get()
+        ->getSensorRequestManager()
+        .handleSensorConfigureAsyncEventSync(cbSensorHandle, cbErrorCode);
+  };
+
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::SensorConfigureComplete,
+      NestedDataPtr<uint32_t>(sensorHandle), callback,
+      NestedDataPtr<uint8_t>(errorCode));
+}
+#endif
+
 void SensorRequestManager::handleSensorDataEvent(uint32_t sensorHandle,
                                                  void *event) {
   if (sensorHandle >= mSensors.size()) {
@@ -489,19 +767,33 @@ void SensorRequestManager::handleSensorDataEvent(uint32_t sensorHandle,
       updateLastEvent(event);
     }
 
+    sensor.setLastSampleTimestamp(
+        SystemTime::getMonotonicTime().toRawNanoseconds());
+
     uint16_t eventType =
         getSampleEventTypeForSensorType(sensor.getSensorType());
 
     // Only allow dropping continuous sensor events since losing one-shot or
     // on-change events could result in nanoapps stuck in a bad state.
     if (sensor.isContinuous()) {
-      EventLoopManagerSingleton::get()
-          ->getEventLoop()
-          .postLowPriorityEventOrFree(eventType, event, sensorDataEventFree,
-                                      kSystemInstanceId, kBroadcastInstanceId,
-                                      sensor.getTargetGroupMask());
+      EventLoopManagerSingleton::get()->postLowPriorityEventOrFree(
+          eventType, event, sensorDataEventFree, kSystemInstanceId,
+          kBroadcastInstanceId, sensor.getTargetGroupMask());
+    } else if (sensor.isOneShot()) {
+      auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
+        uint32_t sensorHandle = NestedDataPtr<uint32_t>(data);
+        EventLoopManagerSingleton::get()
+            ->getSensorRequestManager()
+            .handleOneShotSensorEventSync(sensorHandle, extraData);
+      };
+
+      if (!EventLoopManagerSingleton::get()->deferCallback(
+              SystemCallbackType::SensorOneShotEvent,
+              NestedDataPtr<uint32_t>(sensorHandle), callback, event)) {
+        mPlatformSensorManager.releaseSensorDataEvent(event);
+      }
     } else {
-      EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+      EventLoopManagerSingleton::get()->postEventOrDie(
           eventType, event, sensorDataEventFree, kBroadcastInstanceId,
           sensor.getTargetGroupMask());
     }
@@ -542,9 +834,11 @@ void SensorRequestManager::handleSamplingStatusUpdate(
 
     // Schedule a deferred callback to handle sensor status change in the main
     // thread.
-    EventLoopManagerSingleton::get()->deferCallback(
-        SystemCallbackType::SensorStatusUpdate,
-        NestedDataPtr<uint32_t>(sensorHandle), callback, status);
+    if (!EventLoopManagerSingleton::get()->deferCallback(
+            SystemCallbackType::SensorStatusUpdate,
+            NestedDataPtr<uint32_t>(sensorHandle), callback, status)) {
+      releaseSamplingStatusUpdate(status);
+    }
   }
 }
 
@@ -569,7 +863,7 @@ void SensorRequestManager::handleBiasEvent(uint32_t sensorHandle,
             .releaseBiasData(data);
       };
 
-      EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+      EventLoopManagerSingleton::get()->postEventOrDie(
           eventType, biasData, freeCallback, kBroadcastInstanceId,
           sensor->getTargetGroupMask());
     }
@@ -581,8 +875,8 @@ void SensorRequestManager::logCurrentSensorStateToBuffer(
   debugDump.print("\nSensors:\n");
   for (uint8_t i = 0; i < mSensors.size(); i++) {
     for (const auto &request : mSensors[i].getRequests()) {
-      debugDump.print(" %s: instanceId=%" PRIu16 " mode=%s intervalNs=%" PRIu64
-                      " latencyNs=%" PRIu64 "\n",
+      debugDump.print(" %s: instanceId=0x%" PRIx16
+                      " mode=%s intervalNs=%" PRIu64 " latencyNs=%" PRIu64 "\n",
                       mSensors[i].getSensorTypeName(), request.getInstanceId(),
                       getSensorModeName(request.getMode()),
                       request.getInterval().toRawNanoseconds(),
@@ -601,8 +895,8 @@ void SensorRequestManager::logSensorRequestLogsToBuffer(
        i--) {
     const auto &log = mSensorRequestLogs[static_cast<size_t>(i)];
     const Sensor &sensor = mSensors[log.sensorHandle];
-    debugDump.print("  ts=%" PRIu64 " instanceId=%" PRIu16
-                    " type=%s idx=%" PRIu8 " mask=%" PRIx16 " mode=%s",
+    debugDump.print("  ts=%" PRIu64 " instanceId=0x%" PRIx16
+                    " type=%s idx=%" PRIu8 " mask=0x%" PRIx16 " mode=%s",
                     log.timestamp.toRawNanoseconds(), log.instanceId,
                     sensor.getSensorTypeName(), sensor.getSensorIndex(),
                     sensor.getTargetGroupMask(), getSensorModeName(log.mode));
@@ -627,7 +921,7 @@ void SensorRequestManager::logSensorSamplingStatusLogsToBuffer(
        i >= 0; i--) {
     const auto &log = mSensorSamplingUpdateLogs[static_cast<size_t>(i)];
     const Sensor &sensor = mSensors[log.sensorHandle];
-    debugDump.print("  ts=%" PRIu64 " type=%s idx=%" PRIu8 " mask=%" PRIx16
+    debugDump.print("  ts=%" PRIu64 " type=%s idx=%" PRIu8 " mask=0x%" PRIx16
                     " enable=%s intervalNs=%" PRIu64 " latencyNs=%" PRIu64,
                     log.timestamp.toRawNanoseconds(),
                     sensor.getSensorTypeName(), sensor.getSensorIndex(),
@@ -639,10 +933,43 @@ void SensorRequestManager::logSensorSamplingStatusLogsToBuffer(
   debugDump.print("\n");
 }
 
+void SensorRequestManager::logSensorLastSampleTimestampsToBuffer(
+    DebugDumpWrapper &debugDump) const {
+  debugDump.print(" Last Sample Received Timestamps:\n");
+  for (const auto &sensor : mSensors) {
+    uint64_t lastTimestamp = sensor.getLastSampleTimestamp();
+    if (lastTimestamp != 0) {
+      debugDump.print("  Sensor Type %s, idx=%" PRIu8 ", mask=0x%" PRIx16
+                      " ts=%" PRIu64 " ns\n",
+                      sensor.getSensorTypeName(), sensor.getSensorIndex(),
+                      sensor.getTargetGroupMask(), lastTimestamp);
+    }
+  }
+  debugDump.print("\n");
+}
+
+void SensorRequestManager::logSensorCurrentSamplingConfigToBuffer(
+    DebugDumpWrapper &debugDump) const {
+  debugDump.print(" Current Sensor Sampling Config:\n");
+  for (const auto &sensor : mSensors) {
+    const SensorRequest &request = sensor.getMaximalRequest();
+    bool enabled = (request.getMode() != SensorMode::Off);
+    debugDump.print("  Sensor Type %s, idx=%" PRIu8 ", mask=0x%" PRIx16
+                    ": en=%d, int=%" PRIu64 " ns, lat=%" PRIu64 " ns\n",
+                    sensor.getSensorTypeName(), sensor.getSensorIndex(),
+                    sensor.getTargetGroupMask(), enabled,
+                    request.getInterval().toRawNanoseconds(),
+                    request.getLatency().toRawNanoseconds());
+  }
+  debugDump.print("\n");
+}
+
 void SensorRequestManager::logStateToBuffer(DebugDumpWrapper &debugDump) const {
   logCurrentSensorStateToBuffer(debugDump);
   logSensorRequestLogsToBuffer(debugDump);
+  logSensorCurrentSamplingConfigToBuffer(debugDump);
   logSensorSamplingStatusLogsToBuffer(debugDump);
+  logSensorLastSampleTimestampsToBuffer(debugDump);
 }
 
 uint32_t SensorRequestManager::disableAllSubscriptions(Nanoapp *nanoapp) {
@@ -665,6 +992,73 @@ uint32_t SensorRequestManager::disableAllSubscriptions(Nanoapp *nanoapp) {
   return numDisabledSubscriptions;
 }
 
+uint32_t SensorRequestManager::getCapabilities() {
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  return mPlatformSensorManager.getCapabilities();
+#else
+  return mPlatformSensorManager.getCapabilities() &
+         ~CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC;
+#endif
+}
+
+bool SensorRequestManager::configureSensorAsync(
+    Nanoapp *nanoapp, uint32_t sensorHandle, enum chreSensorConfigureMode mode,
+    uint64_t interval, uint64_t latency, const void *cookie) {
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  bool success = false;
+  if (sensorHandle >= mSensors.size()) {
+    LOG_INVALID_HANDLE(sensorHandle);
+    return false;
+  }
+  Sensor &sensor = mSensors[sensorHandle];
+  uint16_t nanoappInstanceId = nanoapp->getInstanceId();
+
+  SensorRequest request(nanoappInstanceId, getSensorModeFromEnum(mode),
+                        Nanoseconds(interval), Nanoseconds(latency));
+  // If the platform does not support async calls, try the sync API but provide
+  // an async result to the nanoapp to make it look async.
+  if ((getCapabilities() & CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC) == 0) {
+    success = setSensorRequest(nanoapp, sensorHandle, request,
+                               /* isAsyncRequest= */ false);
+    if (success) {
+      postConfigureCompleteEvent(sensorHandle, CHRE_ERROR_NONE, cookie,
+                                 nanoappInstanceId,
+                                 sensor.getTargetGroupMask());
+    }
+  } else {
+    success = sensor.addSensorRequest(request, cookie);
+    if (!success) {
+      LOG_OOM();
+    } else if (!sensor.isRequestInFlight()) {
+      success = setSensorRequest(nanoapp, sensorHandle, request,
+                                 /* isAsyncRequest= */ true);
+      if (success) {
+        if (!sensor.isRequestInFlight()) {
+          // This means that our request was no-op. Send the configure complete
+          // event to the nanoapp immediately.
+          sensor.popNextPendingRequest();
+          postConfigureCompleteEvent(sensorHandle, CHRE_ERROR_NONE, cookie,
+                                     nanoappInstanceId,
+                                     sensor.getTargetGroupMask());
+        } else {
+          setConfigureTimeoutTimer(sensorHandle);
+        }
+      }
+    }
+  }
+
+  return success;
+#else
+  UNUSED_VAR(nanoapp);
+  UNUSED_VAR(sensorHandle);
+  UNUSED_VAR(mode);
+  UNUSED_VAR(interval);
+  UNUSED_VAR(latency);
+  UNUSED_VAR(cookie);
+  return false;
+#endif
+}
+
 void SensorRequestManager::postFlushCompleteEvent(uint32_t sensorHandle,
                                                   uint8_t errorCode,
                                                   const FlushRequest &request) {
@@ -677,7 +1071,7 @@ void SensorRequestManager::postFlushCompleteEvent(uint32_t sensorHandle,
     event->cookie = request.cookie;
     memset(event->reserved, 0, sizeof(event->reserved));
 
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         CHRE_EVENT_SENSOR_FLUSH_COMPLETE, event, freeEventDataCallback,
         request.nanoappInstanceId);
   }
@@ -730,6 +1124,39 @@ void SensorRequestManager::handleFlushCompleteEventSync(uint8_t errorCode,
   }
 }
 
+void SensorRequestManager::handleOneShotSensorEventSync(uint32_t sensorHandle,
+                                                        void *event) {
+  if (sensorHandle >= mSensors.size()) {
+    LOG_INVALID_HANDLE(sensorHandle);
+  } else {
+    Sensor &sensor = mSensors[sensorHandle];
+    uint16_t eventType =
+        getSampleEventTypeForSensorType(sensor.getSensorType());
+    const DynamicVector<SensorRequest> &requests = getRequests(sensorHandle);
+    if (requests.empty()) {
+      // If there are no requests, the event will not be posted and the free
+      // callback will not be called, so release the event immediately.
+      LOGW("Received one-shot sensor event for sensorHandle %" PRIu32
+           " but no nanoapp is subscribed",
+           sensorHandle);
+      mPlatformSensorManager.releaseSensorDataEvent(event);
+    } else {
+      bool success = mPendingOneShotSensorEvents.emplace_back(
+          event, static_cast<uint32_t>(requests.size()));
+      if (!success) {
+        FATAL_ERROR("Failed to allocate memory for one-shot refcounted event");
+      } else {
+        for (const auto &req : requests) {
+          EventLoopManagerSingleton::get()->postEventOrDie(
+              eventType, event, sensorOneShotDataEventFree, req.getInstanceId(),
+              sensor.getTargetGroupMask());
+        }
+        removeAllRequests(sensorHandle);
+      }
+    }
+  }
+}
+
 void SensorRequestManager::cancelFlushRequests(uint32_t sensorHandle,
                                                uint32_t nanoappInstanceId) {
   bool removeAll = (nanoappInstanceId == kSystemInstanceId);
@@ -759,19 +1186,22 @@ void SensorRequestManager::addSensorRequestLog(
 
 bool SensorRequestManager::addRequest(Sensor &sensor,
                                       const SensorRequest &request,
-                                      bool *requestChanged) {
+                                      bool *requestChanged,
+                                      bool isAsyncRequest) {
   CHRE_ASSERT(requestChanged != nullptr);
 
   size_t addIndex;
   bool success = true;
   SensorRequestMultiplexer &multiplexer = sensor.getRequestMultiplexer();
   SensorRequest prevRequest = sensor.getMaximalRequest();
+
   if (!multiplexer.addRequest(request, &addIndex, requestChanged)) {
     *requestChanged = false;
     success = false;
     LOG_OOM();
   } else if (*requestChanged) {
-    success = configurePlatformSensor(sensor, prevRequest);
+    success = configurePlatformSensor(sensor, prevRequest, isAsyncRequest,
+                                      SensorRequestAction::Add);
     if (!success) {
       // Remove the newly added request since the platform failed to handle
       // it. The sensor is expected to maintain the existing request so there is
@@ -790,7 +1220,8 @@ bool SensorRequestManager::addRequest(Sensor &sensor,
 
 bool SensorRequestManager::updateRequest(Sensor &sensor, size_t updateIndex,
                                          const SensorRequest &request,
-                                         bool *requestChanged) {
+                                         bool *requestChanged,
+                                         bool isAsyncRequest) {
   CHRE_ASSERT(requestChanged != nullptr);
 
   bool success = true;
@@ -800,7 +1231,9 @@ bool SensorRequestManager::updateRequest(Sensor &sensor, size_t updateIndex,
 
   multiplexer.updateRequest(updateIndex, request, requestChanged);
   if (*requestChanged) {
-    success = configurePlatformSensor(sensor, prevMaxRequest);
+    success =
+        configurePlatformSensor(sensor, prevMaxRequest, isAsyncRequest,
+                                SensorRequestAction::Update, previousRequest);
     if (!success) {
       // Roll back the request since sending it to the sensor failed. The
       // request will roll back to the previous maximal. The sensor is
@@ -818,14 +1251,16 @@ bool SensorRequestManager::updateRequest(Sensor &sensor, size_t updateIndex,
 }
 
 bool SensorRequestManager::removeRequest(Sensor &sensor, size_t removeIndex,
-                                         bool *requestChanged) {
+                                         bool *requestChanged,
+                                         bool isAsyncRequest) {
   CHRE_ASSERT(requestChanged != nullptr);
 
   bool success = true;
   const SensorRequest prevRequest = sensor.getMaximalRequest();
   sensor.getRequestMultiplexer().removeRequest(removeIndex, requestChanged);
   if (*requestChanged) {
-    success = configurePlatformSensor(sensor, prevRequest);
+    success = configurePlatformSensor(sensor, prevRequest, isAsyncRequest,
+                                      SensorRequestAction::Remove);
     if (!success) {
       LOGE("SensorRequestManager failed to remove a request");
 
@@ -850,7 +1285,13 @@ bool SensorRequestManager::removeAllRequests(Sensor &sensor) {
 
   bool success = true;
   if (requestChanged) {
-    success = configurePlatformSensor(sensor, prevRequest);
+    // This API is used to remove requests e.g. during shutdown or when handling
+    // one-shot sensor events. For one-shot sensor events, we don't expect
+    // disabling the sensor to take long (since it should already be disabled at
+    // the platform level), and therefore use the synchronous version of the
+    // APIs.
+    success = configurePlatformSensor(sensor, prevRequest,
+                                      /* isAsyncRequest= */ false);
 
     if (!success) {
       LOGE("SensorRequestManager failed to remove all requests");
@@ -875,7 +1316,7 @@ uint8_t SensorRequestManager::makeFlushRequest(FlushRequest &request) {
     Nanoseconds now = SystemTime::getMonotonicTime();
     Nanoseconds deadline = request.deadlineTimestamp;
     if (now >= deadline) {
-      LOGE("Flush sensor %s failed for nanoapp ID %" PRIu16
+      LOGE("Flush sensor %s failed for nanoapp ID 0x%" PRIx16
            ": deadline exceeded",
            sensor.getSensorName(), request.nanoappInstanceId);
       errorCode = CHRE_ERROR_TIMEOUT;
@@ -930,7 +1371,9 @@ bool SensorRequestManager::doMakeFlushRequest(Sensor &sensor) {
 }
 
 bool SensorRequestManager::configurePlatformSensor(
-    Sensor &sensor, const SensorRequest &prevSensorRequest) {
+    Sensor &sensor, const SensorRequest &prevSensorRequest, bool isAsyncRequest,
+    SensorRequestAction action,
+    const Optional<SensorRequest> &prevNanoappRequest) {
   bool success = false;
   const SensorRequest &request = sensor.getMaximalRequest();
 
@@ -948,26 +1391,82 @@ bool SensorRequestManager::configurePlatformSensor(
 
   // Per platform API requirements, an active sensor subscription must exist
   // before any bias configuration can be done.
-  if (!onlyBiasChanged &&
-      !mPlatformSensorManager.configureSensor(sensor, request)) {
-    LOGE("Failed to make platform sensor data request");
-  } else if (biasChanged &&
-             !mPlatformSensorManager.configureBiasEvents(
-                 sensor, request.getBiasUpdatesRequested(), currentLatency)) {
-    LOGE("Failed to make platform sensor bias request");
-    if (!onlyBiasChanged) {
-      mPlatformSensorManager.configureSensor(sensor, prevSensorRequest);
+  if (!onlyBiasChanged) {
+    if (isAsyncRequest) {
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+      uint32_t configureRequestId;
+      success = mPlatformSensorManager.configureSensorAsync(
+          sensor, request, &configureRequestId);
+#else
+      CHRE_ASSERT(false);
+#endif
+    } else {
+      success = mPlatformSensorManager.configureSensor(sensor, request);
+    }
+    if (!success) {
+      LOGE("Failed to make platform sensor data request");
     }
   } else {
     success = true;
+  }
 
-    // Reset last event if an on-change sensor is turned off.
-    if (request.getMode() == SensorMode::Off) {
-      sensor.clearLastEvent();
+  // If the request is async, this logic will be applied on response.
+  if (!isAsyncRequest) {
+    if (success) {
+      if (sensor.reportsBiasEvents() && biasChanged &&
+          !mPlatformSensorManager.configureBiasEvents(
+              sensor, request.getBiasUpdatesRequested(), currentLatency)) {
+        LOGE("Failed to make platform sensor bias request");
+        success = false;
+        if (!onlyBiasChanged) {
+          mPlatformSensorManager.configureSensor(sensor, prevSensorRequest);
+        }
+      } else {
+        success = true;
+
+        // Reset last event if an on-change sensor is turned off.
+        if (request.getMode() == SensorMode::Off) {
+          sensor.clearLastEvent();
+        }
+      }
     }
   }
+
+  if (isAsyncRequest && success) {
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+    sensor.markNextRequestInFlight(prevSensorRequest, action,
+                                   prevNanoappRequest);
+#else
+    CHRE_ASSERT(false);
+#endif
+  }
+
+#if !CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  UNUSED_VAR(action);
+  UNUSED_VAR(prevNanoappRequest);
+#endif
+
   return success;
 }
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+void SensorRequestManager::postConfigureCompleteEvent(
+    uint32_t sensorHandle, uint8_t errorCode, const void *cookie,
+    uint16_t instanceId, uint16_t targetGroupMask) {
+  auto event = MakeUnique<chreSensorConfigureCompleteEvent>();
+  if (event == nullptr) {
+    LOG_OOM();
+  } else {
+    event->sensorHandle = sensorHandle;
+    event->errorCode = errorCode;
+    event->cookie = cookie;
+
+    EventLoopManagerSingleton::get()->postEventOrDie(
+        CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE, event.release(),
+        freeEventDataCallback, instanceId, targetGroupMask);
+  }
+}
+#endif
 
 uint16_t SensorRequestManager::getActiveTargetGroupMask(
     uint16_t nanoappInstanceId, uint8_t sensorType) {

@@ -132,12 +132,12 @@ ScopedAStatus ContextHubV4Impl::registerEndpointHub(
         BnContextHub::EX_CONTEXT_HUB_UNSPECIFIED);
   }
   *hubInterface = ndk::SharedRefBase::make<HostHubInterface>(
-      std::move(*statusOrHub), mSendMessageFn, mHostHubOpLock);
+      std::move(*statusOrHub), *this);
   return ScopedAStatus::ok();
 }
 
 ScopedAStatus HostHubInterface::registerEndpoint(const EndpointInfo &endpoint) {
-  std::lock_guard lock(mHostHubOpLock);  // See header documentation.
+  std::lock_guard lock(mHal.mHostHubOpLock);  // See header documentation.
   if (auto status = mHub->addEndpoint(endpoint); !status.ok()) {
     LOGE("Failed to register endpoint 0x%" PRIx64 " on hub 0x%" PRIx64
          " with %" PRId32,
@@ -146,7 +146,7 @@ ScopedAStatus HostHubInterface::registerEndpoint(const EndpointInfo &endpoint) {
   }
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeRegisterEndpoint(builder, endpoint);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send RegisterEndpoint for (0x%" PRIx64 ", 0x%" PRIx64 ")",
          endpoint.id.hubId, endpoint.id.id);
     mHub->removeEndpoint(endpoint.id).IgnoreError();
@@ -158,7 +158,7 @@ ScopedAStatus HostHubInterface::registerEndpoint(const EndpointInfo &endpoint) {
 
 ScopedAStatus HostHubInterface::unregisterEndpoint(
     const EndpointInfo &endpoint) {
-  std::lock_guard lock(mHostHubOpLock);  // See header documentation.
+  std::lock_guard lock(mHal.mHostHubOpLock);  // See header documentation.
   auto statusOrSessions = mHub->removeEndpoint(endpoint.id);
   if (!statusOrSessions.ok()) {
     LOGE("Failed to unregister endpoint 0x%" PRIx64 " on hub 0x%" PRIx64
@@ -168,7 +168,7 @@ ScopedAStatus HostHubInterface::unregisterEndpoint(
   }
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeUnregisterEndpoint(builder, endpoint.id);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send RegisterEndpoint for (0x%" PRIx64 ", 0x%" PRIx64 ")",
          endpoint.id.hubId, endpoint.id.id);
     return ScopedAStatus::fromServiceSpecificError(
@@ -210,7 +210,7 @@ ScopedAStatus HostHubInterface::openEndpointSession(
   HostProtocolHostV4::encodeOpenEndpointSessionRequest(
       builder, mHub->id(), sessionId, initiator, destination,
       serviceDescriptor);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send OpenEndpointSessionRequest for session %" PRId32,
          sessionId);
     mHub->closeSession(sessionId, Reason::UNSPECIFIED).IgnoreError();
@@ -232,7 +232,7 @@ ScopedAStatus HostHubInterface::sendMessageToEndpoint(int32_t sessionId,
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeEndpointSessionMessage(builder, mHub->id(),
                                                    sessionId, msg);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send EndpointSessionMessage over session %" PRId32,
          sessionId);
     return ScopedAStatus::fromServiceSpecificError(
@@ -252,7 +252,7 @@ ScopedAStatus HostHubInterface::sendMessageDeliveryStatusToEndpoint(
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeEndpointSessionMessageDeliveryStatus(
       builder, mHub->id(), sessionId, msgStatus);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE(
         "Failed to send EndpointSessionMessageDeliveryStatus over session "
         "%" PRId32,
@@ -274,7 +274,7 @@ ScopedAStatus HostHubInterface::closeEndpointSession(int32_t sessionId,
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeEndpointSessionClosed(builder, mHub->id(),
                                                   sessionId, reason);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send EndpointSessionClosed for session %" PRId32,
          sessionId);
     return ScopedAStatus::fromServiceSpecificError(
@@ -294,7 +294,7 @@ ScopedAStatus HostHubInterface::endpointSessionOpenComplete(int32_t sessionId) {
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeEndpointSessionOpened(builder, mHub->id(),
                                                   sessionId);
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send EndpointSessionOpened for session %" PRId32,
          sessionId);
     return ScopedAStatus::fromServiceSpecificError(
@@ -304,14 +304,121 @@ ScopedAStatus HostHubInterface::endpointSessionOpenComplete(int32_t sessionId) {
 }
 
 ScopedAStatus HostHubInterface::unregister() {
-  std::lock_guard lock(mHostHubOpLock);  // See header documentation.
+  std::lock_guard lock(mHal.mHostHubOpLock);  // See header documentation.
   if (auto status = mHub->unregister(); !status.ok()) {
     return fromPwStatus(status);
   }
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHostV4::encodeUnregisterMessageHub(builder, mHub->id());
-  if (!mSendMessageFn(builder)) {
+  if (!mHal.mSendMessageFn(builder)) {
     LOGE("Failed to send UnregisterMessageHub for hub 0x%" PRIx64, mHub->id());
+  }
+  return ScopedAStatus::ok();
+}
+
+ScopedAStatus HostHubInterface::allocateSharedDataRegion(
+    const SharedDataRegionRequirements &requirements,
+    SharedDataRegion *region) {
+  if (!mHal.mDataFlowManager) {
+    LOGW("Data flows are not supported.");
+    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+  }
+  auto result = mHal.mDataFlowManager->allocateRegion(mHub->id(), requirements);
+  if (!result.ok()) {
+    return fromPwStatus(result.status());
+  }
+  *region = std::move(result.value());
+  return ScopedAStatus::ok();
+}
+
+ScopedAStatus HostHubInterface::freeSharedDataRegion(int32_t id) {
+  if (!mHal.mDataFlowManager) {
+    LOGW("Data flows are not supported.");
+    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+  }
+  return fromPwStatus(mHal.mDataFlowManager->releaseRegion(mHub->id(), id));
+}
+
+ScopedAStatus HostHubInterface::registerDataFlowHostSource(
+    const EndpointId &endpoint, const DataFlowInfo &info, int32_t *id) {
+  if (!mHal.mDataFlowManager) {
+    LOGW("Data flows are not supported.");
+    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+  }
+  auto result = mHub->addDataFlow(endpoint, info);
+  if (!result.ok()) {
+    return fromPwStatus(result.status());
+  }
+  *id = result.value().id;
+  return ScopedAStatus::ok();
+}
+
+ScopedAStatus HostHubInterface::unregisterDataFlowHostSource(int32_t id) {
+  if (!mHal.mDataFlowManager) {
+    LOGW("Data flows are not supported.");
+    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+  }
+  DataFlowId dataFlowId = {.hubId = mHub->id(), .id = id};
+  auto result = mHub->removeDataFlow(dataFlowId);
+  if (!result.ok()) {
+    return fromPwStatus(result.status());
+  }
+  if (auto &endpoints = result.value(); !endpoints.empty()) {
+    flatbuffers::FlatBufferBuilder builder;
+    HostProtocolHostV4::encodeDataFlowStopped(builder, dataFlowId, endpoints);
+    if (!mHal.mSendMessageFn(builder)) {
+      LOGE("Failed to send encodeDataFlowStopped for (0x%" PRIx64 ", %" PRId32
+           ")",
+           mHub->id(), id);
+    }
+  }
+  return ScopedAStatus::ok();
+}
+
+ScopedAStatus HostHubInterface::registerDataFlowOffloadSink(
+    const DataFlowSinkRegistrationParams &params,
+    const std::shared_ptr<IEndpointCommunication::IRegisterOffloadSinkCallback>
+        &callback) {
+  if (!mHal.mDataFlowManager) {
+    LOGW("Data flows are not supported.");
+    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+  }
+  auto result = mHub->addSinkToDataFlow(params, callback);
+  if (!result.ok()) {
+    return fromPwStatus(result.status());
+  }
+  flatbuffers::FlatBufferBuilder builder;
+  HostProtocolHostV4::encodeRegisterDataFlowSink(builder, result.value());
+  if (!mHal.mSendMessageFn(builder)) {
+    LOGE("Failed to send encodeRegisterDataFlowSink for (0x%" PRIx64
+         ", %" PRId32 ")",
+         mHub->id(), params.context.id);
+    // TODO(b/463163051): This should be a MessageHubManager::HostHub method to
+    // be under the outer lock.
+    mHal.mDataFlowManager->removeSink(params.context.id, params.sinkId)
+        .IgnoreError();
+    return ScopedAStatus::fromServiceSpecificError(
+        BnContextHub::EX_CONTEXT_HUB_UNSPECIFIED);
+  }
+  return ScopedAStatus::ok();
+}
+
+ScopedAStatus HostHubInterface::unregisterDataFlowHostSink(
+    const EndpointId &sinkId, const DataFlowId &dataFlowId) {
+  if (!mHal.mDataFlowManager) {
+    LOGW("Data flows are not supported.");
+    return ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+  }
+  auto result = mHub->removeSink(dataFlowId, sinkId);
+  if (!result.ok()) {
+    return fromPwStatus(result.status());
+  }
+  flatbuffers::FlatBufferBuilder builder;
+  HostProtocolHostV4::encodeUnregisterDataFlowSink(builder, dataFlowId, sinkId);
+  if (!mHal.mSendMessageFn(builder)) {
+    LOGE("Failed to send encodeUnregisterDataFlowSink for endpoint (0x%" PRIx64
+         ", 0x%" PRIx64 ") on data flow (0x%" PRIx64 ", %" PRId32 ")",
+         sinkId.hubId, sinkId.id, dataFlowId.hubId, dataFlowId.id);
   }
   return ScopedAStatus::ok();
 }
@@ -357,6 +464,18 @@ bool ContextHubV4Impl::handleMessageFromChre(
     case ChreMessage::EndpointReady:
       onEndpointReady(*message.AsEndpointReady());
       break;
+    case ChreMessage::RegisterDataFlowSink:
+      onRegisterDataFlowSink(*message.AsRegisterDataFlowSink());
+      break;
+    case ChreMessage::UnregisterDataFlowSink:
+      onUnregisterDataFlowSink(*message.AsUnregisterDataFlowSink());
+      break;
+    case ChreMessage::DataFlowAlert:
+      onDataFlowAlert(*message.AsDataFlowAlert());
+      break;
+    case ChreMessage::DataFlowStopped:
+      onDataFlowStopped(*message.AsDataFlowStopped());
+      break;
     default: {
       LOGW("Got unexpected message type %" PRIu8,
            static_cast<uint8_t>(message.type));
@@ -364,6 +483,25 @@ bool ContextHubV4Impl::handleMessageFromChre(
     }
   }
   return true;
+}
+
+std::shared_ptr<DataFlowManager> ContextHubV4Impl::maybeCreateDataFlowManager(
+    ContextHubV4Impl *hal,
+    const std::shared_ptr<RegionAllocator> &regionAllocator,
+    const std::shared_ptr<WakelockManager> &wakelockManager) {
+  if (!regionAllocator || !wakelockManager) {
+    if (regionAllocator || wakelockManager) {
+      LOGE(
+          "RegionAllocator and WakelockManager must both be non-null or both "
+          "be null");
+    }
+    return nullptr;
+  }
+  return std::make_shared<DataFlowManager>(
+      regionAllocator, wakelockManager,
+      std::bind(&ContextHubV4Impl::sendDataFlowAlert, hal,
+                std::placeholders::_1, std::placeholders::_2,
+                std::placeholders::_3));
 }
 
 void ContextHubV4Impl::onGetMessageHubsAndEndpointsResponse(
@@ -528,6 +666,85 @@ void ContextHubV4Impl::onEndpointSessionMessageDeliveryStatus(
     return;
   }
   handleSessionFailure(hub, sessionId, status);
+}
+
+void ContextHubV4Impl::onRegisterDataFlowSink(
+    const ::chre::fbs::RegisterDataFlowSinkT &msg) {
+  if (!mDataFlowManager) {
+    LOGW("RegisterDataFlowSink received, but data flows are not supported.");
+    return;
+  }
+  DataFlowSinkRegistrationParams params;
+  HostProtocolHostV4::decodeRegisterDataFlowSink(msg, params);
+  std::shared_ptr<HostHub> hub = mManager.getHostHub(params.sinkId.hubId);
+  if (!hub) {
+    LOGW("Unable to find host hub");
+    return;
+  }
+  if (auto status = hub->handleAddSink(params); !status.ok()) {
+    LOGE("Failed to add host sink to embedded source data flow with %" PRId32,
+         status.code());
+    if (params.sessionId != IEndpointCommunication::SESSION_ID_INVALID) {
+      handleSessionFailure(hub, params.sessionId, status);
+    }
+  }
+}
+
+void ContextHubV4Impl::onUnregisterDataFlowSink(
+    const ::chre::fbs::UnregisterDataFlowSinkT &msg) {
+  if (!mDataFlowManager) {
+    LOGW("UnregisterDataFlowSink received, but data flows are not supported.");
+    return;
+  }
+  DataFlowId dataFlowId;
+  EndpointId sinkId;
+  HostProtocolHostV4::decodeUnregisterDataFlowSink(msg, dataFlowId, sinkId);
+  mManager.removeDataFlowEmbeddedSink(dataFlowId, sinkId);
+}
+
+void ContextHubV4Impl::onDataFlowAlert(const ::chre::fbs::DataFlowAlertT &msg) {
+  if (!mDataFlowManager) {
+    LOGW("DataFlowAlert received, but data flows are not supported.");
+    return;
+  }
+  DataFlowId dataFlowId;
+  std::vector<EndpointId> receiverIds;
+  bool waking;
+  HostProtocolHostV4::decodeDataFlowAlert(msg, dataFlowId, receiverIds, waking);
+  if (auto status =
+          mDataFlowManager->alertHostEndpoints(dataFlowId, receiverIds, waking);
+      !status.ok()) {
+    LOGE("Failed to alert host endpoints for data flow (0x%" PRIx64 ", %" PRId32
+         ") with %" PRId32,
+         dataFlowId.hubId, dataFlowId.id, status.code());
+  }
+}
+
+void ContextHubV4Impl::onDataFlowStopped(
+    const ::chre::fbs::DataFlowStoppedT &msg) {
+  if (!mDataFlowManager) {
+    LOGW("DataFlowStopped received, but data flows are not supported.");
+    return;
+  }
+  DataFlowId dataFlowId;
+  std::vector<EndpointId> ignoreEndpoints;
+  HostProtocolHostV4::decodeDataFlowStopped(msg, dataFlowId, ignoreEndpoints);
+  mManager.removeEmbeddedSourceDataFlow(dataFlowId);
+}
+
+pw::Status ContextHubV4Impl::sendDataFlowAlert(DataFlowId dataFlowId,
+                                               EndpointId recipient,
+                                               bool waking) {
+  flatbuffers::FlatBufferBuilder builder;
+  HostProtocolHostV4::encodeDataFlowAlert(builder, dataFlowId, {recipient},
+                                          waking);
+  if (!mSendMessageFn(builder)) {
+    LOGE("Failed to send DataFlowAlert for data flow (0x%" PRIx64 ", %" PRId32
+         ") to endpoint (0x%" PRIx64 ", 0x%" PRIx64 ")",
+         dataFlowId.hubId, dataFlowId.id, recipient.hubId, recipient.id);
+    return pw::Status::Internal();
+  }
+  return pw::OkStatus();
 }
 
 void ContextHubV4Impl::unlinkDeadHostHub(

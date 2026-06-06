@@ -27,6 +27,7 @@
 #include "chre/platform/host_link.h"
 #include "chre/platform/log.h"
 #include "chre/util/duplicate_message_detector.h"
+#include "chre/util/lock_guard.h"
 #include "chre/util/macros.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre/util/optional.h"
@@ -76,8 +77,7 @@ HostCommsManager::HostCommsManager()
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
     : mDuplicateMessageDetector(kReliableMessageDuplicateDetectorTimeout),
       mTransactionManager(
-          *this,
-          EventLoopManagerSingleton::get()->getEventLoop().getTimerPool(),
+          *this, EventLoopManagerSingleton::get()->getTimerPool(),
           kReliableMessageRetryWaitTime, kReliableMessageMaxAttempts)
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
 {
@@ -89,17 +89,32 @@ bool HostCommsManager::completeTransaction(
     [[maybe_unused]] uint32_t transactionId,
     [[maybe_unused]] uint8_t errorCode) {
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
-  auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
-    uint32_t txnId = NestedDataPtr<uint32_t>(data);
-    uint8_t err = NestedDataPtr<uint8_t>(extraData);
-    EventLoopManagerSingleton::get()
-        ->getHostCommsManager()
-        .handleMessageDeliveryStatusSync(txnId, err);
-  };
+  auto callback = [](uint16_t /*type*/, void *data, void *extraData)
+                      CHRE_REQUIRES(getMultiThreadingApiMutex()) {
+                        uint32_t txnId = NestedDataPtr<uint32_t>(data);
+                        uint8_t err = NestedDataPtr<uint8_t>(extraData);
+                        EventLoopManagerSingleton::get()
+                            ->getHostCommsManager()
+                            .handleMessageDeliveryStatusSync(txnId, err);
+                      };
+  uint32_t messageSequenceNumber = transactionId;
+  MessageToHost *message = findMessageToHostBySeq(messageSequenceNumber);
+  if (message == nullptr) {
+    LOGE("Message not found for transaction ID %" PRIu32, transactionId);
+    return false;
+  }
+  EventLoop *eventLoop =
+      EventLoopManagerSingleton::get()->getEventLoopByAppId(message->appId);
+  if (eventLoop == nullptr) {
+    LOGE("Couldn't complete transaction %" PRIu32
+         ": event loop not found for app ID 0x%016" PRIx64,
+         messageSequenceNumber, message->appId);
+    return false;
+  }
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::ReliableMessageEvent,
       NestedDataPtr<uint32_t>(transactionId), callback,
-      NestedDataPtr<uint8_t>(errorCode));
+      NestedDataPtr<uint8_t>(errorCode), eventLoop);
   return true;
 #else
   return false;
@@ -162,6 +177,8 @@ void HostCommsManager::flushNanoappMessages(Nanoapp &nanoapp) {
   // nanoapp) anymore, i.e. onMessageToHostComplete() is called, which lets us
   // free memory for any pending reliable messages
   HostLink::flushMessagesSentByNanoapp(nanoapp.getAppId());
+
+  GlobalApiLockGuard lock;
   freeAllReliableMessagesFromNanoapp(nanoapp);
 }
 
@@ -171,12 +188,15 @@ void HostCommsManager::onMessageToHostComplete(const MessageToHost *message) {
   // We do not call onMessageToHostCompleteInternal for reliable messages
   // until the completion callback is called.
   if (message != nullptr && !message->isReliable) {
+    GlobalApiLockGuard lock;
     onMessageToHostCompleteInternal(message);
   }
 }
 
 void HostCommsManager::resetBlameForNanoappHostWakeup() {
-  mIsNanoappBlamedForWakeup = false;
+  EventLoopManagerSingleton::get()
+      ->getWakeupStatsManager()
+      .resetBlameForHostWakeup();
 }
 
 bool HostCommsManager::sendMessageToHostFromNanoapp(
@@ -210,8 +230,14 @@ bool HostCommsManager::sendMessageToHostFromNanoapp(
   bool success = false;
   if (isReliable) {
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
-    success = mTransactionManager.add(nanoapp->getInstanceId(),
-                                      &msgToHost->messageSequenceNumber);
+    {
+#if CHRE_MULTI_THREADING_ENABLED
+      LockGuard<Mutex> lock(mTransactionManagerMutex);
+#endif  // CHRE_MULTI_THREADING_ENABLED
+      success = mTransactionManager.add(nanoapp->getInstanceId(),
+                                        getCurrentEventLoop(),
+                                        &msgToHost->messageSequenceNumber);
+    }
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
   } else {
     success = doSendMessageToHostFromNanoapp(nanoapp, msgToHost);
@@ -235,16 +261,23 @@ void HostCommsManager::sendMessageToNanoappFromHost(
   MessageFromHost *craftedMessage = output.second;
 
   if (error == CHRE_ERROR_NONE) {
-    auto callback = [](uint16_t /*type*/, void *data, void * /* extraData */) {
-      MessageFromHost *craftedMessage = static_cast<MessageFromHost *>(data);
-      EventLoopManagerSingleton::get()
-          ->getHostCommsManager()
-          .deliverNanoappMessageFromHost(craftedMessage);
-    };
-
-    if (!EventLoopManagerSingleton::get()->deferCallback(
-            SystemCallbackType::DeferredMessageToNanoappFromHost,
-            craftedMessage, callback)) {
+    auto callback = [](uint16_t /*type*/, void *data, void * /* extraData */)
+                        CHRE_REQUIRES(getMultiThreadingApiMutex()) {
+                          MessageFromHost *craftedMessage =
+                              static_cast<MessageFromHost *>(data);
+                          EventLoopManagerSingleton::get()
+                              ->getHostCommsManager()
+                              .deliverNanoappMessageFromHost(craftedMessage);
+                        };
+    EventLoop *eventLoop =
+        EventLoopManagerSingleton::get()->getEventLoopByAppId(appId);
+    if (eventLoop == nullptr) {
+      LOGE("App ID 0x%016" PRIx64 " not found on any event loop", appId);
+      error = CHRE_ERROR_DESTINATION_NOT_FOUND;
+    } else if (!EventLoopManagerSingleton::get()->deferCallback(
+                   SystemCallbackType::DeferredMessageToNanoappFromHost,
+                   craftedMessage, callback, /* extraData= */ nullptr,
+                   eventLoop)) {
       LOGE("Failed to defer callback to send message to nanoapp from host");
       error = CHRE_ERROR_BUSY;
     }
@@ -339,10 +372,10 @@ void HostCommsManager::deliverNanoappMessageFromHost(
   Optional<chreError> error;
   uint16_t targetInstanceId;
 
-  bool foundNanoapp = EventLoopManagerSingleton::get()
-                          ->getEventLoop()
-                          .findNanoappInstanceIdByAppId(craftedMessage->appId,
-                                                        &targetInstanceId);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  bool foundNanoapp = eventLoop->findNanoappInstanceIdByAppId(
+      craftedMessage->appId, &targetInstanceId);
   bool shouldDeliverMessage = !craftedMessage->isReliable ||
                               shouldSendReliableMessageToNanoapp(
                                   craftedMessage->messageSequenceNumber,
@@ -350,9 +383,9 @@ void HostCommsManager::deliverNanoappMessageFromHost(
   if (!foundNanoapp) {
     error = CHRE_ERROR_DESTINATION_NOT_FOUND;
   } else if (shouldDeliverMessage) {
-    EventLoopManagerSingleton::get()->getEventLoop().distributeEventSync(
-        CHRE_EVENT_MESSAGE_FROM_HOST, &craftedMessage->fromHostData,
-        targetInstanceId);
+    eventLoop->distributeEventSync(CHRE_EVENT_MESSAGE_FROM_HOST,
+                                   &craftedMessage->fromHostData,
+                                   targetInstanceId);
     error = CHRE_ERROR_NONE;
   }
 
@@ -370,20 +403,25 @@ void HostCommsManager::deliverNanoappMessageFromHost(
 
 bool HostCommsManager::doSendMessageToHostFromNanoapp(
     Nanoapp *nanoapp, MessageToHost *msgToHost) {
-  bool hostWasAwake = EventLoopManagerSingleton::get()
-                          ->getEventLoop()
-                          .getPowerControlManager()
-                          .hostIsAwake();
-  bool wokeHost = !hostWasAwake && !mIsNanoappBlamedForWakeup;
+  CHRE_ASSERT(nanoapp != nullptr);
+
+  bool wokeHost = EventLoopManagerSingleton::get()
+                      ->getWakeupStatsManager()
+                      .willWakeupHost();
   msgToHost->toHostData.wokeHost = wokeHost;
 
-  if (!HostLink::sendMessage(msgToHost)) {
-    return false;
+  {
+    // Temporarily unlock the global API mutex while calling into HostLink,
+    // because it may call back into HostCommsManager.
+    GlobalApiUnlockGuard lock;
+    if (!HostLink::sendMessage(msgToHost)) {
+      return false;
+    }
   }
 
   if (wokeHost) {
-    mIsNanoappBlamedForWakeup = true;
-    nanoapp->blameHostWakeup();
+    EventLoopManagerSingleton::get()->getWakeupStatsManager().blameWakeup(
+        nanoapp, WakeupReason::NANOAPP_MESSAGE);
   }
   nanoapp->blameHostMessageSent();
   return true;
@@ -402,13 +440,19 @@ MessageToHost *HostCommsManager::findMessageToHostBySeq(
 }
 
 void HostCommsManager::freeMessageToHost(MessageToHost *msgToHost) {
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
   if (msgToHost->toHostData.nanoappFreeFunction != nullptr) {
-    EventLoopManagerSingleton::get()->getEventLoop().invokeMessageFreeFunction(
+    GlobalApiUnlockGuard lock;
+    eventLoop->invokeMessageFreeFunction(
         msgToHost->appId, msgToHost->toHostData.nanoappFreeFunction,
         msgToHost->message.data(), msgToHost->message.size());
   }
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
   if (msgToHost->isReliable) {
+#if CHRE_MULTI_THREADING_ENABLED
+    LockGuard<Mutex> lock(mTransactionManagerMutex);
+#endif  // CHRE_MULTI_THREADING_ENABLED
     mTransactionManager.remove(msgToHost->messageSequenceNumber);
   }
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
@@ -417,10 +461,10 @@ void HostCommsManager::freeMessageToHost(MessageToHost *msgToHost) {
 
 void HostCommsManager::onTransactionAttempt(uint32_t messageSequenceNumber,
                                             uint16_t nanoappInstanceId) {
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
   MessageToHost *message = findMessageToHostBySeq(messageSequenceNumber);
-  Nanoapp *nanoapp =
-      EventLoopManagerSingleton::get()->getEventLoop().findNanoappByInstanceId(
-          nanoappInstanceId);
+  Nanoapp *nanoapp = eventLoop->findNanoappByInstanceId(nanoappInstanceId);
   if (message == nullptr || nanoapp == nullptr) {
     LOGE("Attempted to send reliable message %" PRIu32 " from nanoapp %" PRIu16
          " but couldn't find:%s%s",
@@ -459,15 +503,17 @@ void HostCommsManager::handleDuplicateAndSendMessageDeliveryStatus(
 }
 
 void HostCommsManager::handleMessageDeliveryStatusSync(
-    uint32_t messageSequenceNumber, uint8_t errorCode) {
-  EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
+    uint32_t messageSequenceNumber, uint8_t errorCode)
+    CHRE_REQUIRES(getMultiThreadingApiMutex()) {
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
   uint16_t nanoappInstanceId;
   MessageToHost *message = findMessageToHostBySeq(messageSequenceNumber);
   if (message == nullptr) {
     LOGW("Got message delivery status for unexpected seq %" PRIu32,
          messageSequenceNumber);
-  } else if (!eventLoop.findNanoappInstanceIdByAppId(message->appId,
-                                                     &nanoappInstanceId)) {
+  } else if (!eventLoop->findNanoappInstanceIdByAppId(message->appId,
+                                                      &nanoappInstanceId)) {
     // Expected if we unloaded the nanoapp while a message was in flight
     LOGW("Got message delivery status seq %" PRIu32
          " but couldn't find nanoapp 0x%" PRIx64,
@@ -479,8 +525,8 @@ void HostCommsManager::handleMessageDeliveryStatusSync(
     asyncResult.cookie = message->cookie;
 
     onMessageToHostCompleteInternal(message);
-    eventLoop.distributeEventSync(CHRE_EVENT_RELIABLE_MSG_ASYNC_RESULT,
-                                  &asyncResult, nanoappInstanceId);
+    eventLoop->distributeEventSync(CHRE_EVENT_RELIABLE_MSG_ASYNC_RESULT,
+                                   &asyncResult, nanoappInstanceId);
   }
 }
 
@@ -499,20 +545,27 @@ void HostCommsManager::onMessageToHostCompleteInternal(
   // EventLoop context.
   if (msgToHost->toHostData.nanoappFreeFunction == nullptr) {
     mMessagePool.deallocate(msgToHost);
-  } else if (inEventLoopThread()) {
+  } else if (EventLoopManagerSingleton::get()->inEventLoopForNanoapp(
+                 msgToHost->appId)) {
     // If we're already within the event loop context, it is safe to call the
     // free callback synchronously.
     freeMessageToHost(msgToHost);
   } else {
-    auto freeMsgCallback = [](uint16_t /*type*/, void *data,
-                              void * /*extraData*/) {
-      EventLoopManagerSingleton::get()->getHostCommsManager().freeMessageToHost(
-          static_cast<MessageToHost *>(data));
-    };
+    auto freeMsgCallback =
+        [](uint16_t /*type*/, void *data, void * /*extraData*/)
+            CHRE_REQUIRES(getMultiThreadingApiMutex()) {
+              // TODO(b/475537998): Optimize the global API mutex locking in
+              // this code path.
+              EventLoopManagerSingleton::get()
+                  ->getHostCommsManager()
+                  .freeMessageToHost(static_cast<MessageToHost *>(data));
+            };
 
     if (!EventLoopManagerSingleton::get()->deferCallback(
             SystemCallbackType::MessageToHostComplete, msgToHost,
-            freeMsgCallback)) {
+            freeMsgCallback, /* extraData= */ nullptr,
+            EventLoopManagerSingleton::get()->getEventLoopByAppId(
+                msgToHost->appId))) {
       freeMessageToHost(static_cast<MessageToHost *>(msgToHost));
     }
   }

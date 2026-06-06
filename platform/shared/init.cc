@@ -15,6 +15,9 @@
  */
 
 #include "chre/platform/shared/init.h"
+#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
+#include "chre/platform/shared/init_ble_socket.h"
+#endif
 
 #include <optional>
 
@@ -23,6 +26,7 @@
 #include "chre/platform/log.h"
 #include "chre/platform/system_time.h"
 #include "chre/platform/version.h"
+#include "chre/util/system/message_router.h"
 
 /**
  * @file This file provides a shareable example of the instantiation of manager
@@ -54,6 +58,11 @@
  * Platforms may also perform additional platform-specific initialization steps
  * at any point along the way as needed.
  */
+
+using ::chre::message::MessageRouter;
+using ::chre::message::MessageRouterSingleton;
+using ::chre::message::Session;
+using ::chre::message::SessionId;
 
 namespace chre {
 
@@ -96,16 +105,62 @@ std::optional<WwanRequestManager> gWwanRequestManager;
 #endif  // CHRE_WWAN_SUPPORT_ENABLED
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+
+#ifndef CHRE_MESSAGE_ROUTER_MAX_MESSAGE_HUBS
+#error "CHRE_MESSAGE_ROUTER_MAX_MESSAGE_HUBS must be defined"
+#endif  // CHRE_MESSAGE_ROUTER_MAX_MESSAGE_HUBS
+#ifndef CHRE_MESSAGE_ROUTER_MAX_SESSIONS
+#error "CHRE_MESSAGE_ROUTER_MAX_SESSIONS must be defined"
+#endif  // CHRE_MESSAGE_ROUTER_MAX_SESSIONS
+#ifndef CHRE_MESSAGE_ROUTER_RESERVED_SESSION_ID
+#error "CHRE_MESSAGE_ROUTER_RESERVED_SESSION_ID must be defined"
+#endif  // CHRE_MESSAGE_ROUTER_RESERVED_SESSION_ID
+
 #ifndef CHRE_MESSAGE_ROUTER_MEMORY_REGION
 #define CHRE_MESSAGE_ROUTER_MEMORY_REGION
 #endif  // CHRE_MESSAGE_ROUTER_MEMORY_REGION
+
+constexpr size_t kMaxMessageHubs = CHRE_MESSAGE_ROUTER_MAX_MESSAGE_HUBS;
+constexpr size_t kMaxSessions = CHRE_MESSAGE_ROUTER_MAX_SESSIONS;
+constexpr SessionId kReservedSessionId =
+    CHRE_MESSAGE_ROUTER_RESERVED_SESSION_ID;
+
+CHRE_MESSAGE_ROUTER_MEMORY_REGION
+pw::Vector<MessageRouter::MessageHubRecord, kMaxMessageHubs> gMessageHubs;
+
+CHRE_MESSAGE_ROUTER_MEMORY_REGION
+pw::Vector<Session, kMaxSessions> gSessions;
 
 CHRE_MESSAGE_ROUTER_MEMORY_REGION
 std::optional<ChreMessageHubManager> gChreMessageHubManager;
 
 CHRE_MESSAGE_ROUTER_MEMORY_REGION
 std::optional<HostMessageHubManager> gHostMessageHubManager;
+
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+
+#ifndef CHRE_DATA_FLOW_MEMORY_REGION
+#define CHRE_DATA_FLOW_MEMORY_REGION
+#endif  // CHRE_DATA_FLOW_MEMORY_REGION
+
+CHRE_DATA_FLOW_MEMORY_REGION
+std::optional<SharedDataRegionManager> gSharedDataRegionManager;
+
+CHRE_DATA_FLOW_MEMORY_REGION
+std::optional<DataFlowManager> gDataFlowManager;
+
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+
+#else  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+#error \
+    "CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED must be defined to use CHRE_DATA_FLOW_SUPPORT_ENABLED"
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+
+std::optional<EventLoop> gEventLoop;
 
 static const char *kChreVersionString = chre::getChreVersionString();
 
@@ -200,35 +255,93 @@ void deinitHostMessageHubManager() {
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
+void initMessageRouter() {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  MessageRouterSingleton::init(gMessageHubs, gSessions, kReservedSessionId);
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+}
+
+void deinitMessageRouter() {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  MessageRouterSingleton::deinit();
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+}
+
+SharedDataRegionManager *initAndGetSharedDataRegionManager() {
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  gSharedDataRegionManager.emplace();
+  return &gSharedDataRegionManager.value();
+#else
+  return nullptr;
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+void deinitSharedDataRegionManager() {
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  gSharedDataRegionManager.reset();
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+DataFlowManager *initAndGetDataFlowManager() {
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  gDataFlowManager.emplace();
+  return &gDataFlowManager.value();
+#else
+  return nullptr;
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+void deinitDataFlowManager() {
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  gDataFlowManager.reset();
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
 }  // namespace
 
 void initCommon() {
+  gEventLoop.emplace();
+  pw::span<EventLoop> span(&gEventLoop.value(), 1);
+  initCommon(span);
+}
+
+void initCommon(pw::span<EventLoop> eventLoops) {
   LOGI("CHRE init, version: %s", kChreVersionString);
 
   SystemTime::init();
 
+  initMessageRouter();
+
   EventLoopManagerSingleton::init(
-      getBleSocketManager(), initAndGetGnssManager(),
+      eventLoops, getBleSocketManager(), initAndGetGnssManager(),
       initAndGetWifiRequestManager(), initAndGetWwanRequestManager(),
-      initAndGetChreMessageHubManager(), initAndGetHostMessageHubManager());
+      initAndGetChreMessageHubManager(), initAndGetHostMessageHubManager(),
+      initAndGetSharedDataRegionManager(), initAndGetDataFlowManager());
 }
 
 void deinitCommon() {
-  EventLoopManagerSingleton::deinit();
-
   deinitBleSocketManager();
   deinitGnssManager();
   deinitWifiRequestManager();
   deinitWwanRequestManager();
   deinitChreMessageHubManager();
   deinitHostMessageHubManager();
+  deinitSharedDataRegionManager();
+  deinitDataFlowManager();
 
+  // The event loop manager must be deinitialized after other managers to avoid
+  // issues in case manager destructors reference the singleton.
+  EventLoopManagerSingleton::deinit();
+  deinitMessageRouter();
+  gEventLoop.reset();
   LOGD("CHRE deinit");
 }
 
 #ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
-void initBleSocketManager(pw::bluetooth::proxy::ProxyHost &proxyHost) {
-  gBleSocketManager.emplace(proxyHost);
+void initBleSocketManager(
+    pw::bluetooth::proxy::ProxyHost &proxyHost,
+    pw::bluetooth::proxy::rfcomm::RfcommManager &rfcommProxyHost) {
+  gBleSocketManager.emplace(proxyHost, rfcommProxyHost);
 }
 #endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
 

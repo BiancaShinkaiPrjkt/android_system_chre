@@ -23,6 +23,7 @@
 #include "chre/platform/log.h"
 #include "chre/platform/shared/nanoapp_dso_util.h"
 #include "chre/util/system/napp_permissions.h"
+#include "chre/variant/config.h"
 #include "chre_api/chre/version.h"
 
 namespace chre {
@@ -31,8 +32,12 @@ PlatformNanoapp::~PlatformNanoapp() {
   closeNanoapp();
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return true;
+}
+
 bool PlatformNanoapp::start() {
-  return openNanoapp() && mAppInfo->entryPoints.start();
+  return openNanoapp() && initNanoapp() && mAppInfo->entryPoints.start();
 }
 
 void PlatformNanoapp::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
@@ -73,6 +78,11 @@ uint32_t PlatformNanoapp::getAppPermissions() const {
              : static_cast<uint32_t>(chre::NanoappPermissions::CHRE_PERMS_NONE);
 }
 
+int8_t PlatformNanoapp::getRequestedThreadPriority() const {
+  return (mAppInfo != nullptr) ? mAppInfo->requestedThreadPriority
+                               : NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL;
+}
+
 bool PlatformNanoapp::isSystemNanoapp() const {
   return (mAppInfo != nullptr && mAppInfo->isSystemNanoapp);
 }
@@ -99,20 +109,28 @@ void PlatformNanoappBase::loadFromFile(const std::string &filename) {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
 }
 
 bool PlatformNanoappBase::isLoaded() const {
-  return (mIsStatic || mDsoHandle != nullptr);
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
-bool PlatformNanoappBase::openNanoapp() {
+bool PlatformNanoapp::isOpen() const {
+  // Note: mDsoHandle and mFilename will always be empty for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
+}
+
+bool PlatformNanoapp::openNanoapp() {
+  if (isOpen()) {
+    return true;
+  }
+
   bool success = false;
 
-  if (mIsStatic) {
-    success = true;
-  } else if (!mFilename.empty()) {
+  if (!mFilename.empty()) {
     success = openNanoappFromFile();
   } else {
     CHRE_ASSERT(false);

@@ -17,14 +17,18 @@
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
 #include "chre/core/chre_message_hub_manager.h"
+#include "chre/core/data_flow_manager.h"
 #include "chre/core/event_loop.h"
 #include "chre/core/event_loop_manager.h"
+#include "chre/core/multi_threading_api_mutex.h"
 #include "chre/core/nanoapp.h"
+#include "chre/platform/assert.h"
 #include "chre/platform/context.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/target_platform/log.h"
 #include "chre/util/conditional_lock_guard.h"
 #include "chre/util/lock_guard.h"
+#include "chre/util/macros.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre/util/system/event_callbacks.h"
 #include "chre/util/system/message_common.h"
@@ -39,10 +43,16 @@
 
 #include <cinttypes>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <optional>
 
+using ::chre::message::DataFlowAlert;
+using ::chre::message::DataFlowId;
+using ::chre::message::DataFlowSinkRegistration;
+using ::chre::message::DataFlowSinkUnregistration;
+using ::chre::message::DataFlowStopped;
 using ::chre::message::Endpoint;
 using ::chre::message::ENDPOINT_ID_ANY;
 using ::chre::message::ENDPOINT_ID_INVALID;
@@ -92,7 +102,7 @@ void sendReadyEventToNanoapp(uint16_t nanoappInstanceId,
     event->serviceDescriptor[CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN - 1] = '\0';
   }
 
-  EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+  EventLoopManagerSingleton::get()->postEventOrDie(
       std::is_same_v<T, chreMsgServiceReadyEvent>
           ? CHRE_EVENT_MSG_SERVICE_READY
           : CHRE_EVENT_MSG_ENDPOINT_READY,
@@ -135,9 +145,18 @@ void ChreMessageHubManager::init() {
   mChreMessageHubCallback =
       pw::IntrusivePtr<ChreMessageHubCallback>(callbackPtr);
 
+  MessageHubInfo info = {.id = kChreMessageHubId, .name = "CHRE"};
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  info.sharedDataCapabilities = {.dataFlowsSupported = true};
+  std::optional<MessageRouter::MessageHub> chreMessageHub =
+      MessageRouterSingleton::get()->registerMessageHubV2(
+          info, mChreMessageHubCallback);
+#else
   std::optional<MessageRouter::MessageHub> chreMessageHub =
       MessageRouterSingleton::get()->registerMessageHub(
-          "CHRE", kChreMessageHubId, mChreMessageHubCallback);
+          info, mChreMessageHubCallback);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+
   if (chreMessageHub.has_value()) {
     mChreMessageHub = std::move(*chreMessageHub);
   } else {
@@ -163,13 +182,25 @@ bool ChreMessageHubManager::getEndpointInfo(MessageHubId hubId,
   info.maxMessageSize = chreGetMessageToHostMaxSize();
   std::strncpy(info.name, endpointInfo->name, CHRE_MAX_ENDPOINT_NAME_LEN);
   info.name[CHRE_MAX_ENDPOINT_NAME_LEN - 1] = '\0';
+
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  Nanoapp *nanoapp = eventLoop->getCurrentNanoapp();
+  CHRE_ASSERT(nanoapp != nullptr);
+  uint32_t targetApiVersion = nanoapp->getTargetApiVersion();
+  if (targetApiVersion >= CHRE_API_VERSION_1_12) {
+    std::strncpy(info.tag, endpointInfo->tag, CHRE_MAX_ENDPOINT_TAG_LEN);
+    info.tag[CHRE_MAX_ENDPOINT_TAG_LEN - 1] = '\0';
+    info.isNameValid = (info.name[0] != '\0');
+    info.isTagValid = (info.tag[0] != '\0');
+  }
   return true;
 }
 
 bool ChreMessageHubManager::configureReadyEvents(
     uint16_t nanoappInstanceId, EndpointId fromEndpointId, MessageHubId hubId,
     EndpointId endpointId, const char *serviceDescriptor, bool enable) {
-  CHRE_ASSERT(inEventLoopThread());
+  CHRE_ASSERT(getCurrentEventLoop() != nullptr);
 
   if (hubId == MESSAGE_HUB_ID_INVALID && endpointId == ENDPOINT_ID_INVALID &&
       serviceDescriptor == nullptr) {
@@ -194,7 +225,8 @@ bool ChreMessageHubManager::configureReadyEvents(
   }
 
   std::optional<Endpoint> endpoint =
-      searchForEndpoint(hubId, endpointId, serviceDescriptor);
+      MessageRouterSingleton::get()->searchForEndpoint(hubId, endpointId,
+                                                       serviceDescriptor);
   if (endpoint.has_value()) {
     sendReadyEventToNanoapp(nanoappInstanceId, endpoint->messageHubId,
                             endpoint->endpointId, serviceDescriptor);
@@ -256,7 +288,8 @@ bool ChreMessageHubManager::openDefaultSessionAsync(
     EndpointId fromEndpointId, MessageHubId toHubId, EndpointId toEndpointId,
     const char *serviceDescriptor) {
   std::optional<Endpoint> endpoint =
-      searchForEndpoint(toHubId, toEndpointId, serviceDescriptor);
+      MessageRouterSingleton::get()->searchForEndpoint(toHubId, toEndpointId,
+                                                       serviceDescriptor);
   return endpoint.has_value() &&
          openSessionAsync(fromEndpointId, endpoint->messageHubId,
                           endpoint->endpointId, serviceDescriptor);
@@ -286,8 +319,10 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
                                         uint16_t sessionId,
                                         uint32_t messagePermissions,
                                         chreMessageFreeFunction *freeCallback,
-                                        EndpointId fromEndpointId) {
+                                        EndpointId fromEndpointId,
+                                        bool &asyncFreeScheduled) {
   bool success = false;
+  asyncFreeScheduled = false;
   if ((message == nullptr) != (freeCallback == nullptr)) {
     // We don't allow this because a null callback with non-null message is
     // susceptible to bugs where the nanoapp modifies the data while it is still
@@ -296,30 +331,78 @@ bool ChreMessageHubManager::sendMessage(void *message, size_t messageSize,
     // guarantees about when the callback is invoked.
     LOGE("Mixing null and non-null message and free callback is not allowed");
   } else {
-    pw::UniquePtr<std::byte[]> messageData =
-        mAllocator.MakeUniqueArrayWithCallback(
-            reinterpret_cast<std::byte *>(message), messageSize,
-            MessageFreeCallbackData{.freeCallback = freeCallback,
-                                    .nanoappId = fromEndpointId});
-    if (messageData == nullptr) {
-      LOG_OOM();
-    } else {
+    pw::UniquePtr<std::byte[]> messageData = nullptr;
+    if (message != nullptr) {
+      messageData = mAllocator.MakeUniqueArrayWithCallback(
+          reinterpret_cast<std::byte *>(message), messageSize,
+          MessageFreeCallbackData{.freeCallback = freeCallback,
+                                  .nanoappId = fromEndpointId});
+      if (messageData == nullptr) {
+        LOG_OOM();
+      } else {
+        asyncFreeScheduled = true;
+      }
+    }
+
+    if (message == nullptr || messageData != nullptr) {
       success = mChreMessageHub.sendMessage(std::move(messageData), messageType,
                                             messagePermissions, sessionId,
                                             fromEndpointId);
     }
   }
-
-  if (!success && freeCallback != nullptr) {
-    freeCallback(message, messageSize);
-  }
   return success;
+}
+
+std::optional<Message> ChreMessageHubManager::createSessionMessage(
+    void *message, size_t messageSize, uint32_t messageType, uint16_t sessionId,
+    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback,
+    EndpointId fromEndpointId) {
+  if ((message == nullptr) != (freeCallback == nullptr)) {
+    LOGE("Mixing null and non-null message and free callback is not allowed");
+    return std::nullopt;
+  }
+
+  if ((messageSize == 0) != (message == nullptr)) {
+    LOGE("Invalid message size compared to message");
+    return std::nullopt;
+  }
+
+  std::optional<Session> session = mChreMessageHub.getSessionWithId(sessionId);
+  if (!session.has_value() || !session->isActive) {
+    LOGE("Cannot create session message for %s session with ID %" PRIu16,
+         session.has_value() ? "inactive" : "invalid", sessionId);
+    return std::nullopt;
+  }
+
+  Endpoint nanoapp(kChreMessageHubId, fromEndpointId);
+  if (session->initiator != nanoapp && session->peer != nanoapp) {
+    LOGE("Nanoapp with ID 0x%" PRIx64
+         " is not the initiator or peer of session with ID %" PRIu16,
+         fromEndpointId, sessionId);
+    return std::nullopt;
+  }
+
+  pw::UniquePtr<std::byte[]> messageData = nullptr;
+  if (message != nullptr) {
+    messageData = mAllocator.MakeUniqueArrayWithCallback(
+        reinterpret_cast<std::byte *>(message), messageSize,
+        MessageFreeCallbackData{.freeCallback = freeCallback,
+                                .nanoappId = fromEndpointId});
+    if (messageData == nullptr) {
+      LOG_OOM();
+      return std::nullopt;
+    }
+  }
+
+  bool isInitiator = (session->initiator == nanoapp);
+  return Message(std::move(messageData), messageType, messagePermissions,
+                 *session, isInitiator);
 }
 
 bool ChreMessageHubManager::publishServices(
     EndpointId fromEndpointId, const chreMsgServiceInfo *serviceInfos,
     size_t numServices) {
-  CHRE_ASSERT(inEventLoopThread());
+  CHRE_ASSERT(getCurrentEventLoop() != nullptr);
 
   LockGuard<Mutex> lockGuard(mNanoappPublishedServicesMutex);
   if (!validateServicesLocked(fromEndpointId, serviceInfos, numServices)) {
@@ -341,25 +424,32 @@ bool ChreMessageHubManager::publishServices(
 }
 
 void ChreMessageHubManager::unregisterEndpoint(EndpointId endpointId) {
-  UniquePtr<EndpointId> endpointIdPtr = MakeUnique<EndpointId>(endpointId);
-  if (endpointIdPtr.isNull()) {
-    FATAL_ERROR_OOM();
-    return;
+  auto *eventLoop = getCurrentEventLoop();
+  if (eventLoop != nullptr) {
+    EventLoopManagerSingleton::get()
+        ->getChreMessageHubManager()
+        .cleanupEndpointResources(endpointId);
+  } else {
+    UniquePtr<EndpointId> endpointIdPtr = MakeUnique<EndpointId>(endpointId);
+    if (endpointIdPtr.isNull()) {
+      FATAL_ERROR_OOM();
+      return;
+    }
+    EventLoopManagerSingleton::get()->deferCallback(
+        SystemCallbackType::EndpointCleanupNanoappEvent,
+        std::move(endpointIdPtr),
+        [](SystemCallbackType /* type */, UniquePtr<EndpointId> &&endpointId) {
+          EventLoopManagerSingleton::get()
+              ->getChreMessageHubManager()
+              .cleanupEndpointResources(*endpointId);
+        });
   }
-
-  EventLoopManagerSingleton::get()->deferCallback(
-      SystemCallbackType::EndpointCleanupNanoappEvent, std::move(endpointIdPtr),
-      [](SystemCallbackType /* type */, UniquePtr<EndpointId> &&endpointId) {
-        EventLoopManagerSingleton::get()
-            ->getChreMessageHubManager()
-            .cleanupEndpointResources(*endpointId);
-      });
 
   mChreMessageHub.unregisterEndpoint(endpointId);
 }
 
 void ChreMessageHubManager::cleanupEndpointResources(EndpointId endpointId) {
-  CHRE_ASSERT(inEventLoopThread());
+  CHRE_ASSERT(getCurrentEventLoop() != nullptr);
 
   {
     LockGuard<Mutex> lockGuard(mNanoappPublishedServicesMutex);
@@ -372,7 +462,7 @@ void ChreMessageHubManager::cleanupEndpointResources(EndpointId endpointId) {
     }
   }
 
-  for (size_t i = 0; i < mEndpointReadyEventRequests.size(); ++i) {
+  for (size_t i = 0; i < mEndpointReadyEventRequests.size();) {
     if (mEndpointReadyEventRequests[i].fromEndpointId == endpointId) {
       mEndpointReadyEventRequests.erase(i);
     } else {
@@ -434,9 +524,9 @@ chreMsgEndpointReason ChreMessageHubManager::toChreEndpointReason(
 void ChreMessageHubManager::onMessageToNanoappCallback(
     SystemCallbackType /* type */, UniquePtr<MessageCallbackData> &&data) {
   bool success = false;
-  Nanoapp *nanoapp =
-      EventLoopManagerSingleton::get()->getEventLoop().findNanoappByAppId(
-          data->nanoappId);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  Nanoapp *nanoapp = eventLoop->findNanoappByAppId(data->nanoappId);
   uint32_t messagePermissions = data->messageToNanoapp.messagePermissions;
   if (nanoapp == nullptr) {
     LOGE("Unable to find nanoapp with ID 0x%" PRIx64
@@ -451,11 +541,9 @@ void ChreMessageHubManager::onMessageToNanoappCallback(
          "message with type %" PRIu32 " and permissions 0x%" PRIx32,
          nanoapp->getAppId(), data->messageToNanoapp.messageType,
          data->messageToNanoapp.messagePermissions);
-  } else if (!EventLoopManagerSingleton::get()
-                  ->getEventLoop()
-                  .distributeEventSync(CHRE_EVENT_MSG_FROM_ENDPOINT,
-                                       &data->messageToNanoapp,
-                                       nanoapp->getInstanceId())) {
+  } else if (!eventLoop->distributeEventSync(CHRE_EVENT_MSG_FROM_ENDPOINT,
+                                             &data->messageToNanoapp,
+                                             nanoapp->getInstanceId())) {
     LOGE("Unable to distribute message to nanoapp with ID 0x%" PRIx64,
          nanoapp->getAppId());
   } else {
@@ -473,9 +561,9 @@ void ChreMessageHubManager::onMessageToNanoappCallback(
 
 void ChreMessageHubManager::onSessionStateChangedCallback(
     SystemCallbackType /* type */, UniquePtr<SessionCallbackData> &&data) {
-  Nanoapp *nanoapp =
-      EventLoopManagerSingleton::get()->getEventLoop().findNanoappByAppId(
-          data->nanoappId);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  Nanoapp *nanoapp = eventLoop->findNanoappByAppId(data->nanoappId);
   if (nanoapp == nullptr) {
     LOGE("Unable to find nanoapp with ID 0x%" PRIx64
          " to close the session with ID %" PRIu16,
@@ -483,11 +571,10 @@ void ChreMessageHubManager::onSessionStateChangedCallback(
     return;
   }
 
-  bool success =
-      EventLoopManagerSingleton::get()->getEventLoop().distributeEventSync(
-          data->isClosed ? CHRE_EVENT_MSG_SESSION_CLOSED
-                         : CHRE_EVENT_MSG_SESSION_OPENED,
-          &data->sessionData, nanoapp->getInstanceId());
+  bool success = eventLoop->distributeEventSync(
+      data->isClosed ? CHRE_EVENT_MSG_SESSION_CLOSED
+                     : CHRE_EVENT_MSG_SESSION_OPENED,
+      &data->sessionData, nanoapp->getInstanceId());
   if (!success) {
     LOGE("Unable to process session closed event to nanoapp with ID 0x%" PRIx64,
          nanoapp->getAppId());
@@ -505,15 +592,32 @@ void ChreMessageHubManager::onSessionOpenCompleteCallback(
 
 void ChreMessageHubManager::onMessageFreeCallback(
     std::byte *message, size_t /* length */,
-    MessageFreeCallbackData && /* callbackData */) {
+    MessageFreeCallbackData &&callbackData) {
+  EventLoop *eventLoop = EventLoopManagerSingleton::get()->getEventLoopByAppId(
+      callbackData.nanoappId);
+  if (eventLoop == nullptr) {
+    LOGE("No event loop for nanoapp with ID 0x%" PRIx64
+         " to deliver message free event with message: %p",
+         callbackData.nanoappId, message);
+    EventLoopManagerSingleton::get()
+        ->getChreMessageHubManager()
+        .getAndRemoveFreeCallbackRecord(message);
+    return;
+  }
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::EndpointMessageFreeEvent, message,
-      ChreMessageHubManager::handleMessageFreeCallback);
+      ChreMessageHubManager::handleMessageFreeCallback,
+      /* extraData= */ nullptr, eventLoop);
 }
 
+// TODO(b/475537998): Optimize callbacks to avoid unnecessary global mutex locks
 void ChreMessageHubManager::handleMessageFreeCallback(uint16_t /* type */,
                                                       void *data,
                                                       void * /* extraData */) {
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  auto *mutex = getMultiThreadingApiMutex();
+  mutex->unlock();
   std::optional<CallbackAllocator<MessageFreeCallbackData>::CallbackRecord>
       record = EventLoopManagerSingleton::get()
                    ->getChreMessageHubManager()
@@ -523,14 +627,14 @@ void ChreMessageHubManager::handleMessageFreeCallback(uint16_t /* type */,
          data);
     return;
   }
-
   if (record->metadata.freeCallback == nullptr) {
     return;
   }
 
-  EventLoopManagerSingleton::get()->getEventLoop().invokeMessageFreeFunction(
-      record->metadata.nanoappId, record->metadata.freeCallback,
-      record->message, record->messageSize);
+  eventLoop->invokeMessageFreeFunction(record->metadata.nanoappId,
+                                       record->metadata.freeCallback,
+                                       record->message, record->messageSize);
+  mutex->lock();
 }
 
 void ChreMessageHubManager::onSessionStateChanged(
@@ -570,10 +674,19 @@ void ChreMessageHubManager::onSessionStateChanged(
       sessionCallbackData->sessionData.serviceDescriptor[0] = '\0';
     }
 
-    EventLoopManagerSingleton::get()->deferCallback(
-        SystemCallbackType::EndpointSessionStateChangedEvent,
-        std::move(sessionCallbackData),
-        ChreMessageHubManager::onSessionStateChangedCallback);
+    EventLoop *eventLoop =
+        EventLoopManagerSingleton::get()->getEventLoopByAppId(nanoappId);
+    if (eventLoop == nullptr) {
+      LOGE("No event loop for nanoapp with ID 0x%" PRIx64
+           " to deliver "
+           "session state changed event with session ID %" PRIu16,
+           nanoappId, session.sessionId);
+    } else {
+      EventLoopManagerSingleton::get()->deferCallback(
+          SystemCallbackType::EndpointSessionStateChangedEvent,
+          std::move(sessionCallbackData),
+          ChreMessageHubManager::onSessionStateChangedCallback, eventLoop);
+    }
 
     if (session.initiator == session.peer) {
       // Session between self - only deliver one event
@@ -583,8 +696,7 @@ void ChreMessageHubManager::onSessionStateChanged(
 }
 
 //! Called when a session open is requested.
-void ChreMessageHubManager::onSessionOpenComplete(
-    message::SessionId sessionId) {
+void ChreMessageHubManager::onSessionOpenComplete(SessionId sessionId) {
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::EndpointSessionRequestedEvent,
       NestedDataPtr<SessionId>(sessionId),
@@ -593,7 +705,7 @@ void ChreMessageHubManager::onSessionOpenComplete(
 
 void ChreMessageHubManager::onEndpointReadyEvent(MessageHubId messageHubId,
                                                  EndpointId endpointId) {
-  CHRE_ASSERT(inEventLoopThread());
+  CHRE_ASSERT(getCurrentEventLoop() != nullptr);
 
   for (size_t i = 0; i < mEndpointReadyEventRequests.size(); ++i) {
     EndpointReadyEventData &data = mEndpointReadyEventRequests[i];
@@ -602,9 +714,16 @@ void ChreMessageHubManager::onEndpointReadyEvent(MessageHubId messageHubId,
     bool endpointIdMatches =
         data.endpointId == ENDPOINT_ID_ANY || data.endpointId == endpointId;
     if (messageHubIdMatches && endpointIdMatches) {
-      Nanoapp *nanoapp =
-          EventLoopManagerSingleton::get()->getEventLoop().findNanoappByAppId(
+      EventLoop *eventLoop =
+          EventLoopManagerSingleton::get()->getEventLoopByAppId(
               data.fromEndpointId);
+      if (eventLoop == nullptr) {
+        LOGE("No event loop for nanoapp with ID 0x%" PRIx64
+             " to deliver ready event",
+             data.fromEndpointId);
+        continue;
+      }
+      Nanoapp *nanoapp = eventLoop->findNanoappByAppId(data.fromEndpointId);
       if (nanoapp == nullptr) {
         LOGW("Could not find nanoapp with ID 0x%" PRIx64 " to send ready event",
              data.fromEndpointId);
@@ -621,49 +740,10 @@ void ChreMessageHubManager::onEndpointReadyEvent(MessageHubId messageHubId,
   }
 }
 
-MessageHubId ChreMessageHubManager::findDefaultMessageHubId(
-    EndpointId endpointId) {
-  struct SearchContext {
-    MessageHubId toMessageHubId = MESSAGE_HUB_ID_INVALID;
-    EndpointId toEndpointId;
-  };
-  SearchContext context = {
-      .toEndpointId = endpointId,
-  };
-
-  MessageRouterSingleton::get()->forEachEndpoint(
-      [&context](const MessageHubInfo &hubInfo,
-                 const EndpointInfo &endpointInfo) {
-        if (context.toMessageHubId == MESSAGE_HUB_ID_INVALID &&
-            endpointInfo.id == context.toEndpointId) {
-          context.toMessageHubId = hubInfo.id;
-        }
-      });
-  return context.toMessageHubId;
-}
-
 bool ChreMessageHubManager::doesNanoappHaveLegacyService(uint64_t nanoappId,
                                                          uint64_t serviceId) {
-  struct SearchContext {
-    uint64_t nanoappId;
-    uint64_t serviceId;
-    bool found;
-  };
-  SearchContext context = {
-      .nanoappId = nanoappId,
-      .serviceId = serviceId,
-      .found = false,
-  };
-
-  EventLoopManagerSingleton::get()->getEventLoop().forEachNanoapp(
-      [](const Nanoapp *nanoapp, void *data) {
-        SearchContext *context = static_cast<SearchContext *>(data);
-        if (!context->found && nanoapp->getAppId() == context->nanoappId) {
-          context->found = nanoapp->hasRpcService(context->serviceId);
-        }
-      },
-      &context);
-  return context.found;
+  return EventLoopManagerSingleton::get()->doesNanoappHaveLegacyService(
+      nanoappId, serviceId);
 }
 
 bool ChreMessageHubManager::validateServicesLocked(
@@ -718,57 +798,6 @@ bool ChreMessageHubManager::validateServicesLocked(
     }
   }
   return true;
-}
-
-std::optional<Endpoint> ChreMessageHubManager::searchForEndpoint(
-    MessageHubId messageHubId, EndpointId endpointId,
-    const char *serviceDescriptor) {
-  if (endpointId == ENDPOINT_ID_INVALID) {
-    if (serviceDescriptor == nullptr) {
-      LOGD(
-          "Failed to search for an endpoint: no endpoint ID or service "
-          "descriptor");
-      return std::nullopt;
-    }
-    return MessageRouterSingleton::get()->getEndpointForService(
-        messageHubId, serviceDescriptor);
-  }
-
-  if (serviceDescriptor != nullptr) {
-    if (messageHubId == MESSAGE_HUB_ID_INVALID) {
-      LOGD(
-          "Failed to search for an endpoint: no message hub ID provided with "
-          "endpoint and service descriptor");
-      return std::nullopt;
-    }
-
-    if (!MessageRouterSingleton::get()->doesEndpointHaveService(
-            messageHubId, endpointId, serviceDescriptor)) {
-      LOGD("Failed to search for an endpoint: endpoint 0x%" PRIx64
-           " on hub 0x%" PRIx64 " does not have service %s",
-           messageHubId, endpointId, serviceDescriptor);
-      return std::nullopt;
-    }
-    return Endpoint(messageHubId, endpointId);
-  }
-
-  if (messageHubId == MESSAGE_HUB_ID_INVALID) {
-    messageHubId = findDefaultMessageHubId(endpointId);
-    if (messageHubId == MESSAGE_HUB_ID_INVALID) {
-      LOGD(
-          "Failed to search for an endpoint: no default message hub ID "
-          "found");
-      return std::nullopt;
-    }
-  } else if (!MessageRouterSingleton::get()
-                  ->getEndpointInfo(messageHubId, endpointId)
-                  .has_value()) {
-    LOGD("Failed to search for an endpoint: endpoint 0x%" PRIx64
-         " on hub 0x%" PRIx64 " does not exist",
-         messageHubId, endpointId);
-    return std::nullopt;
-  }
-  return Endpoint(messageHubId, endpointId);
 }
 
 void ChreMessageHubManager::disableReadyEvents(EndpointId fromEndpointId,
@@ -832,10 +861,20 @@ bool ChreMessageHubManager::ChreMessageHubCallback::onMessageReceived(
   messageCallbackData->data = std::move(data);
   messageCallbackData->nanoappId = receiver.endpointId;
 
+  EventLoop *eventLoop = EventLoopManagerSingleton::get()->getEventLoopByAppId(
+      receiver.endpointId);
+  if (eventLoop == nullptr) {
+    LOGE("No event loop for nanoapp with ID 0x%" PRIx64
+         " to deliver message with type %" PRIu32 " and permissions %" PRIu32
+         " with session ID %" PRIu16,
+         receiver.endpointId, messageType, messagePermissions,
+         session.sessionId);
+    return false;
+  }
   return EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::EndpointMessageToNanoappEvent,
       std::move(messageCallbackData),
-      ChreMessageHubManager::onMessageToNanoappCallback);
+      ChreMessageHubManager::onMessageToNanoappCallback, eventLoop);
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::onSessionOpenRequest(
@@ -874,15 +913,13 @@ void ChreMessageHubManager::ChreMessageHubCallback::onSessionClosed(
 
 void ChreMessageHubManager::ChreMessageHubCallback::forEachEndpoint(
     const pw::Function<bool(const EndpointInfo &)> &function) {
-  EventLoopManagerSingleton::get()->getEventLoop().onMatchingNanoappEndpoint(
-      function);
+  EventLoopManagerSingleton::get()->onMatchingNanoappEndpoint(function);
 }
 
 std::optional<EndpointInfo>
 ChreMessageHubManager::ChreMessageHubCallback::getEndpointInfo(
     EndpointId endpointId) {
-  return EventLoopManagerSingleton::get()->getEventLoop().getEndpointInfo(
-      endpointId);
+  return EventLoopManagerSingleton::get()->getEndpointInfo(endpointId);
 }
 
 std::optional<EndpointId>
@@ -899,9 +936,8 @@ ChreMessageHubManager::ChreMessageHubCallback::getEndpointForService(
   }
 
   {
-    ConditionalLockGuard<Mutex> lockGuard(
-        mChreMessageHubManager->mNanoappPublishedServicesMutex,
-        !inEventLoopThread());
+    LockGuard<Mutex> lockGuard(
+        mChreMessageHubManager->mNanoappPublishedServicesMutex);
     for (const NanoappServiceData &service :
          mChreMessageHubManager->mNanoappPublishedServices) {
       if (std::strcmp(serviceDescriptor,
@@ -940,14 +976,12 @@ void ChreMessageHubManager::ChreMessageHubCallback::forEachService(
   }
 
   {
-    ConditionalLockGuard<Mutex> lockGuard(
-        mChreMessageHubManager->mNanoappPublishedServicesMutex,
-        !inEventLoopThread());
+    LockGuard<Mutex> lockGuard(
+        mChreMessageHubManager->mNanoappPublishedServicesMutex);
     for (const NanoappServiceData &service :
          mChreMessageHubManager->mNanoappPublishedServices) {
       std::optional<EndpointInfo> endpointInfo =
-          EventLoopManagerSingleton::get()->getEventLoop().getEndpointInfo(
-              service.nanoappId);
+          EventLoopManagerSingleton::get()->getEndpointInfo(service.nanoappId);
       if (endpointInfo.has_value()) {
         ServiceInfo serviceInfo(service.serviceInfo.serviceDescriptor,
                                 service.serviceInfo.majorVersion,
@@ -962,8 +996,7 @@ void ChreMessageHubManager::ChreMessageHubCallback::forEachService(
     }
   }
 
-  EventLoopManagerSingleton::get()->getEventLoop().onMatchingNanoappService(
-      function);
+  EventLoopManagerSingleton::get()->onMatchingNanoappService(function);
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::onHubRegistered(
@@ -1009,6 +1042,101 @@ void ChreMessageHubManager::ChreMessageHubCallback::onEndpointRegistered(
 void ChreMessageHubManager::ChreMessageHubCallback::onEndpointUnregistered(
     MessageHubId /* messageHubId */, EndpointId /* endpointId */) {
   // Ignore - we only care about registered endpoints
+}
+
+void ChreMessageHubManager::ChreMessageHubCallback::onRegisterDataFlowSink(
+    DataFlowSinkRegistration &&registration) {
+#if CHRE_DATA_FLOW_SUPPORT_ENABLED
+  auto data = MakeUnique<DataFlowSinkRegistration>(std::move(registration));
+  if (data.isNull()) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::DataFlowSinkRegisteredEvent, std::move(data),
+      [](SystemCallbackType /* type */,
+         UniquePtr<DataFlowSinkRegistration> &&data) {
+        EventLoopManagerSingleton::get()
+            ->getDataFlowManager()
+            .onRegisterDataFlowSink(std::move(*data));
+      });
+#else
+  UNUSED_VAR(registration);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowSinkUnregistered(
+    const DataFlowSinkUnregistration &unregistration) {
+#if CHRE_DATA_FLOW_SUPPORT_ENABLED
+  auto data = MakeUnique<DataFlowSinkUnregistration>(unregistration);
+  if (data.isNull()) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::DataFlowSinkUnregisteredEvent, std::move(data),
+      [](SystemCallbackType /* type */,
+         UniquePtr<DataFlowSinkUnregistration> &&data) {
+        EventLoopManagerSingleton::get()
+            ->getDataFlowManager()
+            .onDataFlowSinkUnregistered(*data);
+      });
+#else
+  UNUSED_VAR(unregistration);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowStopped(
+    const DataFlowStopped &stopped) {
+#if CHRE_DATA_FLOW_SUPPORT_ENABLED
+  auto data = MakeUnique<DataFlowId>(stopped.dataFlowId);
+  if (data.isNull()) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::DataFlowStoppedEvent, std::move(data),
+      [](SystemCallbackType /* type */, UniquePtr<DataFlowId> &&data) {
+        EventLoopManagerSingleton::get()
+            ->getDataFlowManager()
+            .onDataFlowStopped(*data);
+      });
+#else
+  UNUSED_VAR(stopped);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+void ChreMessageHubManager::ChreMessageHubCallback::onDataFlowAlert(
+    const DataFlowAlert &alert) {
+#if CHRE_DATA_FLOW_SUPPORT_ENABLED
+  struct ChreDataFlowAlert {
+    DataFlowId dataFlowId;
+    DynamicVector<Endpoint> receiverEndpoints;
+  };
+
+  UniquePtr<ChreDataFlowAlert> data = MakeUnique<ChreDataFlowAlert>();
+  if (data.isNull()) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+
+  data->dataFlowId = alert.dataFlowId;
+  for (const Endpoint &endpoint : alert.receiverEndpoints) {
+    data->receiverEndpoints.push_back(endpoint);
+  }
+
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::DataFlowAlertEvent, std::move(data),
+      [](SystemCallbackType /* type */, UniquePtr<ChreDataFlowAlert> &&data) {
+        EventLoopManagerSingleton::get()->getDataFlowManager().onDataFlowAlert(
+            data->dataFlowId, data->receiverEndpoints);
+      });
+#else
+  UNUSED_VAR(alert);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
 void ChreMessageHubManager::ChreMessageHubCallback::pw_recycle() {

@@ -251,7 +251,7 @@ DRAM_REGION_FUNCTION int generateHubInfoResponse(uint16_t hostClientId) {
 }
 
 DRAM_REGION_FUNCTION bool dequeueMessage(PendingMessage pendingMsg) {
-  LOGV("%s: message type %d", __func__, pendingMsg.type);
+  LOGV("%s: message type %d", __func__, static_cast<int>(pendingMsg.type));
   bool result = false;
   switch (pendingMsg.type) {
     case PendingMessageType::NanoappMessageToHost:
@@ -297,7 +297,8 @@ DRAM_REGION_FUNCTION bool enqueueMessage(const PendingMessage message) {
 DRAM_REGION_FUNCTION bool buildAndEnqueueMessage(
     PendingMessageType msgType, size_t initialBufferSize,
     MessageBuilderFunction *buildMsgFunc, void *cookie) {
-  LOGV("%s: message type %d, size %zu", __func__, msgType, initialBufferSize);
+  LOGV("%s: message type %d, size %zu", __func__, static_cast<int>(msgType),
+       initialBufferSize);
   bool pushed = false;
 
   auto builder = MakeUnique<ChreFlatBufferBuilder>(initialBufferSize);
@@ -430,6 +431,41 @@ DRAM_REGION_FUNCTION void sendDebugDumpResponse(uint16_t hostClientId,
   buildAndEnqueueMessage(PendingMessageType::DebugDumpResponse, kInitialSize,
                          msgBuilder, &data);
 }
+
+#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
+template <typename SocketDataType>
+struct BtSocketOpenHandler;
+
+template <>
+struct BtSocketOpenHandler<BleL2capCocSocketData> {
+  static constexpr bool kIsSupported = true;
+};
+
+template <>
+struct BtSocketOpenHandler<BtRfcommChannelSocketData> {
+#ifdef CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
+  static constexpr bool kIsSupported = true;
+#else
+  static constexpr bool kIsSupported = false;
+#endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
+};
+#endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
+
+template <typename SocketDataType>
+void handleBtSocketOpenImpl(const SocketDataType &socketData) {
+#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
+  if (BtSocketOpenHandler<SocketDataType>::kIsSupported) {
+    EventLoopManagerSingleton::get()
+        ->getBleSocketManager()
+        .handleSocketOpenedByHost(socketData);
+    return;
+  }
+#endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
+  getHostCommsManager().sendBtSocketOpenResponse(
+      socketData.socketId, /*success=*/false,
+      /*reason=*/"Socket offload not supported");
+}
+
 }  // anonymous namespace
 
 DRAM_REGION_FUNCTION void sendDebugDumpResultToHost(uint16_t hostClientId,
@@ -600,8 +636,7 @@ DRAM_REGION_FUNCTION void HostLinkBase::receive(HostLinkBase *instance,
                                                 void *message,
                                                 size_t messageLen) {
   LOGV("%s: message len %zu", __func__, messageLen);
-  if (!instance->mInitialized) {
-    instance->mInitialized = true;
+  if (!instance->mInitialized.exchange(true)) {
     instance->mInitCv.notify_one();
   }
 
@@ -767,7 +802,8 @@ DRAM_REGION_FUNCTION bool HostLink::sendBtSocketGetCapabilitiesResponse(
       rfcommMaxFrameSize};
 
   auto msgBuilder = [](ChreFlatBufferBuilder &builder, void *cookie) {
-    const auto data = static_cast<const BtSocketOpenResponseData *>(cookie);
+    const auto data =
+        static_cast<const BtSocketCapabilitiesResponseData *>(cookie);
     HostProtocolChre::encodeBtSocketGetCapabilitiesResponse(
         builder, data->leCocNumberOfSupportedSockets, data->leCocMtu,
         data->rfcommNumberOfSupportedSockets, data->rfcommMaxFrameSize);
@@ -798,8 +834,8 @@ DRAM_REGION_FUNCTION bool HostLink::sendBtSocketOpenResponse(
                                 msgBuilder, &btSocketOpenResponseData);
 }
 
-DRAM_REGION_FUNCTION bool HostLink::sendBtSocketCloseToHost(
-    uint64_t socketId, const char *reason) {
+DRAM_REGION_FUNCTION bool HostLink::sendBtSocketClose(uint64_t socketId,
+                                                      const char *reason) {
   struct BtSocketCloseData {
     uint64_t socketId;
     const char *reason;
@@ -954,12 +990,18 @@ DRAM_REGION_FUNCTION void HostLinkBase::sendNanoappTokenDatabaseInfo(
   auto msgBuilder = [](ChreFlatBufferBuilder &builder, void *cookie) {
     auto *args = static_cast<DatabaseInfoArgs *>(cookie);
     uint16_t instanceId;
-    EventLoopManagerSingleton::get()
-        ->getEventLoop()
-        .findNanoappInstanceIdByAppId(args->appId, &instanceId);
-    HostProtocolChre::encodeNanoappTokenDatabaseInfo(
-        builder, instanceId, args->appId, args->tokenDatabaseOffset,
-        args->tokenDatabaseSize);
+    EventLoop *eventLoop =
+        EventLoopManagerSingleton::get()->getEventLoopByAppId(args->appId);
+    if (eventLoop == nullptr) {
+      LOGE("Could not find event loop for app ID 0x%" PRIx64, args->appId);
+    } else if (!eventLoop->findNanoappInstanceIdByAppId(args->appId,
+                                                        &instanceId)) {
+      LOGE("Could not find instance ID for app ID 0x%" PRIx64, args->appId);
+    } else {
+      HostProtocolChre::encodeNanoappTokenDatabaseInfo(
+          builder, instanceId, args->appId, args->tokenDatabaseOffset,
+          args->tokenDatabaseSize);
+    }
   };
 
   buildAndEnqueueMessage(PendingMessageType::NanoappTokenDatabaseInfo,
@@ -1025,15 +1067,13 @@ HostMessageHandlers::handleBtSocketCapabilitiesRequest() {
 DRAM_REGION_FUNCTION void HostMessageHandlers::handleBtSocketOpen(
     uint64_t /* hubId */, const BleL2capCocSocketData &socketData,
     const char * /* name */, uint32_t /* psm */) {
-#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
-  EventLoopManagerSingleton::get()
-      ->getBleSocketManager()
-      .handleSocketOpenedByHost(socketData);
-#else
-  getHostCommsManager().sendBtSocketOpenResponse(
-      socketData.socketId, /*success=*/false,
-      /*reason=*/"Socket offload not supported");
-#endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
+  handleBtSocketOpenImpl(socketData);
+}
+
+DRAM_REGION_FUNCTION void HostMessageHandlers::handleBtSocketOpen(
+    uint64_t /* hubId */, const BtRfcommChannelSocketData &socketData,
+    const char * /* name */, uint32_t /* psm */) {
+  handleBtSocketOpenImpl(socketData);
 }
 
 DRAM_REGION_FUNCTION void HostMessageHandlers::handleBtSocketClosed(

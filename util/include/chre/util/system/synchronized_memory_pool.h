@@ -83,6 +83,13 @@ class SynchronizedMemoryPool : public NonCopyable {
     return getFreeBlockCount() == 0;
   }
 
+  /**
+   * @return True if the memory pool is empty (contains no allocated elements).
+   */
+  bool empty() {
+    return mMemoryPool.empty();
+  }
+
  private:
   //! The mutex used to guard access to this memory pool.
   Mutex mMutex;

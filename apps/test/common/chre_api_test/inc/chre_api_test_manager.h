@@ -21,12 +21,15 @@
 #include <cstdint>
 
 #include "chre/re.h"
+#include "chre/util/dynamic_vector.h"
 #include "chre/util/pigweed/rpc_server.h"
 #include "chre/util/singleton.h"
 #include "chre_api/chre.h"
 #include "chre_api_test.rpc.pb.h"
 
 using ::chre::Optional;
+
+class ChreApiTestManager;
 
 /**
  * Contains signature-generated RPC functions for the ChreApiTest service.
@@ -35,6 +38,8 @@ class ChreApiTestService final
     : public chre::rpc::pw_rpc::nanopb::ChreApiTestService::Service<
           ChreApiTestService> {
  public:
+  explicit ChreApiTestService(ChreApiTestManager &manager)
+      : mManager(manager) {}
   /**
    * Returns the BLE capabilities.
    */
@@ -46,6 +51,31 @@ class ChreApiTestService final
    */
   pw::Status ChreBleGetFilterCapabilities(const google_protobuf_Empty &request,
                                           chre_rpc_Capabilities &response);
+
+  /**
+   * Returns the WiFi capabilities.
+   */
+  pw::Status ChreWifiGetCapabilities(const google_protobuf_Empty &request,
+                                     chre_rpc_Capabilities &response);
+
+  /**
+   * Returns the GNSS capabilities.
+   */
+  pw::Status ChreGnssGetCapabilities(const google_protobuf_Empty &request,
+                                     chre_rpc_Capabilities &response);
+
+  /**
+   * Configures WiFi scan monitoring.
+   */
+  pw::Status ChreWifiConfigureScanMonitorAsync(
+      const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
+      chre_rpc_Status &response);
+
+  /**
+   * Returns the WWAN capabilities.
+   */
+  pw::Status ChreWwanGetCapabilities(const google_protobuf_Empty &request,
+                                     chre_rpc_Capabilities &response);
 
   /**
    * Finds the default sensor and returns the handle in the output.
@@ -115,11 +145,25 @@ class ChreApiTestService final
       chre_rpc_ChreGetHostEndpointInfoOutput &response);
 
   /**
-   * Starts a BLE scan synchronously. Waits for the CHRE_EVENT_BLE_ASYNC_RESULT
-   * event.
+   * Sends a packet to the socket and gets the send status.
+   */
+  pw::Status ChreBleSocketSend(const chre_rpc_ChreBleSocketPacket &request,
+                               chre_rpc_ChreBleSocketSendStatus &response);
+
+  /**
+   * Starts a BLE scan synchronously. Waits for the
+   * CHRE_EVENT_BLE_ASYNC_RESULT event.
    */
   void ChreBleStartScanSync(const chre_rpc_ChreBleStartScanAsyncInput &request,
                             ServerWriter<chre_rpc_GeneralSyncMessage> &writer);
+
+  /**
+   * Starts a BLE scan synchronously using the v1.9 APIs. Waits for the
+   * CHRE_EVENT_BLE_ASYNC_RESULT event.
+   */
+  void ChreBleStartScanSyncV1_9(
+      const chre_rpc_ChreBleStartScanAsyncInputV1_9 &request,
+      ServerWriter<chre_rpc_GeneralSyncMessage> &writer);
 
   /**
    * Stops a BLE scan synchronously. Waits for the CHRE_EVENT_BLE_ASYNC_RESULT
@@ -129,17 +173,46 @@ class ChreApiTestService final
                            ServerWriter<chre_rpc_GeneralSyncMessage> &writer);
 
   /**
-   * Gathers events that match the input filter before the timeout in ns or
-   * the max event count.
+   * Stops a BLE scan synchronously using the v1.9 APIs. Waits for the
+   * CHRE_EVENT_BLE_ASYNC_RESULT event.
    */
-  void GatherEvents(const chre_rpc_GatherEventsInput &request,
-                    ServerWriter<chre_rpc_GeneralEventsMessage> &writer);
+  void ChreBleStopScanSyncV1_9(
+      const google_protobuf_Empty &request,
+      ServerWriter<chre_rpc_GeneralSyncMessage> &writer);
 
   /**
    * Starts to read the RSSI
    */
   void ChreBleReadRssiSync(const chre_rpc_ChreBleReadRssiRequest &request,
                            ServerWriter<chre_rpc_ChreBleReadRssiEvent> &writer);
+
+  /**
+   * Waits for the CHRE_EVENT_BLE_SOCKET_CONNECTION event.
+   */
+  void ChreBleSocketOpenedSync(
+      const google_protobuf_Empty &request,
+      ServerWriter<chre_rpc_ChreBleSocketConnectionEvent> &writer);
+
+  /**
+   * Waits for the CHRE_EVENT_BLE_SOCKET_PACKET event.
+   */
+  void ChreBleSocketReceiveSync(
+      const google_protobuf_Empty &request,
+      ServerWriter<chre_rpc_ChreBleSocketPacketEvent> &writer);
+
+  /**
+   * Waits for the CHRE_EVENT_BLE_SOCKET_DISCONNECTION event.
+   */
+  void ChreBleSocketClosedSync(
+      const google_protobuf_Empty &request,
+      ServerWriter<chre_rpc_ChreBleSocketDisconnectionEvent> &writer);
+
+  /**
+   * Gathers events that match the input filter before the timeout in ns or
+   * the max event count.
+   */
+  void GatherEvents(const chre_rpc_GatherEventsInput &request,
+                    ServerWriter<chre_rpc_GeneralEventsMessage> &writer);
 
   /**
    * Handles a BLE event from CHRE.
@@ -178,13 +251,49 @@ class ChreApiTestService final
   void handleHostEndpointNotificationEvent(
       const chreHostEndpointNotification *data);
 
- private:
   /**
-   * Sets the synchronous timeout timer for the active sync message.
+   * Handles BLE socket connection event from CHRE.
    *
-   * @return                     if the operation was successful.
+   * @param data                the data from the event.
    */
-  bool startSyncTimer();
+  void handleBleSocketConnectionEvent(const chreBleSocketConnectionEvent *data);
+
+  /**
+   * Handles BLE socket packet event from CHRE.
+   *
+   * @param data                the data from the event.
+   */
+  void handleBleSocketPacketEvent(const chreBleSocketPacketEvent *data);
+
+  /**
+   * Handles BLE socket disconnection event from CHRE.
+   *
+   * @param data                the data from the event.
+   */
+  void handleBleSocketDisconnectionEvent(
+      const chreBleSocketDisconnectionEvent *data);
+
+ private:
+  template <typename T>
+  void finishAndCloseWriter(
+      Optional<ChreApiTestService::ServerWriter<T>> &writer);
+
+  template <typename T>
+  void sendFinishAndCloseWriter(
+      Optional<ChreApiTestService::ServerWriter<T>> &writer, const T &message);
+
+  template <typename T>
+  void sendFailureAndFinishCloseWriter(
+      Optional<ChreApiTestService::ServerWriter<T>> &writer);
+
+  /**
+   * Sets the synchronous timer for the active sync message. Sends a failure
+   * message and closes the writer if unsuccessful.
+   *
+   * @param writer Writer to close if operation is unsuccessful.
+   */
+  template <typename T>
+  void startRpcSyncTimer(Optional<ChreApiTestService::ServerWriter<T>> &writer);
 
   /**
    * The following functions validate the RPC input: request, calls the
@@ -201,11 +310,31 @@ class ChreApiTestService final
   bool validateInputAndCallChreBleGetFilterCapabilities(
       const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
 
+  bool validateInputAndCallChreWifiGetCapabilities(
+      const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
+
+  bool validateInputAndCallChreGnssGetCapabilities(
+      const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
+
+  bool validateInputAndCallChreWifiConfigureScanMonitorAsync(
+      const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
+      chre_rpc_Status &response);
+
+  bool validateInputAndCallChreWwanGetCapabilities(
+      const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
+
   bool validateInputAndCallChreBleStartScanAsync(
       const chre_rpc_ChreBleStartScanAsyncInput &request,
       chre_rpc_Status &response);
 
+  bool validateInputAndCallChreBleStartScanAsyncV1_9(
+      const chre_rpc_ChreBleStartScanAsyncInputV1_9 &request,
+      chre_rpc_Status &response);
+
   bool validateInputAndCallChreBleStopScanAsync(
+      const google_protobuf_Empty &request, chre_rpc_Status &response);
+
+  bool validateInputAndCallChreBleStopScanAsyncV1_9(
       const google_protobuf_Empty &request, chre_rpc_Status &response);
 
   bool validateInputAndCallChreBleReadRssiAsync(
@@ -252,6 +381,10 @@ class ChreApiTestService final
       const chre_rpc_ChreGetHostEndpointInfoInput &request,
       chre_rpc_ChreGetHostEndpointInfoOutput &response);
 
+  bool validateInputAndCallChreBleSocketSend(
+      const chre_rpc_ChreBleSocketPacket &request,
+      chre_rpc_ChreBleSocketSendStatus &response);
+
   /**
    * Handle assigning the data to the GeneralEventsMessage proto received from
    * a CHRE_AUDIO_DATA_EVENT event.
@@ -260,6 +393,40 @@ class ChreApiTestService final
    * @param data        The data received in the event.
    */
   bool handleChreAudioDataEvent(const chreAudioDataEvent *data);
+
+  /**
+   * Handle assigning the data to the GeneralEventsMessage proto received from
+   * a CHRE_WIFI_SCAN_RESULT event.
+   *
+   * @param event       The data received in the event.
+   */
+  bool handleChreWifiScanEvent(const chreWifiScanEvent *event);
+
+  /**
+   * Handle assigning the data to the GeneralEventsMessage proto received from
+   * a CHRE_ASYNC_RESULT event.
+   *
+   * @param event       The data received in the event.
+   */
+  bool handleChreAsyncResult(const chreAsyncResult *event);
+
+  /**
+   * Initializes mGeneralEventsMessage for a WiFi scan event.
+   *
+   * @param event       The data received in the event.
+   * @return            A reference to the initialized ChreWifiScanEvent proto.
+   */
+  chre_rpc_ChreWifiScanEvent &initChreWifiScanEventMessage(
+      const chreWifiScanEvent *event);
+
+  /**
+   * Fills in a ChreWifiScanResult proto from a chreWifiScanResult struct.
+   *
+   * @param protoResult The proto message to fill in.
+   * @param result      The data received in the event.
+   */
+  void fillChreWifiScanResult(chre_rpc_ChreWifiScanResult &protoResult,
+                              const chreWifiScanResult &result);
 
   /**
    * Handle sending a single message to host. Asserts success on event write.
@@ -305,6 +472,13 @@ class ChreApiTestService final
   constexpr static uint32_t kMaxNumEventTypes =
       10;  // declared in chre_api_test.options
 
+  constexpr static size_t kMaxSocketDataLength = 2048;
+
+  struct SocketTracker {
+    chre_rpc_ChreBleSocketConnectionEvent socketInfo;
+    bool connected = true;
+  };
+
   /**
    * Used for sync API calls where a ChreAsyncResult is expected.
    * Only one sync API call may be made at a time.
@@ -326,6 +500,36 @@ class ChreApiTestService final
    */
   Optional<ServerWriter<chre_rpc_ChreBleReadRssiEvent>> mRssiWriter;
 
+  /**
+   * Used for synchronous CHRE BLE Socket Opened request.
+   */
+  Optional<ServerWriter<chre_rpc_ChreBleSocketConnectionEvent>>
+      mSocketOpenedWriter;
+
+  /**
+   * Used for synchronous CHRE BLE Receive request.
+   */
+  Optional<ServerWriter<chre_rpc_ChreBleSocketPacketEvent>>
+      mSocketReceiveWriter;
+
+  /**
+   * Used for synchronous CHRE BLE Socket Closed request.
+   */
+  Optional<ServerWriter<chre_rpc_ChreBleSocketDisconnectionEvent>>
+      mSocketClosedWriter;
+
+  Optional<SocketTracker> mSocketTracker;
+
+  Optional<chre_rpc_ChreBleSocketPacket> mSocketSendPacket;
+
+  Optional<chre_rpc_ChreBleSocketPacketEvent> mSocketReceivePacket;
+
+  /**
+   * Whether the nanoapp has received a CHRE_EVENT_BLE_SOCKET_DISCONNECTION
+   * event.
+   */
+  bool mReceivedSocketDisconnect = false;
+
   /*
    * Variables to control synchronization for sync events calls.
    * Only one sync event call may be made at a time.
@@ -336,6 +540,17 @@ class ChreApiTestService final
   uint32_t mEventTypeCount;
   uint32_t mEventExpectedCount;
   uint32_t mEventSentCount;
+
+  /**
+   * General events message.
+   */
+  chre_rpc_GeneralEventsMessage mGeneralEventsMessage;
+
+  /**
+   * Reference to the parent manager instance. This reference must remain
+   * valid throughout the lifetime of this service object.
+   */
+  ChreApiTestManager &mManager;
 };
 
 /**
@@ -343,6 +558,12 @@ class ChreApiTestService final
  */
 class ChreApiTestManager {
  public:
+  /**
+   * Initializes the mChreApiTestService member with a reference to this
+   * manager instance, ensuring RPC callbacks interact with the correct server.
+   */
+  ChreApiTestManager() : mChreApiTestService(*this) {}
+
   /**
    * Allows the manager to do any init necessary as part of nanoappStart.
    */
@@ -378,6 +599,12 @@ class ChreApiTestManager {
   ChreApiTestService mChreApiTestService;
 };
 
-typedef chre::Singleton<ChreApiTestManager> ChreApiTestManagerSingleton;
+class ChreApiTestManagerApp1 : public ChreApiTestManager {};
+typedef chre::Singleton<ChreApiTestManagerApp1> ChreApiTestManagerSingleton;
+
+#ifdef CHRE_NANOAPP_INTERNAL
+class ChreApiTestManagerApp2 : public ChreApiTestManager {};
+typedef chre::Singleton<ChreApiTestManagerApp2> ChreApiTest2ManagerSingleton;
+#endif  // CHRE_NANOAPP_INTERNAL
 
 #endif  // CHRE_API_TEST_MANAGER_H_

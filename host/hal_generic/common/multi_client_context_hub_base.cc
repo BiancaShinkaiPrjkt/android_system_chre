@@ -19,12 +19,15 @@
 #include <chre/platform/shared/host_protocol_common.h>
 #include <chre_host/generated/host_messages_generated.h>
 #include <chre_host/log.h>
+#include "android-base/parseint.h"
 #include "chre/common.h"
 #include "chre/event.h"
 #include "chre_host/config_util.h"
 #include "chre_host/fragmented_load_transaction.h"
 #include "chre_host/hal_error.h"
 #include "chre_host/host_protocol_host.h"
+#include "chre_host/time_util.h"
+
 #include "error_util.h"
 #include "hal_client_id.h"
 #include "permissions_util.h"
@@ -32,6 +35,10 @@
 #include <android_chre_flags.h>
 #include <system/chre/core/chre_metrics.pb.h>
 #include <chrono>
+#include <cstdint>
+#include <optional>
+#include <regex>
+#include <sstream>
 
 namespace android::hardware::contexthub::common::implementation {
 
@@ -112,6 +119,22 @@ inline ScopedAStatus fromServiceError(HalError errorCode) {
 inline ScopedAStatus fromResult(bool result) {
   return result ? ScopedAStatus::ok()
                 : fromServiceError(HalError::OPERATION_FAILED);
+}
+
+std::optional<int64_t> tryExtractEstimatedHostOffset(const std::string &str) {
+  std::regex offset_regex("estimatedHostTimeOffset=(-?\\d+)");
+  auto it = std::sregex_iterator(str.begin(), str.end(), offset_regex);
+  if (it == std::sregex_iterator()) {
+    return std::nullopt;
+  }
+  std::smatch match = *it;
+  if (match.size() > 1) {
+    int64_t host_offset = 0;
+    if (base::ParseInt(match[1].str(), &host_offset)) {
+      return host_offset;
+    }
+  }
+  return std::nullopt;
 }
 
 }  // anonymous namespace
@@ -224,7 +247,8 @@ bool MultiClientContextHubBase::sendFragmentedLoadRequest(
       builder, request, /* respondBeforeStart= */ false);
   HostProtocolHost::mutateHostClientId(builder.GetBufferPointer(),
                                        builder.GetSize(), clientId);
-  return mConnection->sendMessage(builder);
+  return mConnection->sendMessage(builder,
+                                  mConnection->getLoadRequestTimeout());
 }
 
 ScopedAStatus MultiClientContextHubBase::unloadNanoapp(int32_t contextHubId,
@@ -778,11 +802,16 @@ void MultiClientContextHubBase::onDebugDumpData(
     const ::chre::fbs::DebugDumpDataT &data) {
   auto str = std::string(reinterpret_cast<const char *>(data.debug_str.data()),
                          data.debug_str.size());
+  if (mEstimatedHostTimeOffset == std::nullopt) {
+    mEstimatedHostTimeOffset = tryExtractEstimatedHostOffset(str);
+  }
+  str = chre::appendWalltimeToTimestamp(str, mEstimatedHostTimeOffset);
   debugDumpAppend(str);
 }
 
 void MultiClientContextHubBase::onDebugDumpComplete(
     const ::chre::fbs::DebugDumpResponseT &response) {
+  mEstimatedHostTimeOffset = std::nullopt;
   if (!response.success) {
     LOGE("Dumping debug information fails");
   }
@@ -1036,7 +1065,8 @@ void MultiClientContextHubBase::onChreDisconnected() {
   }
 }
 
-void MultiClientContextHubBase::onChreRestarted() {
+void MultiClientContextHubBase::onChreReconnected(bool /*chreRestarted*/) {
+  // TODO(b/474149600): Handle cases that CHRE reconnected but not restarted.
   mIsWifiAvailable.reset();
   mEventLogger.logContextHubRestart();
   mHalClientManager->handleChreRestart();
@@ -1101,6 +1131,7 @@ binder_status_t MultiClientContextHubBase::dump(int fd,
 }
 
 bool MultiClientContextHubBase::requestDebugDump() {
+  mEstimatedHostTimeOffset = std::nullopt;
   flatbuffers::FlatBufferBuilder builder;
   HostProtocolHost::encodeDebugDumpRequest(builder);
   return mConnection->sendMessage(builder);

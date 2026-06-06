@@ -15,10 +15,12 @@
  */
 
 #include "chre/platform/platform_nanoapp.h"
+#include "chre/platform/shared/dram_vote_client.h"
 #include "chre/platform/shared/libc/dlfcn.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/platform/shared/nanoapp_dso_util.h"
 #include "chre/util/system/napp_permissions.h"
+#include "chre/variant/config.h"
 
 #include <cinttypes>
 
@@ -67,13 +69,17 @@ bool PlatformNanoappBase::copyNanoappFragment(const void *buffer,
   return success;
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return mIsStatic || dlinit(mDsoHandle) == 0;
+}
+
 bool PlatformNanoapp::start() {
   bool success = false;
 
   if (!openNanoapp()) {
     LOGE("Failed to open the nanoapp");
   } else if (mAppInfo != nullptr) {
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   } else {
     LOGE("app info was null - unable to start nanoapp");
   }
@@ -129,6 +135,7 @@ bool PlatformNanoappBase::isLoaded() const {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
 }
@@ -181,11 +188,20 @@ bool PlatformNanoappBase::verifyNanoappInfo() {
   return success;
 }
 
-bool PlatformNanoappBase::openNanoapp() {
+bool PlatformNanoapp::isOpen() const {
+  // Note: mDsoHandle and mAppBinary will always be nullptr for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
+}
+
+bool PlatformNanoapp::openNanoapp() {
+  if (isOpen()) {
+    return true;
+  }
+
+  DramAccessGuard dramAccessGuard;
+
   bool success = false;
-  if (mIsStatic) {
-    success = true;
-  } else if (mAppBinary != nullptr) {
+  if (mAppBinary != nullptr) {
     if (mDsoHandle != nullptr) {
       LOGE("Trying to reopen an existing buffer");
     } else {
@@ -199,6 +215,7 @@ bool PlatformNanoappBase::openNanoapp() {
   }
 
   if (mAppBinary != nullptr) {
+    dlclosebinary(mDsoHandle);
     nanoappBinaryDramFree(mAppBinary);
     mAppBinary = nullptr;
   }
@@ -208,9 +225,7 @@ bool PlatformNanoappBase::openNanoapp() {
 
 void PlatformNanoappBase::closeNanoapp() {
   if (mDsoHandle != nullptr) {
-    // Force DRAM access since dl* functions are only safe to call with DRAM
-    // available.
-    forceDramAccess();
+    DramAccessGuard dramAccessGuard;
     mAppInfo = nullptr;
     if (dlclose(mDsoHandle) != 0) {
       LOGE("dlclose failed");

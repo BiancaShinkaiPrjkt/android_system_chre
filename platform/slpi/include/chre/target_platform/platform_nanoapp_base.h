@@ -21,6 +21,7 @@
 #include <cstdint>
 
 #include "chre/platform/shared/nanoapp_support_lib_dso.h"
+#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -85,6 +86,11 @@ class PlatformNanoappBase {
   bool isLoaded() const;
 
   /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
+  /**
    * @return true if the app runs in micro-image.
    */
   bool isUimgApp() const;
@@ -136,12 +142,6 @@ class PlatformNanoappBase {
 
   //! The number of bytes of the binary that has been loaded so far.
   size_t mBytesLoaded = 0;
-
-  /**
-   * Calls through to openNanoappFromBuffer or openNanoappFromFile, depending on
-   * how this nanoapp was loaded.
-   */
-  bool openNanoapp();
 
   /**
    * Calls dlopenbuf on the app binary, and fetches and validates the app info

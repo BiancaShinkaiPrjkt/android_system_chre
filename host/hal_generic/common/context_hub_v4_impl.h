@@ -20,6 +20,7 @@
 
 #include <array>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -30,11 +31,18 @@
 #include <chre_host/generated/host_messages_generated.h>
 #include <flatbuffers/flatbuffers.h>
 
+#include "data_flow_manager.h"
 #include "message_hub_manager.h"
+#include "pw_status/status.h"
+#include "region_allocator.h"
+#include "wakelock_manager.h"
 
 namespace android::hardware::contexthub::common::implementation {
 
 using ::aidl::android::hardware::contexthub::BnEndpointCommunication;
+using ::aidl::android::hardware::contexthub::DataFlowId;
+using ::aidl::android::hardware::contexthub::DataFlowInfo;
+using ::aidl::android::hardware::contexthub::DataFlowSinkRegistrationParams;
 using ::aidl::android::hardware::contexthub::EndpointId;
 using ::aidl::android::hardware::contexthub::EndpointInfo;
 using ::aidl::android::hardware::contexthub::HubInfo;
@@ -43,6 +51,8 @@ using ::aidl::android::hardware::contexthub::IEndpointCommunication;
 using ::aidl::android::hardware::contexthub::Message;
 using ::aidl::android::hardware::contexthub::MessageDeliveryStatus;
 using ::aidl::android::hardware::contexthub::Reason;
+using ::aidl::android::hardware::contexthub::SharedDataRegion;
+using ::aidl::android::hardware::contexthub::SharedDataRegionRequirements;
 using ::ndk::ScopedAStatus;
 
 /**
@@ -53,11 +63,20 @@ class ContextHubV4Impl {
  public:
   using SendMessageFn =
       std::function<bool(const flatbuffers::FlatBufferBuilder &builder)>;
-
-  explicit ContextHubV4Impl(SendMessageFn sendMessageFn)
-      : mManager(std::bind(&ContextHubV4Impl::unlinkDeadHostHub, this,
+  ContextHubV4Impl(SendMessageFn sendMessageFn,
+                   const std::shared_ptr<RegionAllocator> &regionAllocator,
+                   const std::shared_ptr<WakelockManager> &wakelockManager)
+      : mDataFlowManager(
+            maybeCreateDataFlowManager(this, regionAllocator, wakelockManager)),
+        mManager(mDataFlowManager,
+                 std::bind(&ContextHubV4Impl::unlinkDeadHostHub, this,
                            std::placeholders::_1)),
-        mSendMessageFn(std::move(sendMessageFn)) {}
+        mSendMessageFn(std::move(sendMessageFn)),
+        mRegionAllocator(regionAllocator),
+        mWakelockManager(wakelockManager) {}
+  explicit ContextHubV4Impl(SendMessageFn sendMessageFn)
+      : ContextHubV4Impl(std::move(sendMessageFn), /*regionAllocator=*/{},
+                         /*wakelockManager=*/{}) {}
   ~ContextHubV4Impl() = default;
 
   /**
@@ -100,6 +119,13 @@ class ContextHubV4Impl {
   bool handleMessageFromChre(const ::chre::fbs::ChreMessageUnion &message);
 
  private:
+  friend class HostHubInterface;
+
+  static std::shared_ptr<DataFlowManager> maybeCreateDataFlowManager(
+      ContextHubV4Impl *hal,
+      const std::shared_ptr<RegionAllocator> &regionAllocator,
+      const std::shared_ptr<WakelockManager> &wakelockManager);
+
   // Callbacks for each message type from CHRE.
   void onGetMessageHubsAndEndpointsResponse(
       const ::chre::fbs::GetMessageHubsAndEndpointsResponseT &msg);
@@ -117,17 +143,31 @@ class ContextHubV4Impl {
       const ::chre::fbs::EndpointSessionMessageT &msg);
   void onEndpointSessionMessageDeliveryStatus(
       const ::chre::fbs::EndpointSessionMessageDeliveryStatusT &msg);
+  void onRegisterDataFlowSink(const ::chre::fbs::RegisterDataFlowSinkT &msg);
+  void onUnregisterDataFlowSink(
+      const ::chre::fbs::UnregisterDataFlowSinkT &msg);
+  void onDataFlowAlert(const ::chre::fbs::DataFlowAlertT &msg);
+  void onDataFlowStopped(const ::chre::fbs::DataFlowStoppedT &msg);
 
   // Callback invoked when a HAL client associated with a host hub goes down.
   void unlinkDeadHostHub(std::function<pw::Result<int64_t>()> unlinkFn);
+
+  // Callback used by DataFlowManager to forward alerts from host endpoints to
+  // offload endpoints. Expected to be called under locks, so this method will
+  // not take any locks.
+  pw::Status sendDataFlowAlert(DataFlowId dataFlowId, EndpointId recipient,
+                               bool waking);
 
   // Log error and close a session.
   void handleSessionFailure(
       const std::shared_ptr<MessageHubManager::HostHub> &hub, uint16_t session,
       pw::Status status);
 
+  std::shared_ptr<DataFlowManager> mDataFlowManager;
   MessageHubManager mManager;
   SendMessageFn mSendMessageFn;
+  std::shared_ptr<RegionAllocator> mRegionAllocator;
+  std::shared_ptr<WakelockManager> mWakelockManager;
 
   // This lock is required to be held around any operation which modifies the
   // sets of host hubs or endpoints known by mManager and then sends an update
@@ -147,11 +187,8 @@ class ContextHubV4Impl {
 class HostHubInterface : public BnEndpointCommunication {
  public:
   explicit HostHubInterface(std::shared_ptr<MessageHubManager::HostHub> hub,
-                            ContextHubV4Impl::SendMessageFn &sendMessageFn,
-                            std::mutex &hostHubOpLock)
-      : mHub(std::move(hub)),
-        mSendMessageFn(sendMessageFn),
-        mHostHubOpLock(hostHubOpLock) {
+                            ContextHubV4Impl &hal)
+      : mHub(std::move(hub)), mHal(hal) {
     assert(mHub != nullptr);
   }
   ~HostHubInterface() = default;
@@ -172,12 +209,25 @@ class HostHubInterface : public BnEndpointCommunication {
   ScopedAStatus closeEndpointSession(int32_t sessionId, Reason reason) override;
   ScopedAStatus endpointSessionOpenComplete(int32_t sessionId) override;
   ScopedAStatus unregister() override;
+  ScopedAStatus allocateSharedDataRegion(
+      const SharedDataRegionRequirements &requirements,
+      SharedDataRegion *region) override;
+  ScopedAStatus freeSharedDataRegion(int32_t id) override;
+  ScopedAStatus registerDataFlowHostSource(const EndpointId &endpoint,
+                                           const DataFlowInfo &info,
+                                           int32_t *id) override;
+  ScopedAStatus unregisterDataFlowHostSource(int32_t id) override;
+  ScopedAStatus registerDataFlowOffloadSink(
+      const DataFlowSinkRegistrationParams &params,
+      const std::shared_ptr<
+          IEndpointCommunication::IRegisterOffloadSinkCallback> &callback)
+      override;
+  ScopedAStatus unregisterDataFlowHostSink(
+      const EndpointId &sinkId, const DataFlowId &dataFlowId) override;
 
  private:
   std::shared_ptr<MessageHubManager::HostHub> mHub;
-  // see ContextHubV4Impl::mSendMessageFn.
-  ContextHubV4Impl::SendMessageFn &mSendMessageFn;
-  std::mutex &mHostHubOpLock;  // see ContextHubV4Impl::mHostHubOpLock.
+  ContextHubV4Impl &mHal;
 };
 
 }  // namespace android::hardware::contexthub::common::implementation

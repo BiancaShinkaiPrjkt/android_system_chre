@@ -18,6 +18,7 @@
 #define CHRE_PLATFORM_SLPI_ATOMIC_BASE_H_
 
 #include <cstdint>
+#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -37,6 +38,7 @@ class AtomicBase {
 };
 
 typedef AtomicBase AtomicBoolBase;
+typedef AtomicBase AtomicUint8Base;
 typedef AtomicBase AtomicUint32Base;
 
 }  // namespace chre

@@ -15,12 +15,34 @@
  */
 
 #include "chre/platform/context.h"
+#include "chre/core/event_loop.h"
+#include "chre/core/event_loop_manager.h"
+#include "chre/platform/linux/thread_context.h"
+#include "chre/variant/config.h"
 
 namespace chre {
+
+namespace {
+// Note: thread_local may not be well-supported on all platforms, so beware of
+// its usage outside this linux impl.
+[[maybe_unused]] thread_local EventLoop *gEventLoop = nullptr;
+}  // anonymous namespace
 
 bool inEventLoopThread() {
   // TODO: Implement this.
   return true;
+}
+
+EventLoop *getCurrentEventLoop() {
+#if CHRE_MULTI_THREADING_ENABLED
+  return gEventLoop;
+#else
+  return &EventLoopManagerSingleton::get()->getEventLoop();
+#endif  // CHRE_MULTI_THREADING_ENABLED
+}
+
+void registerThreadContext(EventLoop *eventLoop) {
+  gEventLoop = eventLoop;
 }
 
 }  // namespace chre

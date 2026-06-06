@@ -16,6 +16,7 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/util/dynamic_vector.h"
+#include "chre/util/macros.h"
 #include "chre/util/system/message_common.h"
 #include "chre/util/system/message_router.h"
 #include "chre/util/system/napp_permissions.h"
@@ -68,14 +69,16 @@ constexpr MessageHubId kOtherMessageHubId = 0xDEADBEEFBEEFDEAD;
 
 EndpointInfo kEndpointInfos[kNumEndpoints] = {
     EndpointInfo(/* id= */ 1, /* name= */ "endpoint1", /* version= */ 1,
-                 EndpointType::NANOAPP, CHRE_MESSAGE_PERMISSION_NONE),
+                 EndpointType::NANOAPP, CHRE_MESSAGE_PERMISSION_NONE, "tag1"),
     EndpointInfo(/* id= */ 2, /* name= */ "endpoint2", /* version= */ 10,
-                 EndpointType::HOST_NATIVE, CHRE_MESSAGE_PERMISSION_BLE),
+                 EndpointType::HOST_NATIVE, CHRE_MESSAGE_PERMISSION_BLE,
+                 "tag2"),
     EndpointInfo(/* id= */ 3, /* name= */ "endpoint3", /* version= */ 100,
-                 EndpointType::GENERIC, CHRE_MESSAGE_PERMISSION_AUDIO)};
+                 EndpointType::GENERIC, CHRE_MESSAGE_PERMISSION_AUDIO, "tag3")};
 EndpointInfo kDynamicEndpointInfo = EndpointInfo(
     /* id= */ 4, /* name= */ "DynamicallyRegisteredEndpoint",
-    /* version= */ 1, EndpointType::NANOAPP, CHRE_MESSAGE_PERMISSION_NONE);
+    /* version= */ 1, EndpointType::NANOAPP, CHRE_MESSAGE_PERMISSION_NONE,
+    "tag4");
 
 const char kServiceDescriptorForEndpoint2[] = "TEST_SERVICE.TEST";
 const char kServiceDescriptorForDynamicEndpoint[] = "TEST_DYNAMIC_SERVICE";
@@ -257,7 +260,7 @@ class MessageHubCallbackStoreData : public MessageHubCallbackBase {
 pw::UniquePtr<std::byte[]> createMessageData(
     pw::allocator::Allocator &allocator, size_t messageSize) {
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(messageSize);
+      allocator.MakeUnique<std::byte[]>(messageSize);
   EXPECT_NE(messageData.get(), nullptr);
   for (size_t i = 0; i < messageSize; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
@@ -265,7 +268,9 @@ pw::UniquePtr<std::byte[]> createMessageData(
   return messageData;
 }
 
-class ChreMessageHubTest : public TestBase {};
+class ChreMessageHubTest : public SingleThreadTestBase {};
+
+class ChreMessageHubMultiThreadTest : public MultiThreadTestBase {};
 
 TEST_F(ChreMessageHubTest, NanoappsAreEndpointsToChreMessageHub) {
   class App : public TestNanoapp {
@@ -321,6 +326,9 @@ class EndpointInfoTestApp : public TestNanoapp {
               EXPECT_EQ(info.requiredPermissions,
                         kEndpointInfos[i].requiredPermissions);
               EXPECT_STREQ(info.name, kEndpointInfos[i].name);
+              EXPECT_STREQ(info.tag, kEndpointInfos[i].tag);
+              EXPECT_EQ(info.isNameValid, 1);
+              EXPECT_EQ(info.isTagValid, 1);
             }
             triggerWait(TEST_GET_EVENT_INFO);
             break;
@@ -347,9 +355,11 @@ TEST_F(ChreMessageHubTest, NanoappGetsEndpointInfo) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -445,7 +455,8 @@ class MessageTestApp : public TestNanoapp {
   bool &mSessionClosed;
 };
 
-TEST_F(ChreMessageHubTest, SendMessageToNanoapp) {
+void doSendMessageToNanoappTest(TestBase *test,
+                                int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
 
   bool messageReceivedAndValidated = false;
@@ -457,9 +468,10 @@ TEST_F(ChreMessageHubTest, SendMessageToNanoapp) {
       createMessageData(allocator, kMessageSize);
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<MessageTestApp>(
-      messageReceivedAndValidated, sessionClosed,
-      TestNanoappInfo{.name = "TEST1", .id = kNanoappId}));
+  TestNanoappInfo info = {.name = "TEST1", .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<MessageTestApp>(
+      messageReceivedAndValidated, sessionClosed, info));
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
 
@@ -467,9 +479,11 @@ TEST_F(ChreMessageHubTest, SendMessageToNanoapp) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -498,6 +512,20 @@ TEST_F(ChreMessageHubTest, SendMessageToNanoapp) {
   EXPECT_TRUE(sessionClosed);
 }
 
+TEST_F(ChreMessageHubTest, SendMessageToNanoapp) {
+  doSendMessageToNanoappTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest, MessageHubSendMessageToNanoapp) {
+  doSendMessageToNanoappTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubSendMessageToNanoappForeground) {
+  doSendMessageToNanoappTest(this,
+                             NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
 //! Nanoapp used to test sending messages from a generic endpoint to a nanoapp
 //! with a different permissions set
 class MessagePermissionTestApp : public MessageTestApp {
@@ -515,7 +543,7 @@ TEST_F(ChreMessageHubTest, SendMessageToNanoappPermissionFailure) {
 
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < kMessageSize; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -532,9 +560,9 @@ TEST_F(ChreMessageHubTest, SendMessageToNanoappPermissionFailure) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo info = {.id = kOtherMessageHubId, .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(info, callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -735,9 +763,11 @@ TEST_F(ChreMessageHubTest, NanoappOpensSessionWithGenericEndpoint) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -779,6 +809,7 @@ TEST_F(ChreMessageHubTest, NanoappTriesToCloseNonPartySession) {
   uint64_t appId2 = loadNanoapp(MakeUnique<SessionAndMessageTestApp>(
       sessionId,
       TestNanoappInfo{.name = "TEST_OPEN_SESSION_NON_PARTY", .id = 0x1235}));
+  UNUSED_VAR(appId2);
   Nanoapp *nanoapp2 = getNanoappByAppId(appId);
   ASSERT_NE(nanoapp2, nullptr);
 
@@ -786,9 +817,11 @@ TEST_F(ChreMessageHubTest, NanoappTriesToCloseNonPartySession) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -824,9 +857,11 @@ TEST_F(ChreMessageHubTest, NanoappOpensDefaultSessionWithGenericEndpoint) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -868,9 +903,11 @@ TEST_F(ChreMessageHubTest, NanoappClosesSessionWithGenericEndpoint) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       &session);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -908,9 +945,11 @@ TEST_F(ChreMessageHubTest, OtherHubClosesNanoappSessionWithGenericEndpoint) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       &session);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -946,18 +985,22 @@ TEST_F(ChreMessageHubTest, NanoappGetSessionInfoForNonPartySession) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       &session);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback2 =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       &session);
+  MessageHubInfo messageHubInfo2 = {.id = kOtherMessageHubId + 1,
+                                    .name = "OTHER_TEST_HUB2"};
   std::optional<MessageRouter::MessageHub> messageHub2 =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB2", kOtherMessageHubId + 1, callback2);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo2,
+                                                        callback2);
   ASSERT_TRUE(messageHub2.has_value());
   callback2->setMessageHub(&(*messageHub2));
 
@@ -971,14 +1014,17 @@ TEST_F(ChreMessageHubTest, NanoappGetSessionInfoForNonPartySession) {
                             TEST_GET_SESSION_INFO_INVALID_SESSION);
 }
 
-TEST_F(ChreMessageHubTest, NanoappSendsMessageToGenericEndpoint) {
+void doNanoappSendsMessageToGenericEndpointTest(
+    TestBase *test, int8_t requestedThreadPriority) {
   SessionId sessionId = SESSION_ID_INVALID;
   Message message;
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<SessionAndMessageTestApp>(
-      sessionId, TestNanoappInfo{.name = "TEST_OPEN_SESSION", .id = 0x1234}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_OPEN_SESSION", .id = 0x1234};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId =
+      test->loadNanoapp(MakeUnique<SessionAndMessageTestApp>(sessionId, info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
@@ -987,9 +1033,11 @@ TEST_F(ChreMessageHubTest, NanoappSendsMessageToGenericEndpoint) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(&message,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -998,8 +1046,7 @@ TEST_F(ChreMessageHubTest, NanoappSendsMessageToGenericEndpoint) {
                             CHRE_EVENT_MSG_SESSION_OPENED);
 
   // Send the message to the other hub and verify it was received
-  sendEventToNanoappAndWait(appId, TEST_SEND_MESSAGE,
-                            TEST_SEND_MESSAGE);
+  sendEventToNanoappAndWait(appId, TEST_SEND_MESSAGE, TEST_SEND_MESSAGE);
 
   EXPECT_EQ(message.data.size(), kMessageSize);
   for (size_t i = 0; i < kMessageSize; ++i) {
@@ -1015,6 +1062,23 @@ TEST_F(ChreMessageHubTest, NanoappSendsMessageToGenericEndpoint) {
         return true;
       },
       CHRE_EVENT_MSG_SESSION_CLOSED);
+}
+
+TEST_F(ChreMessageHubTest, NanoappSendsMessageToGenericEndpoint) {
+  doNanoappSendsMessageToGenericEndpointTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSendsMessageToGenericEndpoint) {
+  doNanoappSendsMessageToGenericEndpointTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSendsMessageToGenericEndpointForeground) {
+  doNanoappSendsMessageToGenericEndpointTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
 TEST_F(ChreMessageHubTest,
@@ -1034,9 +1098,11 @@ TEST_F(ChreMessageHubTest,
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(&message,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1080,9 +1146,11 @@ TEST_F(ChreMessageHubTest, NanoappGetsMessageFromGenericEndpoint) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(&message,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1108,15 +1176,18 @@ TEST_F(ChreMessageHubTest, NanoappGetsMessageFromGenericEndpoint) {
       CHRE_EVENT_MSG_SESSION_CLOSED);
 }
 
-TEST_F(ChreMessageHubTest, NanoappSendsMessageToNanoapp) {
+void doNanoappSendsMessageToNanoappTest(TestBase *test,
+                                        int8_t requestedThreadPriority) {
   Session session;
   SessionId sessionId = SESSION_ID_INVALID;
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<SessionAndMessageTestApp>(
-      sessionId, TestNanoappInfo{.name = "TEST_SEND_MESSAGE_NANOAPP_TO_NANOAPP",
-                                 .id = 0x1234}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_SEND_MESSAGE_NANOAPP_TO_NANOAPP",
+                          .id = 0x1234};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId =
+      test->loadNanoapp(MakeUnique<SessionAndMessageTestApp>(sessionId, info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
   // Test opening the session to itself
@@ -1130,6 +1201,22 @@ TEST_F(ChreMessageHubTest, NanoappSendsMessageToNanoapp) {
   // Wait for the session to be closed
   sendEventToNanoappAndWait(appId, TEST_CLOSE_SESSION,
                             CHRE_EVENT_MSG_SESSION_CLOSED);
+}
+
+TEST_F(ChreMessageHubTest, NanoappSendsMessageToNanoapp) {
+  doNanoappSendsMessageToNanoappTest(this,
+                                     NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest, MessageHubNanoappSendsMessageToNanoapp) {
+  doNanoappSendsMessageToNanoappTest(this,
+                                     NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSendsMessageToNanoappForeground) {
+  doNanoappSendsMessageToNanoappTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
 //! Nanoapp used to test opening sessions with services
@@ -1209,15 +1296,16 @@ class ServiceSessionTestApp : public TestNanoapp {
   }
 };
 
-TEST_F(ChreMessageHubTest, OpenSessionWithNanoappService) {
+void doOpenSessionWithNanoappServiceTest(TestBase *test,
+                                         int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
-
-      TestNanoappInfo{.name = "TEST_OPEN_SESSION_WITH_SERVICE",
-                      .id = kNanoappId}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_SERVICE",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
@@ -1226,9 +1314,11 @@ TEST_F(ChreMessageHubTest, OpenSessionWithNanoappService) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1259,15 +1349,32 @@ TEST_F(ChreMessageHubTest, OpenSessionWithNanoappService) {
       CHRE_EVENT_MSG_SESSION_CLOSED);
 }
 
-TEST_F(ChreMessageHubTest, OpenTwoSessionsWithNanoappServiceAndNoService) {
+TEST_F(ChreMessageHubTest, OpenSessionWithNanoappService) {
+  doOpenSessionWithNanoappServiceTest(this,
+                                      NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest, MessageHubOpenSessionWithNanoappService) {
+  doOpenSessionWithNanoappServiceTest(this,
+                                      NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubOpenSessionWithNanoappServiceForeground) {
+  doOpenSessionWithNanoappServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doOpenTwoSessionsWithNanoappServiceAndNoServiceTest(
+    TestBase *test, int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
-
-      TestNanoappInfo{.name = "TEST_OPEN_SESSION_WITH_SERVICE",
-                      .id = kNanoappId}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_SERVICE",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
@@ -1276,9 +1383,11 @@ TEST_F(ChreMessageHubTest, OpenTwoSessionsWithNanoappServiceAndNoService) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1332,13 +1441,31 @@ TEST_F(ChreMessageHubTest, OpenTwoSessionsWithNanoappServiceAndNoService) {
       CHRE_EVENT_MSG_SESSION_CLOSED);
 }
 
-TEST_F(ChreMessageHubTest, OpenSessionWithNanoappLegacyService) {
-  // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
+TEST_F(ChreMessageHubTest, OpenTwoSessionsWithNanoappServiceAndNoService) {
+  doOpenTwoSessionsWithNanoappServiceAndNoServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
 
-      TestNanoappInfo{.name = "TEST_OPEN_SESSION_WITH_LEGACY_SERVICE",
-                      .id = kLegacyServiceNanoappId}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubOpenTwoSessionsWithNanoappServiceAndNoService) {
+  doOpenTwoSessionsWithNanoappServiceAndNoServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubOpenTwoSessionsWithNanoappServiceAndNoServiceForeground) {
+  doOpenTwoSessionsWithNanoappServiceAndNoServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doOpenSessionWithNanoappLegacyServiceTest(TestBase *test,
+                                               int8_t requestedThreadPriority) {
+  // Load the nanoapp
+  TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_LEGACY_SERVICE",
+                          .id = kLegacyServiceNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
@@ -1347,9 +1474,11 @@ TEST_F(ChreMessageHubTest, OpenSessionWithNanoappLegacyService) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1374,6 +1503,23 @@ TEST_F(ChreMessageHubTest, OpenSessionWithNanoappLegacyService) {
       CHRE_EVENT_MSG_SESSION_CLOSED);
 }
 
+TEST_F(ChreMessageHubTest, OpenSessionWithNanoappLegacyService) {
+  doOpenSessionWithNanoappLegacyServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubOpenSessionWithNanoappLegacyService) {
+  doOpenSessionWithNanoappLegacyServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubOpenSessionWithNanoappLegacyServiceForeground) {
+  doOpenSessionWithNanoappLegacyServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
 TEST_F(ChreMessageHubTest, ForEachServiceNanoappLegacyService) {
   // Load the nanoapp
   uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
@@ -1384,12 +1530,14 @@ TEST_F(ChreMessageHubTest, ForEachServiceNanoappLegacyService) {
   ASSERT_NE(nanoapp, nullptr);
 
   // Create the other hub
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1411,24 +1559,27 @@ TEST_F(ChreMessageHubTest, ForEachServiceNanoappLegacyService) {
       });
 }
 
-TEST_F(ChreMessageHubTest, NanoappFailsToPublishLegacyServiceInNewWay) {
+void doNanoappFailsToPublishLegacyServiceInNewWayTest(
+    TestBase *test, int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
-
-      TestNanoappInfo{.name = "TEST_BAD_LEGACY_SERVICE_NAME",
-                      .id = kNanoappId}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_BAD_LEGACY_SERVICE_NAME",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1437,24 +1588,44 @@ TEST_F(ChreMessageHubTest, NanoappFailsToPublishLegacyServiceInNewWay) {
                             TEST_BAD_LEGACY_SERVICE_NAME);
 }
 
-TEST_F(ChreMessageHubTest, NanoappOpensSessionWithService) {
+TEST_F(ChreMessageHubTest, NanoappFailsToPublishLegacyServiceInNewWay) {
+  doNanoappFailsToPublishLegacyServiceInNewWayTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappFailsToPublishLegacyServiceInNewWay) {
+  doNanoappFailsToPublishLegacyServiceInNewWayTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappFailsToPublishLegacyServiceInNewWayForeground) {
+  doNanoappFailsToPublishLegacyServiceInNewWayTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doNanoappOpensSessionWithServiceTest(TestBase *test,
+                                          int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
-
-      TestNanoappInfo{.name = "TEST_OPEN_SESSION_WITH_SERVICE",
-                      .id = kNanoappId}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_SERVICE",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1463,25 +1634,46 @@ TEST_F(ChreMessageHubTest, NanoappOpensSessionWithService) {
                             CHRE_EVENT_MSG_SESSION_OPENED);
 }
 
-TEST_F(ChreMessageHubTest, NanoappUnloadUnregistersProvidedServices) {
+TEST_F(ChreMessageHubTest, NanoappOpensSessionWithService) {
+  doNanoappOpensSessionWithServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappOpensSessionWithService) {
+  doNanoappOpensSessionWithServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappOpensSessionWithServiceForeground) {
+  doNanoappOpensSessionWithServiceTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doNanoappUnloadUnregistersProvidedServicesTest(
+    TestBase *test, int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
 
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<ServiceSessionTestApp>(
-
-      TestNanoappInfo{.name = "TEST_UNLOAD_UNREGISTERS_PROVIDED_SERVICES",
-                      .id = kNanoappId}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_UNLOAD_UNREGISTERS_PROVIDED_SERVICES",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
+  UNUSED_VAR(nanoapp);
   callback->setMessageHub(&(*messageHub));
 
   // Nanoapp publishes the service
@@ -1501,11 +1693,11 @@ TEST_F(ChreMessageHubTest, NanoappUnloadUnregistersProvidedServices) {
   EXPECT_EQ(endpoint->endpointId, kNanoappId);
 
   // Unload the nanoapp
-  unloadNanoapp(appId);
+  test->unloadNanoapp(appId);
 
   // Load another nanoapp. This forces this thread to wait for the finish
   // load nanoapp event to process, which is after the cleanup event.
-  loadNanoapp(MakeUnique<TestNanoapp>());
+  test->loadNanoapp(MakeUnique<TestNanoapp>());
 
   // The service should be gone
   endpoint = MessageRouterSingleton::get()->getEndpointForService(
@@ -1514,6 +1706,23 @@ TEST_F(ChreMessageHubTest, NanoappUnloadUnregistersProvidedServices) {
           .kChreMessageHubId,
       kServiceDescriptorForNanoapp);
   EXPECT_FALSE(endpoint.has_value());
+}
+
+TEST_F(ChreMessageHubTest, NanoappUnloadUnregistersProvidedServices) {
+  doNanoappUnloadUnregistersProvidedServicesTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappUnloadUnregistersProvidedServices) {
+  doNanoappUnloadUnregistersProvidedServicesTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappUnloadUnregistersProvidedServicesForeground) {
+  doNanoappUnloadUnregistersProvidedServicesTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
 //! Nanoapp used to test endpoint registration and ready events
@@ -1592,12 +1801,14 @@ class EndpointRegistrationTestApp : public TestNanoapp {
   EndpointId mEndpointId = ENDPOINT_ID_INVALID;
 };
 
-TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEvent) {
+void doNanoappSubscribesToEndpointReadyEventTest(
+    TestBase *test, int8_t requestedThreadPriority) {
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<EndpointRegistrationTestApp>(
-
-      TestNanoappInfo{.name = "TEST_ENDPOINT_READY_EVENT", .id = 0x1234}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_ENDPOINT_READY_EVENT", .id = 0x1234};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId =
+      test->loadNanoapp(MakeUnique<EndpointRegistrationTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
@@ -1606,9 +1817,11 @@ TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEvent) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1625,21 +1838,42 @@ TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEvent) {
                             TEST_UNSUBSCRIBE_FROM_READY_EVENT);
 }
 
-TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEventAlreadyExists) {
-  // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<EndpointRegistrationTestApp>(
+TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEvent) {
+  doNanoappSubscribesToEndpointReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
 
-      TestNanoappInfo{.name = "TEST_ENDPOINT_READY_EVENT", .id = 0x1234}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSubscribesToEndpointReadyEvent) {
+  doNanoappSubscribesToEndpointReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSubscribesToEndpointReadyEventForeground) {
+  doNanoappSubscribesToEndpointReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doNanoappSubscribesToEndpointReadyEventAlreadyExistsTest(
+    TestBase *test, int8_t requestedThreadPriority) {
+  // Load the nanoapp
+  TestNanoappInfo info = {.name = "TEST_ENDPOINT_READY_EVENT", .id = 0x1234};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId =
+      test->loadNanoapp(MakeUnique<EndpointRegistrationTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1652,11 +1886,31 @@ TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEventAlreadyExists) {
                             TEST_UNSUBSCRIBE_FROM_READY_EVENT);
 }
 
-TEST_F(ChreMessageHubTest, NanoappSubscribesToServiceReadyEvent) {
+TEST_F(ChreMessageHubTest, NanoappSubscribesToEndpointReadyEventAlreadyExists) {
+  doNanoappSubscribesToEndpointReadyEventAlreadyExistsTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSubscribesToEndpointReadyEventAlreadyExists) {
+  doNanoappSubscribesToEndpointReadyEventAlreadyExistsTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSubscribesToEndpointReadyEventAlreadyExistsForeground) {
+  doNanoappSubscribesToEndpointReadyEventAlreadyExistsTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doNanoappSubscribesToServiceReadyEventTest(
+    TestBase *test, int8_t requestedThreadPriority) {
   // Load the nanoapp
-  uint64_t appId = loadNanoapp(MakeUnique<EndpointRegistrationTestApp>(
-      TestNanoappInfo{.name = "TEST_SERVICE_READY_EVENT", .id = 0x1234}));
-  Nanoapp *nanoapp = getNanoappByAppId(appId);
+  TestNanoappInfo info = {.name = "TEST_SERVICE_READY_EVENT", .id = 0x1234};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId =
+      test->loadNanoapp(MakeUnique<EndpointRegistrationTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
@@ -1665,9 +1919,11 @@ TEST_F(ChreMessageHubTest, NanoappSubscribesToServiceReadyEvent) {
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 
@@ -1684,14 +1940,33 @@ TEST_F(ChreMessageHubTest, NanoappSubscribesToServiceReadyEvent) {
                             TEST_UNSUBSCRIBE_FROM_SERVICE_READY_EVENT);
 }
 
+TEST_F(ChreMessageHubTest, NanoappSubscribesToServiceReadyEvent) {
+  doNanoappSubscribesToServiceReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSubscribesToServiceReadyEvent) {
+  doNanoappSubscribesToServiceReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappSubscribesToServiceReadyEventForeground) {
+  doNanoappSubscribesToServiceReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
 TEST_F(ChreMessageHubTest, NanoappLoadAndUnloadAreRegisteredAndUnregistered) {
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
       pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
                                                       /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = kOtherMessageHubId,
+                                   .name = "OTHER_TEST_HUB"};
   std::optional<MessageRouter::MessageHub> messageHub =
-      MessageRouterSingleton::get()->registerMessageHub(
-          "OTHER_TEST_HUB", kOtherMessageHubId, callback);
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
 

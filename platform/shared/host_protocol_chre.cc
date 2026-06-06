@@ -34,6 +34,8 @@ using flatbuffers::Vector;
 
 namespace chre {
 
+using message::DataFlowId;
+using message::Endpoint;
 using message::EndpointId;
 using message::EndpointInfo;
 using message::EndpointType;
@@ -44,6 +46,80 @@ using message::RpcFormat;
 using message::ServiceInfo;
 using message::Session;
 using message::SessionId;
+using message::SharedDataCapabilities;
+using message::SharedDataSupportVersion;
+
+namespace {
+
+void populateLeCocChannelInfo(const fbs::BtSocketOpen *btSocketOpen) {
+  const auto *leCocChannelInfo =
+      static_cast<const fbs::LeCocChannelInfo *>(btSocketOpen->channelInfo());
+  const char *name = getStringFromByteVector(btSocketOpen->name());
+  HostMessageHandlers::handleBtSocketOpen(
+      static_cast<uint64_t>(btSocketOpen->hubId()),
+      BleL2capCocSocketData{
+          .socketId = static_cast<uint64_t>(btSocketOpen->socketId()),
+          .endpointId = static_cast<uint64_t>(btSocketOpen->endpointId()),
+          .connectionHandle =
+              static_cast<uint16_t>(btSocketOpen->aclConnectionHandle()),
+          .rxConfig =
+              L2capCocConfig{
+                  .cid = static_cast<uint16_t>(leCocChannelInfo->localCid()),
+                  .mtu = static_cast<uint16_t>(leCocChannelInfo->localMtu()),
+                  .mps = static_cast<uint16_t>(leCocChannelInfo->localMps()),
+                  .credits = static_cast<uint16_t>(
+                      leCocChannelInfo->initialRxCredits())},
+          .txConfig =
+              L2capCocConfig{
+                  .cid = static_cast<uint16_t>(leCocChannelInfo->remoteCid()),
+                  .mtu = static_cast<uint16_t>(leCocChannelInfo->remoteMtu()),
+                  .mps = static_cast<uint16_t>(leCocChannelInfo->remoteMps()),
+                  .credits = static_cast<uint16_t>(
+                      leCocChannelInfo->initialTxCredits())},
+      },
+      name, static_cast<uint32_t>(leCocChannelInfo->psm()));
+}
+
+void populateRfcommChannelInfo(const fbs::BtSocketOpen *btSocketOpen) {
+  const auto *rfcommChannelInfo =
+      static_cast<const fbs::RfcommChannelInfo *>(btSocketOpen->channelInfo());
+  const char *name = getStringFromByteVector(btSocketOpen->name());
+  HostMessageHandlers::handleBtSocketOpen(
+      static_cast<uint64_t>(btSocketOpen->hubId()),
+      BtRfcommChannelSocketData{
+          .socketId = static_cast<uint64_t>(btSocketOpen->socketId()),
+          .endpointId = static_cast<uint64_t>(btSocketOpen->endpointId()),
+          .connectionHandle =
+              static_cast<uint16_t>(btSocketOpen->aclConnectionHandle()),
+          .dlci = static_cast<uint8_t>(rfcommChannelInfo->dlci()),
+          .muxInitiator =
+              static_cast<uint8_t>(rfcommChannelInfo->muxInitiator()),
+          .rxConfig =
+              RfcommChannelConfig{
+                  .cid = static_cast<uint16_t>(rfcommChannelInfo->localCid()),
+                  .mtu = static_cast<uint16_t>(rfcommChannelInfo->localMtu()),
+                  .maxFrameSize =
+                      static_cast<uint16_t>(rfcommChannelInfo->maxFrameSize()),
+                  .credits = static_cast<uint8_t>(
+                      rfcommChannelInfo->initialRxCredits())},
+          .txConfig =
+              RfcommChannelConfig{
+                  .cid = static_cast<uint16_t>(rfcommChannelInfo->remoteCid()),
+                  .mtu = static_cast<uint16_t>(rfcommChannelInfo->remoteMtu()),
+                  .maxFrameSize =
+                      static_cast<uint16_t>(rfcommChannelInfo->maxFrameSize()),
+                  .credits = static_cast<uint8_t>(
+                      rfcommChannelInfo->initialTxCredits())},
+      },
+      name, 0 /* psm */);
+}
+
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+HostMessageHubManager &getHostHubManager() {
+  return EventLoopManagerSingleton::get()->getHostMessageHubManager();
+}
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+}  // namespace
 
 // This is similar to getStringFromByteVector in host_protocol_host.h. Ensure
 // that method's implementation is kept in sync with this.
@@ -59,14 +135,6 @@ const char *getStringFromByteVector(const flatbuffers::Vector<int8_t> *vec) {
 
   return str;
 }
-
-#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
-namespace {
-HostMessageHubManager &getHostHubManager() {
-  return EventLoopManagerSingleton::get()->getHostMessageHubManager();
-}
-}  // namespace
-#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
 bool HostProtocolChre::decodeMessageFromHost(const void *message,
                                              size_t messageLen) {
@@ -96,7 +164,8 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         const auto *status = static_cast<const fbs::MessageDeliveryStatus *>(
             container->message());
         HostMessageHandlers::handleMessageDeliveryStatus(
-            status->message_sequence_number(), status->error_code());
+            status->message_sequence_number(),
+            static_cast<uint8_t>(status->error_code()));
         break;
       }
 
@@ -226,44 +295,17 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::BtSocketOpen: {
         const auto *btSocketOpen =
             static_cast<const fbs::BtSocketOpen *>(container->message());
-        if (btSocketOpen->channelInfo_type() !=
+        if (btSocketOpen->channelInfo_type() ==
             fbs::ChannelInfo::LeCocChannelInfo) {
-          LOGW("Unexpected BT Socket Open Channel Info Type %" PRIu8,
-               static_cast<uint8_t>(btSocketOpen->channelInfo_type()));
-        } else {
-          const auto *leCocChannelInfo =
-              static_cast<const fbs::LeCocChannelInfo *>(
-                  btSocketOpen->channelInfo());
-          const char *name = getStringFromByteVector(btSocketOpen->name());
-          HostMessageHandlers::handleBtSocketOpen(
-              static_cast<uint64_t>(btSocketOpen->hubId()),
-              BleL2capCocSocketData{
-                  .socketId = static_cast<uint64_t>(btSocketOpen->socketId()),
-                  .endpointId =
-                      static_cast<uint64_t>(btSocketOpen->endpointId()),
-                  .connectionHandle = static_cast<uint16_t>(
-                      btSocketOpen->aclConnectionHandle()),
-                  .rxConfig =
-                      L2capCocConfig{.cid = static_cast<uint16_t>(
-                                         leCocChannelInfo->localCid()),
-                                     .mtu = static_cast<uint16_t>(
-                                         leCocChannelInfo->localMtu()),
-                                     .mps = static_cast<uint16_t>(
-                                         leCocChannelInfo->localMps()),
-                                     .credits = static_cast<uint16_t>(
-                                         leCocChannelInfo->initialRxCredits())},
-                  .txConfig =
-                      L2capCocConfig{.cid = static_cast<uint16_t>(
-                                         leCocChannelInfo->remoteCid()),
-                                     .mtu = static_cast<uint16_t>(
-                                         leCocChannelInfo->remoteMtu()),
-                                     .mps = static_cast<uint16_t>(
-                                         leCocChannelInfo->remoteMps()),
-                                     .credits = static_cast<uint16_t>(
-                                         leCocChannelInfo->initialTxCredits())},
-              },
-              name, static_cast<uint32_t>(leCocChannelInfo->psm()));
+          populateLeCocChannelInfo(btSocketOpen);
           success = true;
+        } else if (btSocketOpen->channelInfo_type() ==
+                   fbs::ChannelInfo::RfcommChannelInfo) {
+          populateRfcommChannelInfo(btSocketOpen);
+          success = true;
+        } else {
+          LOGW("Unsupported BT Socket Open Channel Info Type %" PRIu8,
+               static_cast<uint8_t>(btSocketOpen->channelInfo_type()));
         }
         break;
       }
@@ -281,7 +323,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         LOGD("Received BT Socket close response for socketId=%" PRIu64,
              btSocketCloseResponse->socketId());
         HostMessageHandlers::handleBtSocketClosed(
-            btSocketCloseResponse->socketId());
+            static_cast<uint64_t>(btSocketCloseResponse->socketId()));
         success = true;
         break;
       }
@@ -303,6 +345,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           hub.name = getStringFromByteVector(
               msg->hub()->details_as_HubInfoResponse()->name());
         }
+        if (msg->hub()->sharedDataCapabilities() != nullptr) {
+          hub.sharedDataCapabilities = {
+              .dataFlowsSupported =
+                  msg->hub()->sharedDataCapabilities()->dataFlowsSupported()};
+        }
         getHostHubManager().registerHub(hub);
         break;
       }
@@ -319,11 +366,31 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
             static_cast<const fbs::RegisterEndpoint *>(container->message())
                 ->endpoint();
         auto *maybeName = getStringFromByteVector(fbsEndpoint->name());
-        EndpointInfo endpoint(fbsEndpoint->id()->id(),
-                              maybeName ? maybeName : "",
-                              fbsEndpoint->version(),
-                              static_cast<EndpointType>(fbsEndpoint->type()),
-                              fbsEndpoint->required_permissions());
+        auto *maybeTag = getStringFromByteVector(fbsEndpoint->tag());
+
+        std::optional<SharedDataSupportVersion> sharedDataSupportVersion;
+        if (fbsEndpoint->sharedDataSupportVersion() != nullptr) {
+          sharedDataSupportVersion = SharedDataSupportVersion{
+              .version = {.major = fbsEndpoint->sharedDataSupportVersion()
+                                       ->version()
+                                       ->major(),
+                          .minor = fbsEndpoint->sharedDataSupportVersion()
+                                       ->version()
+                                       ->minor(),
+                          .patch = fbsEndpoint->sharedDataSupportVersion()
+                                       ->version()
+                                       ->patch()},
+              .minimumCompatibleMajorVersion =
+                  fbsEndpoint->sharedDataSupportVersion()
+                      ->minimumCompatibleMajorVersion()};
+        }
+
+        EndpointInfo endpoint(
+            fbsEndpoint->id()->id(), maybeName ? maybeName : "",
+            fbsEndpoint->version(),
+            static_cast<EndpointType>(fbsEndpoint->type()),
+            fbsEndpoint->required_permissions(), maybeTag ? maybeTag : "",
+            sharedDataSupportVersion);
         DynamicVector<ServiceInfo> services;
         if (fbsEndpoint->services() && fbsEndpoint->services()->size()) {
           if (!services.reserve(fbsEndpoint->services()->size())) {
@@ -398,6 +465,120 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         break;
       }
 
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+      case fbs::ChreMessage::RegisterDataFlowSink: {
+        const auto *msg = static_cast<const fbs::RegisterDataFlowSink *>(
+            container->message());
+        message::DataFlowSinkRegistration reg;
+        reg.dataFlowId = {.hubId = static_cast<message::MessageHubId>(
+                              msg->dataFlowId()->hubId()),
+                          .id = static_cast<uint32_t>(msg->dataFlowId()->id())};
+        reg.sourceId = {
+            static_cast<message::MessageHubId>(msg->sourceId()->hubId()),
+            static_cast<message::EndpointId>(msg->sourceId()->id())};
+        reg.sinkId = {
+            static_cast<message::MessageHubId>(msg->sinkId()->hubId()),
+            static_cast<message::EndpointId>(msg->sinkId()->id())};
+        reg.primaryRegionId = msg->primaryRegionId();
+        reg.metadataOffset = msg->metadataOffset();
+        reg.sinkMetadataRegionId = msg->sinkMetadataRegionId();
+        reg.sinkMetadataOffset = msg->sinkMetadataOffset();
+
+        std::optional<pw::span<const std::byte>> messageData;
+        if (msg->msg()) {
+          message::Message sessionMessage;
+          sessionMessage.sessionId = msg->msg()->session_id();
+          sessionMessage.messageType = msg->msg()->type();
+          sessionMessage.messagePermissions = msg->msg()->permissions();
+          sessionMessage.flags = msg->msg()->flags();
+          sessionMessage.sequenceNumber = msg->msg()->sequence_number();
+
+          if (msg->msg()->data()) {
+            messageData = {
+                reinterpret_cast<const std::byte *>(msg->msg()->data()->data()),
+                msg->msg()->data()->size()};
+          }
+
+          reg.sessionMessage = std::move(sessionMessage);
+        }
+
+        getHostHubManager().registerDataFlowSink(std::move(reg), messageData);
+        break;
+      }
+
+      case fbs::ChreMessage::UnregisterDataFlowSink: {
+        const auto *msg = static_cast<const fbs::UnregisterDataFlowSink *>(
+            container->message());
+        message::DataFlowSinkUnregistration unreg;
+        unreg.dataFlowId = {
+            .hubId =
+                static_cast<message::MessageHubId>(msg->dataFlowId()->hubId()),
+            .id = static_cast<uint32_t>(msg->dataFlowId()->id())};
+        unreg.endpoint = {
+            static_cast<message::MessageHubId>(msg->endpointId()->hubId()),
+            static_cast<message::EndpointId>(msg->endpointId()->id())};
+
+        getHostHubManager().unregisterDataFlowSink(unreg);
+        break;
+      }
+
+      case fbs::ChreMessage::DataFlowStopped: {
+        const auto *msg =
+            static_cast<const fbs::DataFlowStopped *>(container->message());
+        message::DataFlowStopped stopped;
+        stopped.dataFlowId = {
+            .hubId =
+                static_cast<message::MessageHubId>(msg->dataFlowId()->hubId()),
+            .id = static_cast<uint32_t>(msg->dataFlowId()->id())};
+
+        DynamicVector<message::Endpoint> destinationEndpoints;
+        if (msg->destinationIds()) {
+          if (!destinationEndpoints.reserve(msg->destinationIds()->size())) {
+            LOG_OOM();
+          } else {
+            for (const auto &id : *msg->destinationIds()) {
+              destinationEndpoints.push_back(
+                  {static_cast<message::MessageHubId>(id->hubId()),
+                   static_cast<message::EndpointId>(id->id())});
+            }
+            stopped.destinationEndpoints =
+                pw::span<message::Endpoint>(destinationEndpoints);
+          }
+        }
+
+        getHostHubManager().reportDataFlowStopped(stopped);
+        break;
+      }
+
+      case fbs::ChreMessage::DataFlowAlert: {
+        const auto *msg =
+            static_cast<const fbs::DataFlowAlert *>(container->message());
+        message::DataFlowAlert alert;
+        alert.dataFlowId = {
+            .hubId =
+                static_cast<message::MessageHubId>(msg->dataFlowId()->hubId()),
+            .id = static_cast<uint32_t>(msg->dataFlowId()->id())};
+        alert.waking = msg->waking();
+
+        DynamicVector<message::Endpoint> receiverEndpoints;
+        if (msg->receiverIds()) {
+          if (!receiverEndpoints.reserve(msg->receiverIds()->size())) {
+            LOG_OOM();
+          } else {
+            for (const auto &id : *msg->receiverIds()) {
+              receiverEndpoints.push_back(
+                  {static_cast<message::MessageHubId>(id->hubId()),
+                   static_cast<message::EndpointId>(id->id())});
+            }
+            alert.receiverEndpoints =
+                pw::span<message::Endpoint>(receiverEndpoints);
+          }
+        }
+
+        getHostHubManager().reportDataFlowAlert(alert);
+        break;
+      }
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
       default:
@@ -485,7 +666,8 @@ void HostProtocolChre::encodeNanoappTokenDatabaseInfo(
     ChreFlatBufferBuilder &builder, uint16_t instanceId, uint64_t appId,
     uint32_t tokenDatabaseOffset, size_t tokenDatabaseSize) {
   auto response = fbs::CreateNanoappTokenDatabaseInfo(
-      builder, instanceId, appId, tokenDatabaseOffset, tokenDatabaseSize);
+      builder, instanceId, appId, tokenDatabaseOffset,
+      static_cast<uint32_t>(tokenDatabaseSize));
   finalize(builder, fbs::ChreMessage::NanoappTokenDatabaseInfo,
            response.Union());
 }
@@ -585,9 +767,12 @@ void HostProtocolChre::encodeNanConfigurationRequest(
 void HostProtocolChre::encodeBtSocketOpenResponse(
     ChreFlatBufferBuilder &builder, uint64_t socketId, bool success,
     const char *reason) {
+  if (reason == nullptr) {
+    reason = "";
+  }
   auto reasonOffset = addStringAsByteVector(builder, reason);
   auto socketOpenResponse = fbs::CreateBtSocketOpenResponse(
-      builder, socketId,
+      builder, static_cast<int64_t>(socketId),
       success ? fbs::BtSocketOpenStatus::SUCCESS
               : fbs::BtSocketOpenStatus::FAILURE,
       reasonOffset);
@@ -599,7 +784,8 @@ void HostProtocolChre::encodeBtSocketClose(ChreFlatBufferBuilder &builder,
                                            uint64_t socketId,
                                            const char *reason) {
   auto reasonOffset = addStringAsByteVector(builder, reason);
-  auto socketClose = fbs::CreateBtSocketClose(builder, socketId, reasonOffset);
+  auto socketClose = fbs::CreateBtSocketClose(
+      builder, static_cast<int64_t>(socketId), reasonOffset);
   finalize(builder, fbs::ChreMessage::BtSocketClose, socketClose.Union());
 }
 
@@ -608,9 +794,11 @@ void HostProtocolChre::encodeBtSocketGetCapabilitiesResponse(
     uint32_t leCocMtu, uint32_t rfcommNumberOfSupportedSockets,
     uint32_t rfcommMaxFrameSize) {
   auto leCocCapabilities = fbs::CreateBtSocketLeCocCapabilities(
-      builder, leCocNumberOfSupportedSockets, leCocMtu);
+      builder, static_cast<int32_t>(leCocNumberOfSupportedSockets),
+      static_cast<int32_t>(leCocMtu));
   auto rfcommCapabilities = fbs::CreateBtSocketRfcommCapabilities(
-      builder, rfcommNumberOfSupportedSockets, rfcommMaxFrameSize);
+      builder, static_cast<int32_t>(rfcommNumberOfSupportedSockets),
+      static_cast<int32_t>(rfcommMaxFrameSize));
   auto socketCapabilitiesResponse = fbs::CreateBtSocketCapabilitiesResponse(
       builder, leCocCapabilities, rfcommCapabilities);
   finalize(builder, fbs::ChreMessage::BtSocketCapabilitiesResponse,
@@ -673,27 +861,46 @@ void HostProtocolChre::encodeRegisterMessageHub(ChreFlatBufferBuilder &builder,
                                                 const MessageHubInfo &hub) {
   auto vendorHub = fbs::CreateVendorHubInfo(
       builder, addStringAsByteVector(builder, hub.name));
-  auto fbsHub = fbs::CreateMessageHub(builder, hub.id,
-                                      fbs::MessageHubDetails::VendorHubInfo,
-                                      vendorHub.Union());
+
+  auto sharedDataCapabilities = fbs::CreateSharedDataCapabilities(
+      builder, hub.sharedDataCapabilities.dataFlowsSupported);
+
+  auto fbsHub =
+      fbs::CreateMessageHub(builder, static_cast<int64_t>(hub.id),
+                            fbs::MessageHubDetails::VendorHubInfo,
+                            vendorHub.Union(), sharedDataCapabilities);
   auto msg = fbs::CreateRegisterMessageHub(builder, fbsHub);
   finalize(builder, fbs::ChreMessage::RegisterMessageHub, msg.Union());
 }
 
 void HostProtocolChre::encodeUnregisterMessageHub(
     ChreFlatBufferBuilder &builder, MessageHubId id) {
-  auto msg = fbs::CreateUnregisterMessageHub(builder, id);
+  auto msg = fbs::CreateUnregisterMessageHub(builder, static_cast<int64_t>(id));
   finalize(builder, fbs::ChreMessage::UnregisterMessageHub, msg.Union());
 }
 
 void HostProtocolChre::encodeRegisterEndpoint(ChreFlatBufferBuilder &builder,
                                               MessageHubId hub,
                                               const EndpointInfo &endpoint) {
-  auto id = fbs::CreateEndpointId(builder, hub, endpoint.id);
+  auto id = fbs::CreateEndpointId(builder, static_cast<int64_t>(hub),
+                                  static_cast<int64_t>(endpoint.id));
+
+  Offset<fbs::SharedDataSupportVersion> sharedDataSupportVersion;
+  if (endpoint.sharedDataSupportVersion.has_value()) {
+    auto version = fbs::SharedDataLibraryVersion(
+        endpoint.sharedDataSupportVersion->version.major,
+        endpoint.sharedDataSupportVersion->version.minor,
+        endpoint.sharedDataSupportVersion->version.patch);
+    sharedDataSupportVersion = fbs::CreateSharedDataSupportVersion(
+        builder, &version,
+        endpoint.sharedDataSupportVersion->minimumCompatibleMajorVersion);
+  }
+
   auto info = fbs::CreateEndpointInfo(
       builder, id, static_cast<fbs::EndpointType>(endpoint.type),
       addStringAsByteVector(builder, endpoint.name), endpoint.version,
-      endpoint.requiredPermissions);
+      endpoint.requiredPermissions, 0 /* services */,
+      addStringAsByteVector(builder, endpoint.tag), sharedDataSupportVersion);
   auto msg = fbs::CreateRegisterEndpoint(builder, info);
   finalize(builder, fbs::ChreMessage::RegisterEndpoint, msg.Union());
 }
@@ -701,7 +908,8 @@ void HostProtocolChre::encodeRegisterEndpoint(ChreFlatBufferBuilder &builder,
 void HostProtocolChre::encodeAddServiceToEndpoint(
     ChreFlatBufferBuilder &builder, MessageHubId hub, EndpointId endpoint,
     const ServiceInfo &service) {
-  auto id = fbs::CreateEndpointId(builder, hub, endpoint);
+  auto id = fbs::CreateEndpointId(builder, static_cast<int64_t>(hub),
+                                  static_cast<int64_t>(endpoint));
   auto serviceDescriptor =
       addStringAsByteVector(builder, service.serviceDescriptor);
   auto fbsService = fbs::CreateService(
@@ -714,7 +922,8 @@ void HostProtocolChre::encodeAddServiceToEndpoint(
 void HostProtocolChre::encodeEndpointReady(ChreFlatBufferBuilder &builder,
                                            MessageHubId hub,
                                            EndpointId endpoint) {
-  auto id = fbs::CreateEndpointId(builder, hub, endpoint);
+  auto id = fbs::CreateEndpointId(builder, static_cast<int64_t>(hub),
+                                  static_cast<int64_t>(endpoint));
   auto msg = fbs::CreateEndpointReady(builder, id);
   finalize(builder, fbs::ChreMessage::EndpointReady, msg.Union());
 }
@@ -722,7 +931,8 @@ void HostProtocolChre::encodeEndpointReady(ChreFlatBufferBuilder &builder,
 void HostProtocolChre::encodeUnregisterEndpoint(ChreFlatBufferBuilder &builder,
                                                 MessageHubId hub,
                                                 EndpointId endpoint) {
-  auto id = fbs::CreateEndpointId(builder, hub, endpoint);
+  auto id = fbs::CreateEndpointId(builder, static_cast<int64_t>(hub),
+                                  static_cast<int64_t>(endpoint));
   auto msg = fbs::CreateUnregisterEndpoint(builder, id);
   finalize(builder, fbs::ChreMessage::UnregisterEndpoint, msg.Union());
 }
@@ -730,26 +940,31 @@ void HostProtocolChre::encodeUnregisterEndpoint(ChreFlatBufferBuilder &builder,
 void HostProtocolChre::encodeOpenEndpointSessionRequest(
     ChreFlatBufferBuilder &builder, const Session &session) {
   auto fromEndpoint = fbs::CreateEndpointId(
-      builder, session.initiator.messageHubId, session.initiator.endpointId);
-  auto toEndpoint = fbs::CreateEndpointId(builder, session.peer.messageHubId,
-                                          session.peer.endpointId);
+      builder, static_cast<int64_t>(session.initiator.messageHubId),
+      static_cast<int64_t>(session.initiator.endpointId));
+  auto toEndpoint = fbs::CreateEndpointId(
+      builder, static_cast<int64_t>(session.peer.messageHubId),
+      static_cast<int64_t>(session.peer.endpointId));
   auto msg = fbs::CreateOpenEndpointSessionRequest(
-      builder, session.peer.messageHubId, session.sessionId, fromEndpoint,
-      toEndpoint, addStringAsByteVector(builder, session.serviceDescriptor));
+      builder, static_cast<int64_t>(session.peer.messageHubId),
+      session.sessionId, fromEndpoint, toEndpoint,
+      addStringAsByteVector(builder, session.serviceDescriptor));
   finalize(builder, fbs::ChreMessage::OpenEndpointSessionRequest, msg.Union());
 }
 
 void HostProtocolChre::encodeEndpointSessionOpened(
     ChreFlatBufferBuilder &builder, MessageHubId hub, SessionId session) {
-  auto msg = fbs::CreateEndpointSessionOpened(builder, hub, session);
+  auto msg = fbs::CreateEndpointSessionOpened(
+      builder, static_cast<int64_t>(hub), session);
   finalize(builder, fbs::ChreMessage::EndpointSessionOpened, msg.Union());
 }
 
 void HostProtocolChre::encodeEndpointSessionClosed(
     ChreFlatBufferBuilder &builder, MessageHubId hub, SessionId session,
     Reason reason) {
-  auto msg = fbs::CreateEndpointSessionClosed(builder, hub, session,
-                                              static_cast<fbs::Reason>(reason));
+  auto msg = fbs::CreateEndpointSessionClosed(
+      builder, static_cast<int64_t>(hub), session,
+      static_cast<fbs::Reason>(reason));
   finalize(builder, fbs::ChreMessage::EndpointSessionClosed, msg.Union());
 }
 
@@ -758,20 +973,115 @@ void HostProtocolChre::encodeEndpointSessionMessage(
     pw::UniquePtr<std::byte[]> &&data, uint32_t type, uint32_t permissions) {
   auto dataVec = builder.CreateVector(reinterpret_cast<uint8_t *>(data.get()),
                                       data.size());
-  auto msg = fbs::CreateEndpointSessionMessage(builder, hub, session, type,
-                                               permissions, dataVec);
+  auto msg = fbs::CreateEndpointSessionMessage(
+      builder, static_cast<int64_t>(hub), session, type, permissions, dataVec);
   finalize(builder, fbs::ChreMessage::EndpointSessionMessage, msg.Union());
 }
 
 void HostProtocolChre::encodeEndpointSessionMessageDeliveryStatus(
     ChreFlatBufferBuilder &builder, message::MessageHubId hub,
     message::SessionId session, uint32_t messageId, uint8_t status) {
-  auto messageDeliveryStatus =
-      fbs::CreateMessageDeliveryStatus(builder, messageId, status);
+  auto messageDeliveryStatus = fbs::CreateMessageDeliveryStatus(
+      builder, messageId, static_cast<int8_t>(status));
   auto msg = fbs::CreateEndpointSessionMessageDeliveryStatus(
-      builder, hub, session, messageDeliveryStatus);
+      builder, static_cast<int64_t>(hub), session, messageDeliveryStatus);
   finalize(builder, fbs::ChreMessage::EndpointSessionMessageDeliveryStatus,
            msg.Union());
+}
+
+void HostProtocolChre::encodeRegisterDataFlowSink(
+    ChreFlatBufferBuilder &builder, const DataFlowId &dataFlowId,
+    const Endpoint &source, const Endpoint &sink, int32_t primaryRegionId,
+    uint32_t metadataOffset, int32_t sinkMetadataRegionId,
+    uint32_t sinkMetadataOffset, const message::Message *sessionMessage) {
+  auto fbsDataFlowId = fbs::CreateDataFlowId(
+      builder, static_cast<int64_t>(dataFlowId.hubId), dataFlowId.id);
+  auto fbsSourceId =
+      fbs::CreateEndpointId(builder, static_cast<int64_t>(source.messageHubId),
+                            static_cast<int64_t>(source.endpointId));
+  auto fbsSinkId =
+      fbs::CreateEndpointId(builder, static_cast<int64_t>(sink.messageHubId),
+                            static_cast<int64_t>(sink.endpointId));
+  flatbuffers::Offset<fbs::EndpointSessionMessage> fbsSessionMessage;
+  if (sessionMessage) {
+    fbsSessionMessage = fbs::CreateEndpointSessionMessage(
+        builder, static_cast<int64_t>(sessionMessage->sender.messageHubId),
+        sessionMessage->sessionId, sessionMessage->messageType,
+        sessionMessage->messagePermissions,
+        builder.CreateVector(
+            reinterpret_cast<const uint8_t *>(sessionMessage->data.get()),
+            sessionMessage->data.size()));
+  }
+  auto msg = fbs::CreateRegisterDataFlowSink(
+      builder, fbsDataFlowId, fbsSourceId, fbsSinkId, primaryRegionId,
+      metadataOffset, sinkMetadataRegionId, sinkMetadataOffset,
+      fbsSessionMessage);
+  finalize(builder, fbs::ChreMessage::RegisterDataFlowSink, msg.Union());
+}
+
+void HostProtocolChre::encodeUnregisterDataFlowSink(
+    ChreFlatBufferBuilder &builder, const DataFlowId &dataFlowId,
+    const Endpoint &endpoint) {
+  auto fbsDataFlowId = fbs::CreateDataFlowId(
+      builder, static_cast<int64_t>(dataFlowId.hubId), dataFlowId.id);
+  auto fbsEndpointId = fbs::CreateEndpointId(
+      builder, static_cast<int64_t>(endpoint.messageHubId),
+      static_cast<int64_t>(endpoint.endpointId));
+  auto msg =
+      fbs::CreateUnregisterDataFlowSink(builder, fbsDataFlowId, fbsEndpointId);
+  finalize(builder, fbs::ChreMessage::UnregisterDataFlowSink, msg.Union());
+}
+
+void HostProtocolChre::encodeDataFlowStopped(
+    ChreFlatBufferBuilder &builder, const DataFlowId &dataFlowId,
+    std::optional<pw::span<const Endpoint>> destinationEndpoints) {
+  auto fbsDataFlowId = fbs::CreateDataFlowId(
+      builder, static_cast<int64_t>(dataFlowId.hubId), dataFlowId.id);
+
+  flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<fbs::EndpointId>>>
+      destinationIdsVec;
+  if (destinationEndpoints.has_value()) {
+    DynamicVector<Offset<fbs::EndpointId>> fbsDestinationIds;
+    if (!fbsDestinationIds.reserve(destinationEndpoints->size())) {
+      LOG_OOM();
+    } else {
+      for (const auto &id : *destinationEndpoints) {
+        fbsDestinationIds.push_back(fbs::CreateEndpointId(
+            builder, static_cast<int64_t>(id.messageHubId),
+            static_cast<int64_t>(id.endpointId)));
+      }
+    }
+    destinationIdsVec =
+        builder.CreateVector<Offset<fbs::EndpointId>>(fbsDestinationIds);
+  }
+
+  auto msg =
+      fbs::CreateDataFlowStopped(builder, fbsDataFlowId, destinationIdsVec);
+  finalize(builder, fbs::ChreMessage::DataFlowStopped, msg.Union());
+}
+
+void HostProtocolChre::encodeDataFlowAlert(
+    ChreFlatBufferBuilder &builder, const DataFlowId &dataFlowId,
+    pw::span<const Endpoint> receiverEndpoints, bool waking) {
+  auto fbsDataFlowId = fbs::CreateDataFlowId(
+      builder, static_cast<int64_t>(dataFlowId.hubId), dataFlowId.id);
+
+  DynamicVector<Offset<fbs::EndpointId>> fbsReceiverIds;
+  if (!fbsReceiverIds.reserve(receiverEndpoints.size())) {
+    LOG_OOM();
+  } else {
+    for (const auto &endpoint : receiverEndpoints) {
+      fbsReceiverIds.push_back(fbs::CreateEndpointId(
+          builder, static_cast<int64_t>(endpoint.messageHubId),
+          static_cast<int64_t>(endpoint.endpointId)));
+    }
+  }
+  auto receiverIdsVec =
+      builder.CreateVector<Offset<fbs::EndpointId>>(fbsReceiverIds);
+
+  auto msg =
+      fbs::CreateDataFlowAlert(builder, fbsDataFlowId, receiverIdsVec, waking);
+  finalize(builder, fbs::ChreMessage::DataFlowAlert, msg.Union());
 }
 
 }  // namespace chre

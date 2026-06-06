@@ -66,3 +66,26 @@ See `host/common/test/chre_test_client.cc` for an example of how to use this
 interface. Note that SELinux configuration is generally required to allowlist
 access to the CHRE socket.
 
+## Command Line Tool (HAL Client)
+
+For development, testing, and debugging, CHRE provides an command-line
+tool called `contexthub_cli` located under `system/chre/host/tools`. This
+tool interacts directly with the Context Hub AIDL HAL, allowing developers to
+perform basic operations like loading, unloading, and querying nanoapps, as well
+as sending raw byte messages.
+
+To support more advanced interaction without the need to write a dedicated
+host application, the tool features a **plugin architecture**. This allows
+developers to load vendor-specific and nanoapp-specific shared libraries
+(`.so`) at runtime to handle complex protocols and data flows.
+
+The plugin system uses a generic send/receive interface, allowing plugins
+to actively manage the communication lifecycle, including support for
+streaming data, sync and async messaging, Protobuffer, and RPC.
+Plugins must be placed in the `/vendor/lib64/contexthub_cli_plugins/` directory on
+the device.
+
+See the [contexthub_cli
+README](../host/tools/contexthub_cli/README.md)
+for detailed instructions on building and using the tool and its plugins.
+

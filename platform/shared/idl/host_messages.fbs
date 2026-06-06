@@ -518,9 +518,22 @@ table LeCocChannelInfo {
   initialTxCredits:int;
 }
 
+table RfcommChannelInfo {
+  localCid:int;
+  remoteCid:int;
+  localMtu:int;
+  remoteMtu:int;
+  initialRxCredits:int;
+  initialTxCredits:int;
+  dlci:int;
+  maxFrameSize:int;
+  muxInitiator:bool;
+}
+
 // Used to specify the channel information of different protocol.
 union ChannelInfo {
-  LeCocChannelInfo
+  LeCocChannelInfo,
+  RfcommChannelInfo,
 }
 
 // Request from the host to the offload domain to open a BT socket.
@@ -620,6 +633,40 @@ table BtSocketCapabilitiesResponse {
   rfcommCapabilities:BtSocketRfcommCapabilities;
 }
 
+/// Represents a version of support for shared data flows.
+struct SharedDataLibraryVersion {
+  /// Major version, which denotes compatibility-breaking changes. Different
+  /// struct definitions will be added for major version updates.
+  /// NOTE: This must be greater than 0.
+  major:ubyte;
+
+  /// Minor version, which denotes backwards-compatible feature additions.
+  minor:ubyte;
+
+  /// Patch version, which denotes backwards-compatible minor changes.
+  patch:ushort;
+}
+
+/// Represents a version of support for shared data flows. The major, minor, and
+/// patch versions are determined by the version of shared memory support
+/// library used by the endpoint (see
+/// /system/chre/data_flow:contexthub_data_flow).
+/// minimumCompatibleMajorVersion is used to determine whether the endpoint uses
+/// any capabilities that require a minimum version of the support library.
+table SharedDataSupportVersion {
+  /// This endpoint's version of the shared data flow implementation.
+  version:SharedDataLibraryVersion;
+
+  /// Minimum major version the endpoint can interact with.
+  minimumCompatibleMajorVersion:ubyte;
+}
+
+/// Describes the level of support for shared data flows with offload endpoints.
+table SharedDataCapabilities {
+  /// Whether shared data flows to/from offload endpoints are supported.
+  dataFlowsSupported:bool;
+}
+
 table VendorHubInfo {
   /// The name of the hub. Nominally a UTF-8 string, but note that we're not
   /// using the built-in "string" data type from FlatBuffers here, because the
@@ -645,6 +692,9 @@ table MessageHub {
 
   /// Details of the message hub.
   details:MessageHubDetails;
+
+  /// Shared data capabilities of the hub.
+  sharedDataCapabilities:SharedDataCapabilities;
 }
 
 table RegisterMessageHub {
@@ -705,7 +755,7 @@ table EndpointInfo {
   id:EndpointId;
   type:EndpointType;
 
-  /// Endpoing name. Nominally a UTF-8 string, but note that we're not using
+  /// Endpoint name. Nominally a UTF-8 string, but note that we're not using
   /// the built-in "string" data type from FlatBuffers here, because the
   /// generated C++ uses std::string which is not well-supported in CHRE.
   name:[byte];
@@ -714,6 +764,13 @@ table EndpointInfo {
   /// Values from CHRE_MESSAGE_PERMISSION_*
   required_permissions:uint;
   services:[Service];
+
+  /// The tag associated with this endpoint.
+  tag:[byte];
+
+  /// The latest version of the shared data flow implementation this endpoint
+  /// supports.
+  sharedDataSupportVersion:SharedDataSupportVersion;
 }
 
 table RegisterEndpoint {
@@ -815,6 +872,73 @@ table EndpointSessionMessageDeliveryStatus {
   status:MessageDeliveryStatus;
 }
 
+table DataFlowId {
+  /// Id of the hub the data flow source endpoint is on
+  hubId:long;
+
+  /// Id of the data flow scoped to hubId
+  id:int;
+}
+
+table RegisterDataFlowSink {
+  /// Id of the data flow
+  dataFlowId:DataFlowId;
+
+  /// Id of the data flow source endpoint
+  sourceId:EndpointId;
+
+  /// Id of the endpoint being registered as a sink
+  sinkId:EndpointId;
+
+  /// Id of the primary region (contains the main metadata, data storage, and
+  /// possibly sink metadata)
+  primaryRegionId:int;
+
+  /// Offset of the metadata in the primary region
+  metadataOffset:uint;
+
+  /// Optional id of the region containing the metadata of the new sink. Should
+  /// be set to -1 if the sink metadata is in the primary region.
+  sinkMetadataRegionId:int;
+
+  /// Offset of the sink metadata in either the primary or sink-specific region
+  /// depending on whether sinkMetadataRegionId is provided
+  sinkMetadataOffset:uint;
+
+  /// Optional message used to pass this registration over an existing
+  /// session
+  msg:EndpointSessionMessage;
+}
+
+table UnregisterDataFlowSink {
+  /// Id of the data flow
+  dataFlowId:DataFlowId;
+
+  /// Id of the endpoint being removed from the flow
+  endpointId:EndpointId;
+}
+
+table DataFlowStopped {
+  /// Id of the data flow that stopped
+  dataFlowId:DataFlowId;
+
+  /// Optional id(s) of the endpoints to notify. This is not necessary when
+  /// sending this message to the HAL as it can look up the relevant endpoints
+  destinationIds:[EndpointId];
+}
+
+table DataFlowAlert {
+  /// Id of the data flow the alert is associated with
+  dataFlowId:DataFlowId;
+
+  /// Id(s) of the receiving endpoint(s)
+  receiverIds:[EndpointId];
+
+  /// Whether the alert should be sent in a way that wakes up the destination
+  /// core, takes wakelocks, etc.
+  waking:bool;
+}
+
 /// A union that joins together all possible messages. Note that in FlatBuffers,
 /// unions have an implicit type
 union ChreMessage {
@@ -896,6 +1020,11 @@ union ChreMessage {
 
   AddServiceToEndpoint,
   EndpointReady,
+
+  RegisterDataFlowSink,
+  UnregisterDataFlowSink,
+  DataFlowStopped,
+  DataFlowAlert,
 }
 
 struct HostAddress {

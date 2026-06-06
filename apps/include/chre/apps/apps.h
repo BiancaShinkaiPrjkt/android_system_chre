@@ -38,6 +38,29 @@ UniquePtr<Nanoapp> initializeStaticNanoappUnloadTester();
 UniquePtr<Nanoapp> initializeStaticNanoappWifiWorld();
 UniquePtr<Nanoapp> initializeStaticNanoappWwanWorld();
 
+// Test nanoapps
+UniquePtr<Nanoapp> initializeStaticNanoappDoNothing();
+UniquePtr<Nanoapp> initializeStaticNanoappBusyStartup();
+UniquePtr<Nanoapp> initializeStaticNanoappEchoMessage();
+UniquePtr<Nanoapp> initializeStaticNanoappFailStartup();
+UniquePtr<Nanoapp> initializeStaticNanoappGeneralTest1();
+UniquePtr<Nanoapp> initializeStaticNanoappGeneralTest2();
+UniquePtr<Nanoapp> initializeStaticNanoappWhoAmI();
+
+// Test nanoapps common
+UniquePtr<Nanoapp> initializeStaticNanoappChreApiTest1();
+UniquePtr<Nanoapp> initializeStaticNanoappChreApiTest2();
+UniquePtr<Nanoapp> initializeStaticNanoappChreAudioConcurrencyTest();
+UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorSensor();
+UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorWifi();
+UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorWwan();
+UniquePtr<Nanoapp> initializeStaticNanoappChreReliableMessageTest();
+UniquePtr<Nanoapp> initializeStaticNanoappChreSettingsTest();
+UniquePtr<Nanoapp> initializeStaticNanoappEndpointEchoTest();
+UniquePtr<Nanoapp> initializeStaticNanoappPermissionTest();
+UniquePtr<Nanoapp> initializeStaticNanoappPingTest();
+UniquePtr<Nanoapp> initializeStaticNanoappRpcServiceTest();
+
 }  // namespace chre
 
 #endif  // CHRE_APPS_APPS_H_

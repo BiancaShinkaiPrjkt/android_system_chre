@@ -167,6 +167,11 @@ enum chreMsgEndpointReason {
 #define CHRE_MSG_MAX_NAME_LEN (51)
 
 /**
+ * The maximum length of an endpoint's tag.
+ */
+#define CHRE_MSG_MAX_TAG_LEN (51)
+
+/**
  * The maximum length of a service descriptor (including null terminator).
  */
 #define CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN (128)
@@ -228,7 +233,7 @@ enum chreMsgEndpointReason {
  *
  * Notifications event regarding a generic endpoint.
  *
- * @see chreConfigureEndpointNotifications
+ * @see chreMsgConfigureEndpointReadyEvents
  * @since v1.11
  */
 #define CHRE_EVENT_MSG_ENDPOINT_READY CHRE_MSG_EVENT_ID(3)
@@ -238,7 +243,7 @@ enum chreMsgEndpointReason {
  *
  * Notifications event regarding a generic endpoint with a service.
  *
- * @see chreConfigureEndpointServiceNotifications
+ * @see chreMsgConfigureServiceReadyEvents
  * @since v1.11
  */
 #define CHRE_EVENT_MSG_SERVICE_READY CHRE_MSG_EVENT_ID(4)
@@ -285,6 +290,31 @@ struct chreMsgEndpointInfo {
    * specified by the endpoint when it is registered by its message hub.
    */
   char name[CHRE_MSG_MAX_NAME_LEN];
+
+  /**
+   * The tag associated with this endpoint that can be used to further identify
+   * the endpoint. For example, the tag can be used like Android attribution
+   * tag.
+   *
+   * @since v1.12
+   */
+  char tag[CHRE_MSG_MAX_TAG_LEN];
+
+  /**
+   * Flag indicating if the name field is valid.
+   *
+   * @since 1.12
+   */
+  uint8_t isNameValid : 1;
+
+  /**
+   * Flag indicating if the tag field is valid.
+   *
+   * @since 1.12
+   */
+  uint8_t isTagValid : 1;
+
+  uint8_t reserved : 6;
 };
 
 /**
@@ -435,11 +465,12 @@ bool chreMsgGetEndpointInfo(uint64_t hubId, uint64_t endpointId,
 
 /**
  * Configures whether this nanoapp will receive updates regarding an endpoint
- * that is connected with a message hub and a specific service.  The hubId can
+ * that is connected with a message hub and a specific service. The hubId can
  * be CHRE_MSG_HUB_ID_ANY to configure notifications for matching endpoints that
  * are connected with any message hub. The endpoint ID can be
  * CHRE_MSG_ENDPOINT_ID_ANY to configure notifications for all endpoints that
- * match the given hub.
+ * match the given hub. Both CHRE_MSG_HUB_ID_ANY and CHRE_MSG_ENDPOINT_ID_ANY
+ * cannot be specified at the same time.
  *
  * If this API succeeds, the nanoapp will receive endpoint notifications via
  * CHRE_EVENT_MSG_ENDPOINT_READY with chreMsgEndpointReadyEvent.

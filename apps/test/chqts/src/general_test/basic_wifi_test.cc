@@ -24,6 +24,7 @@
 #include <shared/send_message.h>
 #include <shared/time_util.h>
 
+#include "chre/util/macros.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/time.h"
 #include "chre/util/unique_ptr.h"
@@ -126,48 +127,6 @@ void testRequestScanAsync() {
 }
 
 /**
- * Calls API chreWifiRequestRangingAsync. Sends fatal failure to host if the
- * API call fails.
- */
-void testRequestRangingAsync(const struct chreWifiScanResult *aps,
-                             uint8_t length) {
-  LOGI("Starts ranging test");
-  // Sending an array larger than CHRE_WIFI_RANGING_LIST_MAX_LEN will cause
-  // an immediate failure.
-  uint8_t targetLength =
-      std::min(length, static_cast<uint8_t>(CHRE_WIFI_RANGING_LIST_MAX_LEN));
-
-  auto targetList =
-      chre::MakeUniqueArray<struct chreWifiRangingTarget[]>(targetLength);
-  EXPECT_NE_OR_RETURN(targetList, nullptr,
-                      "Failed to allocate array for issuing a ranging request");
-
-  // Save the last spot for any available RTT APs in case they didn't make it
-  // in the array earlier. This first loop allows non-RTT compatible APs as a
-  // way to test that the driver implementation will return failure for only
-  // those APs and success for valid RTT APs.
-  for (uint8_t i = 0; i < targetLength - 1; i++) {
-    chreWifiRangingTargetFromScanResult(&aps[i], &targetList[i]);
-  }
-
-  for (uint8_t i = targetLength - 1; i < length; i++) {
-    if ((aps[i].flags & CHRE_WIFI_SCAN_RESULT_FLAGS_IS_FTM_RESPONDER) ==
-            CHRE_WIFI_SCAN_RESULT_FLAGS_IS_FTM_RESPONDER ||
-        i == (length - 1)) {
-      chreWifiRangingTargetFromScanResult(&aps[i],
-                                          &targetList[targetLength - 1]);
-      break;
-    }
-  }
-
-  struct chreWifiRangingParams params = {.targetListLen = targetLength,
-                                         .targetList = targetList.get()};
-  if (!chreWifiRequestRangingAsync(&params, &kRequestRangingCookie)) {
-    EXPECT_FAIL_RETURN("Failed to request ranging for a list of WiFi scans.");
-  }
-}
-
-/**
  * Validates center frequency and channel. Sends fatal failure to host
  * when appropriate based on API version.
  *
@@ -241,6 +200,16 @@ void validateCenterFreq(const chreWifiScanResult &result, uint32_t apiVersion) {
   }
 }
 
+void validateVenueInfo(const chreWifiScanResult &result) {
+  // Flag an error if venueGroup or venueType is a reserved value
+  // For a given venueGroup, flag an error if the venueType is a reserved value.
+  uint8_t firstReservedValueTable[13] = {1, 16, 10, 4, 2, 6, 6, 5, 1, 1, 8, 7, 6};
+  EXPECT_LT_OR_RETURN(result.venueGroup, 13, "venueGroup is a reserved value");
+  EXPECT_LT_OR_RETURN(result.venueType,
+                      firstReservedValueTable[result.venueGroup],
+                      "venueType is a reserved value for the given venueGroup");
+}
+
 /**
  * Validates that RSSI is within sane limits.
  */
@@ -249,28 +218,22 @@ void validateRssi(int8_t rssi) {
   // right next to a high-power AP (e.g. transmitting at 20 dBm),
   // in which case RSSI will be < 20 dBm. Place a high threshold to check
   // against values likely to be erroneous (36 dBm/4W).
+  if (rssi >= 36) {
+    LOGE("Received unexpected RSSI value: %" PRId8, rssi);
+  }
   EXPECT_LT_OR_RETURN(rssi, 36, "RSSI is greater than 36");
 }
 
 /**
- * Validates that the amount of access points ranging was requested for matches
- * the number of ranging results returned. Also, verifies that the BSSID of
- * the each access point is present in the ranging results.
+ * Verifies that the BSSID of the each access point in the ranging results
+ * matches one of the BSSIDs from the access points in the scan results.
  */
 void validateRangingEventArray(const struct chreWifiScanResult *results,
                                size_t resultsSize,
                                const struct chreWifiRangingEvent *event) {
-  size_t expectedArraySize = std::min(
-      resultsSize, static_cast<size_t>(CHRE_WIFI_RANGING_LIST_MAX_LEN));
-  EXPECT_EQ_OR_RETURN(
-      event->resultCount, expectedArraySize,
-      "RTT ranging result count was not the same as the requested target "
-      "list size");
-
   uint8_t matchesFound = 0;
-
-  for (size_t i = 0; i < resultsSize; i++) {
-    for (size_t j = 0; j < expectedArraySize; j++) {
+  for (size_t j = 0; j < event->resultCount; j++) {
+    for (size_t i = 0; i < resultsSize; i++) {
       if (memcmp(results[i].bssid, event->results[j].macAddress,
                  CHRE_WIFI_BSSID_LEN) == 0) {
         matchesFound++;
@@ -279,9 +242,23 @@ void validateRangingEventArray(const struct chreWifiScanResult *results,
     }
   }
 
-  EXPECT_EQ_OR_RETURN(
-      matchesFound, expectedArraySize,
-      "BSSID(s) from the ranging request were not found in the ranging result");
+  if (matchesFound != event->resultCount) {
+    LOGI("scan results BSSIDs:");
+    for (size_t i = 0; i < resultsSize; i++) {
+      LOGI("%02x:%02x:%02x:%02x:%02x:%02x", results[i].bssid[0], results[i].bssid[1],
+          results[i].bssid[2], results[i].bssid[3], results[i].bssid[4],
+          results[i].bssid[5]);
+    }
+    LOGI("ranging results BSSIDs:");
+    for (size_t i = 0; i < event->resultCount; i++) {
+      LOGI("%02x:%02x:%02x:%02x:%02x:%02x", event->results[i].macAddress[0],
+          event->results[i].macAddress[1], event->results[i].macAddress[2],
+          event->results[i].macAddress[3], event->results[i].macAddress[4],
+          event->results[i].macAddress[5]);
+    }
+    EXPECT_FAIL_RETURN(
+        "BSSID(s) from the ranging request were not found in the ranging result");
+  }
 }
 
 /**
@@ -449,15 +426,35 @@ void BasicWifiTest::handleChreWifiAsyncEvent(const chreAsyncResult *result) {
       return;
     }
   }
-  validateChreAsyncResult(result, mCurrentWifiRequest.value());
+
+  // Some ranging async requests are expected to fail. Validate those separately.
+  if (result->requestType != CHRE_WIFI_REQUEST_TYPE_RANGING) {
+    validateChreAsyncResult(result, mCurrentWifiRequest.value());
+  }
   processChreWifiAsyncResult(result);
 }
 
 void BasicWifiTest::processChreWifiAsyncResult(const chreAsyncResult *result) {
   switch (result->requestType) {
     case CHRE_WIFI_REQUEST_TYPE_RANGING:
-      // Reuse same start timestamp as the scan request since ranging fields
-      // may be retrieved automatically as part of that scan.
+      if (!mExpectedRangingAsyncResult.has_value()) {
+        EXPECT_FAIL_RETURN("Unexpected ranging async result");
+      }
+
+      // Note that a ranging async result failure is expected if no ranging
+      // capable APs are found.
+      if (!result->success) {
+        if (!mExpectedRangingAsyncResult.value()) {
+          // Received the expected async failure, so mark the RTT stage as complete.
+          mStartTimestampNs = 0;
+          mTestSuccessMarker.markStageAndSuccessOnFinish(
+              BASIC_WIFI_TEST_STAGE_SCAN_RTT);
+        } else {
+          EXPECT_FAIL_RETURN("Unexpected ranging async result failure");
+        }
+      }
+
+      mExpectedRangingAsyncResult.reset();
       break;
     case CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN:
       LOGI("Wifi scan result validated");
@@ -536,8 +533,7 @@ void BasicWifiTest::startRangingAsyncTestStage() {
   // mark it as a success.
   if (mWifiCapabilities & CHRE_WIFI_CAPABILITIES_RTT_RANGING &&
       mLatestWifiScanResults.size() != 0) {
-    testRequestRangingAsync(mLatestWifiScanResults.data(),
-                            mLatestWifiScanResults.size());
+    testRequestRangingAsync();
     resetCurrentWifiRequest(&kRequestRangingCookie,
                             CHRE_WIFI_REQUEST_TYPE_RANGING,
                             CHRE_WIFI_RANGING_RESULT_TIMEOUT_NS);
@@ -546,6 +542,58 @@ void BasicWifiTest::startRangingAsyncTestStage() {
         BASIC_WIFI_TEST_STAGE_SCAN_RTT);
   }
 }
+
+/**
+ * Calls API chreWifiRequestRangingAsync. Sends fatal failure to host if the
+ * API call fails.
+ */
+void BasicWifiTest::testRequestRangingAsync() {
+  const struct chreWifiScanResult* aps = mLatestWifiScanResults.data();
+  uint8_t length = static_cast<uint8_t>(mLatestWifiScanResults.size());
+
+  LOGI("Starts ranging test");
+  // Sending an array larger than CHRE_WIFI_RANGING_LIST_MAX_LEN will cause
+  // an immediate failure.
+  uint8_t maxLength =
+      std::min(length, static_cast<uint8_t>(CHRE_WIFI_RANGING_LIST_MAX_LEN));
+
+  auto targetList =
+      chre::MakeUniqueArray<struct chreWifiRangingTarget[]>(maxLength);
+  EXPECT_NE_OR_RETURN(targetList, nullptr,
+                      "Failed to allocate array for issuing a ranging request");
+
+  uint8_t targetCount = 0;
+  for (uint8_t i = 0; i < length && targetCount < maxLength; i++) {
+    if (BITMASK_HAS_VALUE(aps[i].flags,
+                          CHRE_WIFI_SCAN_RESULT_FLAGS_IS_FTM_RESPONDER)) {
+      chreWifiRangingTargetFromScanResult(&aps[i], &targetList[targetCount]);
+      targetCount++;
+    }
+  }
+
+  if (targetCount > 0) {
+    LOGI("Found %" PRIu8 " RTT-capable AP(s)", targetCount);
+    mExpectedRangingAsyncResult = true;
+  } else {
+    LOGI("No RTT-capable APs found, expecting ranging request will fail");
+    mExpectedRangingAsyncResult = false;
+    // Populate the target list with APs known to not support ranging to verify
+    // that the ranging request fails as expected.
+    for (uint8_t i = 0; i < maxLength; i++) {
+      chreWifiRangingTargetFromScanResult(&aps[i], &targetList[i]);
+      targetCount++;
+    }
+  }
+
+  mExpectedRangingResultCount = targetCount;
+  struct chreWifiRangingParams params = {.targetListLen = targetCount,
+                                         .targetList = targetList.get()};
+  if (!chreWifiRequestRangingAsync(&params, &kRequestRangingCookie)) {
+    EXPECT_FAIL_RETURN("Failed to request ranging for a list of WiFi scans.");
+    mExpectedRangingAsyncResult.reset();
+  }
+}
+
 
 void BasicWifiTest::resetCurrentWifiRequest(const void *cookie,
                                             uint8_t requestType,
@@ -628,6 +676,13 @@ void BasicWifiTest::validateWifiScanResult(uint8_t count,
     validateFreqAndChannel(results[i].primaryChannel, results[i].band,
                            mApiVersion);
     validateCenterFreq(results[i], mApiVersion);
+    if (mWifiCapabilities & CHRE_WIFI_CAPABILITIES_VENUE_INFO) {
+      validateVenueInfo(results[i]);
+    } else if (mApiVersion >= CHRE_API_VERSION_1_12) {
+      EXPECT_EQ_OR_RETURN(
+          results[i].venueInfo, 0,
+          "Received non-zero venue info when capability not set");
+    }
   }
 }
 
@@ -638,6 +693,9 @@ void BasicWifiTest::validateRangingEvent(
                              eventData->version);
   }
 
+  EXPECT_EQ_OR_RETURN(eventData->resultCount, mExpectedRangingResultCount,
+                      "RTT ranging result count was not the same as the "
+                      "requested target list size");
   validateRangingEventArray(mLatestWifiScanResults.data(),
                             mLatestWifiScanResults.size(), eventData);
 

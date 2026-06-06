@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <new>  // placement new
 
+#include <chre/util/nanoapp/log.h>
+
 #include <general_test/basic_audio_test.h>
 #include <general_test/basic_ble_test.h>
 #include <general_test/basic_flush_async_test.h>
@@ -65,20 +67,39 @@ using nanoapp_testing::MessageType;
 using nanoapp_testing::sendInternalFailureToHost;
 
 namespace general_test {
-
 // The size of this array is checked at compile time by the static_assert
 // in getNew().
-alignas(alignof(max_align_t)) static uint8_t gGetNewBackingMemory[128];
+
+// When built as a static nanoapp, we compile this file twice, and link it
+// into the CHRE binary, where each one has a unique nanoapp ID. We need to
+// have a separate backing memory for each to support placement new of test
+// objects. The dynamic nanoapp case only needs one, as only one instance of
+// the nanoapp will be running in binary's memory space.
+#ifdef CHRE_NANOAPP_INTERNAL
+alignas(alignof(max_align_t)) static uint8_t gGetNewBackingMemory[2][128];
+
+void *getNewBackingMemory() {
+  if (chreGetAppId() == kGeneralTestAppId) {
+    return gGetNewBackingMemory[0];
+  }
+  return gGetNewBackingMemory[1];
+}
+#else
+alignas(alignof(max_align_t)) static uint8_t gGetNewBackingMemory[1][128];
+void *getNewBackingMemory() {
+  return gGetNewBackingMemory[0];
+}
+#endif  // CHRE_NANOAPP_INTERNAL
 
 template <typename N>
 static N *getNew() {
   // We intentionally avoid using chreHeapAlloc() to reduce dependencies
   // for our tests, especially things like HelloWorld.  This obviously
   // cannot be called more than once, but our usage doesn't require it.
-  static_assert(sizeof(gGetNewBackingMemory) >= sizeof(N),
+  static_assert(sizeof(gGetNewBackingMemory[0]) >= sizeof(N),
                 "getNew() backing memory is undersized");
 
-  return new (gGetNewBackingMemory) N();
+  return new (getNewBackingMemory()) N();
 }
 
 // TODO(b/32114261): Remove this variable.
@@ -159,6 +180,16 @@ void App::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
     auto data = static_cast<const chreMessageFromHostData *>(eventData);
     adjustedData = adjustHostMessageForNYC(data);
     eventData = &adjustedData;
+    if (adjustedData.reservedMessageType ==
+        static_cast<uint32_t>(MessageType::kTestTeardown)) {
+      LOGD("Received TestTeardown event. Current test: %p", mCurrentTest);
+      if (mCurrentTest != nullptr) {
+        mCurrentTest->~Test();
+        mCurrentTest = nullptr;
+      }
+      nanoapp_testing::resetTestResult();
+      return;
+    }
   }
 
   if (mCurrentTest != nullptr) {
@@ -253,22 +284,40 @@ void App::createTest(const void *eventData) {
 void App::freeTest() {
   if (mCurrentTest == nullptr) {
     sendInternalFailureToHost("Nanoapp unloading without running any test");
+    return;
   }
   mCurrentTest->~Test();
 }
 
 }  // namespace general_test
 
-static general_test::App gApp;
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
 
-extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
-                                   uint16_t eventType, const void *eventData) {
-  gApp.handleEvent(senderInstanceId, eventType, eventData);
+// When built as a static nanoapp, we compile this file twice, and link it
+// into the CHRE binary, where each one has a unique nanoapp ID. We need to
+// have a separate App instance for each.
+static general_test::App gApp[2];
+
+general_test::App *getApp() {
+  // The app ID is guaranteed to be one of the two general test app IDs when
+  // built as a static nanoapp.
+  if (chreGetAppId() == general_test::kGeneralTestAppId) {
+    return &gApp[0];
+  }
+  return &gApp[1];
 }
+#else
+static general_test::App gApp;
+general_test::App *getApp() {
+  return &gApp;
+}
+#endif  // CHRE_NANOAPP_INTERNAL
 
 static uint32_t zeroedBytes[13];
 
-extern "C" bool nanoappStart(void) {
+bool nanoappStart(void) {
   // zeroedBytes is in the BSS and needs to be zero'd out.
   for (size_t i = 0; i < sizeof(zeroedBytes) / sizeof(zeroedBytes[0]); i++) {
     if (zeroedBytes[i] != 0) {
@@ -278,20 +327,39 @@ extern "C" bool nanoappStart(void) {
 
   // A CHRE is required to call the constructor of our class prior to
   // reaching this point.
-  return gApp.wasConstructed();
+  return getApp()->wasConstructed();
 }
 
-extern "C" void nanoappEnd(void) {
-  if (gApp.wasDestructed()) {
+void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
+                        const void *eventData) {
+  getApp()->handleEvent(senderInstanceId, eventType, eventData);
+}
+
+void nanoappEnd(void) {
+  if (getApp()->wasDestructed()) {
     // It's not legal for us to send a message from here.  The best
     // we can do is abort, although there's no means for the end user
     // to see such a failure.
     // TODO: Figure out how to have this failure noticed.
     nanoapp_testing::abort(AbortBlame::kChreInNanoappEnd);
   }
-  gApp.freeTest();
+  getApp()->freeTest();
 
   // TODO: Unclear how we can test the global destructor being called,
   //     but that would be good to test.  Since it's supposed to happen
   //     after this call completes, it's difficult to test.
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // namespace chre
+}  // anonymous namespace
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(GeneralTest1, 0x476f6f6754000000, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_ALL);
+CHRE_STATIC_NANOAPP_INIT(GeneralTest2, 0x476f6f6754000001, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_ALL);
+#endif  // CHRE_NANOAPP_INTERNAL

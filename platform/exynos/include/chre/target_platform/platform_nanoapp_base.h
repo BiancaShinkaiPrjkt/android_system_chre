@@ -18,6 +18,7 @@
 #define CHRE_PLATFORM_EXYNOS_PLATFORM_NANOAPP_BASE_H_
 
 #include "chre/platform/shared/nanoapp_support_lib_dso.h"
+#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -40,6 +41,11 @@ class PlatformNanoappBase {
    *         copyNanoappFragment, loadFromFile/loadStatic() was successful
    */
   bool isLoaded() const;
+
+  /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
 
   /**
    * Reserves buffer space for a nanoapp's binary. This method should be called
@@ -117,12 +123,6 @@ class PlatformNanoappBase {
    * @return true if the app info structure passed validation.
    */
   bool verifyNanoappInfo();
-
-  /**
-   * Calls through to openNanoappFromBuffer or openNanoappFromFile, depending on
-   * how this nanoapp was loaded.
-   */
-  bool openNanoapp();
 
   /**
    * Releases the DSO handle if it was active, by calling dlclose(). This will

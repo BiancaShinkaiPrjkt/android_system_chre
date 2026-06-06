@@ -80,6 +80,17 @@ class MockHostCallback : public HostMessageHubManager::HostCallback {
   MOCK_METHOD(void, onSessionOpened, (MessageHubId, SessionId), (override));
   MOCK_METHOD(void, onSessionClosed, (MessageHubId, SessionId, Reason),
               (override));
+
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  MOCK_METHOD(void, onRegisterDataFlowSink,
+              (message::DataFlowSinkRegistration &&), (override));
+  MOCK_METHOD(void, onDataFlowSinkUnregistered,
+              (const message::DataFlowSinkUnregistration &), (override));
+  MOCK_METHOD(void, onDataFlowStopped, (const message::DataFlowStopped &),
+              (override));
+  MOCK_METHOD(void, onDataFlowAlert, (const message::DataFlowAlert &),
+              (override));
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 };
 
 HostMessageHubManager &getManager() {
@@ -96,16 +107,15 @@ const EndpointInfo kEndpoints[] = {
     EndpointInfo(0x1, nullptr, 0, EndpointType::GENERIC, 0),
     EndpointInfo(0x2, nullptr, 0, EndpointType::GENERIC, 0)};
 const EndpointInfo kExtraEndpoint(0x3, nullptr, 0, EndpointType::GENERIC, 0);
-const EndpointId kEndpointIds[] = {0x1, 0x2};
 const char *kEmbeddedHubName = "embedded hub";
 const MessageHubInfo kEmbeddedHub{.id = CHRE_PLATFORM_ID + 1,
                                   .name = kEmbeddedHubName};
 const char *kHostHubName = "host hub";
 const MessageHubInfo kHostHub{.id = kEmbeddedHub.id + 1, .name = kHostHubName};
 
-class HostMessageHubTest : public TestBase {
+class HostMessageHubTest : public SingleThreadTestBase {
  public:
-  HostMessageHubTest() : TestBase() {
+  HostMessageHubTest() : SingleThreadTestBase() {
     for (const auto &endpoint : kEndpoints) {
       std::vector<ServiceInfo> services;
       if (endpoint.id > 0x1) services.push_back(kService);
@@ -114,7 +124,7 @@ class HostMessageHubTest : public TestBase {
   }
 
   void SetUp() override {
-    TestBase::SetUp();
+    SingleThreadTestBase::SetUp();
 
     mEmbeddedHubCb = pw::MakeRefCounted<NiceMock<MockMessageHubCallback>>();
     ASSERT_NE(mEmbeddedHubCb.get(), nullptr);
@@ -173,8 +183,9 @@ class HostMessageHubTest : public TestBase {
     EXPECT_CALL(mHostCallback, onHubUnregistered(_)).Times(AnyNumber());
 
     // Register the embedded message hub with MessageRouter.
-    auto maybeEmbeddedHub = getRouter().registerMessageHub(
-        kEmbeddedHubName, kEmbeddedHub.id, mEmbeddedHubCb);
+    MessageHubInfo info = {.id = kEmbeddedHub.id, .name = kEmbeddedHubName};
+    auto maybeEmbeddedHub =
+        getRouter().registerMessageHub(info, mEmbeddedHubCb);
     if (maybeEmbeddedHub) {
       mEmbeddedHubIntf = std::move(*maybeEmbeddedHub);
     } else {
@@ -194,7 +205,7 @@ class HostMessageHubTest : public TestBase {
     getManager().reset();
     mEmbeddedHubIntf.unregister();
 
-    TestBase::TearDown();
+    SingleThreadTestBase::TearDown();
   }
 
   DynamicVector<ServiceInfo> getHostEndpointServices() {
@@ -344,7 +355,8 @@ TEST_F(HostMessageHubTest, OnHubRegisteredAndUnregistered) {
   pw::IntrusivePtr<MockMessageHubCallback> newHubCb =
       pw::MakeRefCounted<MockMessageHubCallback>();
   const char *name = "test embedded hub";
-  auto newHub = getRouter().registerMessageHub(name, kHubId, newHubCb);
+  MessageHubInfo info = {.id = kHubId, .name = name};
+  auto newHub = getRouter().registerMessageHub(info, newHubCb);
   EXPECT_TRUE(newHub);
 
   EXPECT_CALL(mHostCallback, onHubUnregistered(kHubId));
@@ -615,7 +627,7 @@ TEST_F(HostMessageHubTest, ReceiveMessage) {
 
   std::byte bytes[] = {std::byte{0xde}, std::byte{0xad}, std::byte{0xbe},
                        std::byte{0xef}};
-  auto data = pw::allocator::GetLibCAllocator().MakeUniqueArray<std::byte>(4);
+  auto data = pw::allocator::GetLibCAllocator().MakeUnique<std::byte[]>(4);
   std::memcpy(data.get(), bytes, sizeof(bytes));
   EXPECT_CALL(mHostCallback, onMessageReceived(kHostHub.id, sessionId,
                                                DataMatcher(bytes), 1, 2))

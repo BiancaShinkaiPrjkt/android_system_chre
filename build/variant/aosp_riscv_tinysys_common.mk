@@ -7,6 +7,9 @@ include $(CHRE_PREFIX)/build/clean_build_template_args.mk
 
 TARGET_NAME = $(RISCV_TARGET_NAME)
 TARGET_PLATFORM_ID = $(RISCV_TARGET_PLATFORM_ID)
+ifneq ($(RISCV_TOOLCHAIN_PATH),)
+TOOLCHAIN_VER := $(shell basename $(RISCV_TOOLCHAIN_PATH) | sed 's/CodeLine_//')
+endif
 
 ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   TARGET_CFLAGS = $(TINYSYS_CFLAGS)
@@ -16,6 +19,9 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   TARGET_SO_LATE_LIBS = $(AOSP_RISCV_TINYSYS_LATE_LIBS)
 
   ifneq ($(IS_NANOAPP_BUILD),)
+    # Disable tokenized logging for nanoapps for now
+    COMMON_CFLAGS := $(filter-out -DCHRE_NANOAPP_TOKENIZED_LOGGING_ENABLED, $(COMMON_CFLAGS))
+
     # Inline functions of ctype.h for nanoapps
     COMMON_CFLAGS += -DUSE_CHARSET_ASCII
 
@@ -84,9 +90,14 @@ ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
     TARGET_CFLAGS += -fpic
 
     # Enable compiler-rt dependencies
-    LLVM_RTLIB=$(RISCV_TOOLCHAIN_PATH)/lib/clang/12.0.0/libpic/riscv32/$(RISCV_TOOLCHAIN_TYPE)
+    ifeq ($(shell [ $(TOOLCHAIN_VER) -ge 310 ] && echo yes),yes)
+      LLVM_RTLIB=$(RISCV_TOOLCHAIN_PATH)/lib/clang/17/lib/riscv32/$(RISCV_TOOLCHAIN_TYPE)
+      TARGET_SO_LDFLAGS += -lclang_rt.builtins
+    else
+      LLVM_RTLIB=$(RISCV_TOOLCHAIN_PATH)/lib/clang/12.0.0/libpic/riscv32/$(RISCV_TOOLCHAIN_TYPE)
+      TARGET_SO_LDFLAGS += -lclang_rt.builtins-riscv32
+    endif
     TARGET_SO_LDFLAGS += -L$(LLVM_RTLIB)
-    TARGET_SO_LDFLAGS += -lclang_rt.builtins-riscv32
   endif
 
   # Other makefiles ##############################################################

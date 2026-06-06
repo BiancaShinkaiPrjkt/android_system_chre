@@ -124,6 +124,9 @@ NANOPB_FLAGS += $(addprefix --proto_path=, $(abspath $(NANOPB_INCLUDES)))
 
 COMMON_SRCS += $(NANOPB_GEN_SRCS)
 
+# Ensure we generate nanopb sources before attempting to compile other files
+COMMON_ORDER_ONLY_SRCS += $(NANOPB_GEN_SRCS)
+
 NANOPB_PROTOC = $(NANOPB_PREFIX)/generator/protoc-gen-nanopb
 
 $(NANOPB_GEN_PATH)/%.$(NANOPB_EXTENSION).c \
@@ -201,16 +204,16 @@ $(PW_RPC_GENERATOR_COMPILED_PROTO): $(PW_RPC_GENERATOR_PROTO)
 	  --python_out=$(PW_RPC_GEN_PATH)/py/pw_protobuf_codegen_protos \
 	  $(PIGWEED_DIR)/pw_protobuf/pw_protobuf_codegen_protos/codegen_options.proto
 
-	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) \
+	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) --protoc=$(PROTOC) \
 	  --out-dir=$(PW_RPC_GEN_PATH)/py/pw_rpc/internal \
-	  --compile-dir=$(dir $<) --sources $(PW_RPC_GENERATOR_PROTO) \
+	  --compile-dir=$(dir $(PW_RPC_GENERATOR_PROTO)) --sources $(PW_RPC_GENERATOR_PROTO) \
 	  --language python \
 	  --no-experimental-editions
 
-	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) \
-	  --out-dir=$(PW_RPC_GEN_PATH)/$(dir $<) \
+	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) --protoc=$(PROTOC) \
+	  --out-dir=$(PW_RPC_GEN_PATH)/$(dir $(PW_RPC_GENERATOR_PROTO)) \
 	  --plugin-path=$(PIGWEED_DIR)/pw_protobuf/py/pw_protobuf/plugin.py \
-	  --compile-dir=$(dir $<) --sources $(PW_RPC_GENERATOR_PROTO) \
+	  --compile-dir=$(dir $(PW_RPC_GENERATOR_PROTO)) --sources $(PW_RPC_GENERATOR_PROTO) \
 	  --language pwpb \
 	  --no-experimental-editions
 
@@ -237,6 +240,9 @@ COMMON_CFLAGS += -I$(PW_RPC_GEN_PATH)/$(PROTOBUF_DIR)/src
 
 COMMON_SRCS += $(PW_RPC_GEN_SRCS)
 
+# Ensure we generate PW RPC sources before compiling other files
+COMMON_ORDER_ONLY_SRCS += $(PW_RPC_GEN_SRCS)
+
 # PW RPC library ###############################################################
 
 # Pigweed RPC include paths
@@ -245,6 +251,7 @@ COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_bytes/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_containers/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_function/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_log/public
+COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_memory/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_polyfill/public
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_polyfill/public_overrides
 COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_polyfill/standard_library_public
@@ -271,6 +278,7 @@ COMMON_SRCS += $(PIGWEED_DIR)/pw_assert_log/assert_log.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_containers/intrusive_item.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_protobuf/decoder.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_protobuf/encoder.cc
+COMMON_SRCS += $(PIGWEED_DIR)/pw_protobuf/find.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_protobuf/stream_decoder.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_rpc/call.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_rpc/channel.cc
@@ -289,7 +297,6 @@ COMMON_SRCS += $(PIGWEED_DIR)/pw_rpc/pwpb/server_reader_writer.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_status/status.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_stream/memory_stream.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_varint/stream.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_varint/varint_c.c
 COMMON_SRCS += $(PIGWEED_DIR)/pw_varint/varint.cc
 # Pigweed configuration
 COMMON_CFLAGS += -DPW_RPC_USE_GLOBAL_MUTEX=0
@@ -305,6 +312,7 @@ COMMON_CFLAGS += -DPW_RPC_DYNAMIC_CONTAINER_INCLUDE='"chre/util/dynamic_vector.h
 
 # Add CHRE Pigweed util sources since nanoapps should always use these
 COMMON_SRCS += $(PIGWEED_CHRE_UTIL_DIR)/chre_channel_output.cc
+COMMON_SRCS += $(PIGWEED_CHRE_UTIL_DIR)/permission.cc
 COMMON_SRCS += $(PIGWEED_CHRE_UTIL_DIR)/rpc_client.cc
 COMMON_SRCS += $(PIGWEED_CHRE_UTIL_DIR)/rpc_helper.cc
 COMMON_SRCS += $(PIGWEED_CHRE_UTIL_DIR)/rpc_server.cc

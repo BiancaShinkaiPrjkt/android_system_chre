@@ -27,7 +27,6 @@ package {
 //   vintf_fragments: ["android.hardware.contexthub-service.tinysys.xml"],
 cc_binary {
     name: "android.hardware.contexthub-service.tinysys",
-    cpp_std: "c++20",
     defaults: [
         "contexthub_hal_defaults",
         "hidl_defaults",
@@ -40,9 +39,11 @@ cc_binary {
         "service.cc",
         "tinysys_chre_connection.cc",
         "tinysys_context_hub.cc",
+        ":bluetooth_socket_hal_core",
     ],
     cflags: ["-DCHRE_ST_LPMA_HANDLER_AIDL"],
     shared_libs: [
+        "android.hardware.bluetooth.socket-V2-ndk",
         "android.hardware.soundtrigger3-V1-ndk",
         "android.media.soundtrigger.types-V1-ndk",
         "libpower",

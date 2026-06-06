@@ -34,6 +34,7 @@ pw_add_library(chre.core STATIC
     include/chre/core/host_endpoint_manager.h
     include/chre/core/ble_l2cap_coc_socket_data.h
     include/chre/core/ble_socket_manager.h
+    include/chre/core/bt_socket_data.h
   PUBLIC_INCLUDES
     include
   PUBLIC_DEPS
@@ -48,6 +49,7 @@ pw_add_library(chre.core STATIC
     chre.platform.platform_audio
     chre.platform.platform_ble
     chre.platform.platform_debug_dump_manager
+    chre.platform.platform_event_loop
     chre.platform.platform_gnss
     chre.platform.platform_nanoapp
     chre.platform.platform_sensor
@@ -75,6 +77,7 @@ pw_add_library(chre.core STATIC
     gnss_manager.cc
     host_comms_manager.cc
     host_endpoint_manager.cc
+    multi_threading_api_mutex.cc
     nanoapp.cc
     sensor.cc
     sensor_request.cc
@@ -86,6 +89,7 @@ pw_add_library(chre.core STATIC
     static_nanoapps.cc
     system_health_monitor.cc
     timer_pool.cc
+    wakeup_stats_manager.cc
     wifi_request_manager.cc
     wifi_scan_request.cc
     wwan_request_manager.cc

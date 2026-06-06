@@ -563,6 +563,18 @@ static void chppProcessResetAck(struct ChppTransportState *context) {
     chppDatagramProcessDoneCb(context, context->rxDatagram.payload);
     chppClearRxDatagram(context);
 
+    // In a very tight reset race, it is possible that this sequence number
+    // correction will not work. The lagging end will repeatedly resend the
+    // reset-ack until it is acked, which will never happen. In that case, we
+    // need to force a new reset. By doing so early on the receiving end we
+    // should avoid a second race.
+    if (context->unexpectedResetAckCount++ >=
+        CHPP_TRANSPORT_MAX_UNEXPECTED_RESET_ACK) {
+      chppMutexUnlock(&context->mutex);
+      chppReset(context, CHPP_TRANSPORT_ATTR_RESET,
+                CHPP_TRANSPORT_ERROR_MAX_RETRIES);
+      chppMutexLock(&context->mutex);
+    }
     return;
   }
 
@@ -1298,6 +1310,7 @@ static void chppResetTransportContext(struct ChppTransportState *context) {
 
   context->txStatus.sentSeq =
       UINT8_MAX;  // So that the seq # of the first TX packet is 0
+  context->unexpectedResetAckCount = 0;
   context->resetState = CHPP_RESET_STATE_RESETTING;
 }
 
@@ -1538,6 +1551,10 @@ bool chppRxDataCb(struct ChppTransportState *context, const uint8_t *buf,
             chppGetRxStatusLabel(context->rxStatus.state));
   uint64_t now = chppGetCurrentTimeNs();
   context->rxStatus.lastDataTimeMs = (uint32_t)(now / CHPP_NSEC_PER_MSEC);
+  if (UINT64_MAX - len < context->rxStatus.numTotalDataBytes) {
+    CHPP_LOGD("RX numTotalDataBytes overflow, resetting to 0");
+    context->rxStatus.numTotalDataBytes = 0;
+  }
   context->rxStatus.numTotalDataBytes += len;
 
   size_t consumed = 0;
@@ -1787,8 +1804,13 @@ static void chppWorkHandleTimeout(struct ChppTransportState *context) {
     }
   }
 
-  if (isResetting && (currentTimeNs - context->resetTimeNs >=
-                      CHPP_TRANSPORT_RESET_TIMEOUT_NS)) {
+  // (currentTimeNs < context->resetTimeNs) should never happen,
+  // but just in case, treat it as if
+  // (currentTimeNs >= context->resetTimeNs) &&
+  // (currentTimeNs - context->resetTimeNs >= CHPP_TRANSPORT_RESET_TIMEOUT_NS)
+  if (isResetting && ((currentTimeNs < context->resetTimeNs) ||
+                      (currentTimeNs - context->resetTimeNs >=
+                       CHPP_TRANSPORT_RESET_TIMEOUT_NS))) {
     if (context->resetCount + 1 < CHPP_TRANSPORT_MAX_RESET) {
       CHPP_LOGE("RESET-ACK timeout; retrying");
       context->resetCount++;

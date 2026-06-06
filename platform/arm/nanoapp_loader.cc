@@ -145,10 +145,13 @@ bool NanoappLoader::resolveGot() {
         break;
       }
 
-      default:
+      default: {
+        const char *dataName =
+            getDataName(getDynamicSymbol(ELFW_R_SYM(curr->r_info)));
         LOGE("Unsupported relocation type: %u for symbol %s", relocType,
-             getDataName(getDynamicSymbol(ELFW_R_SYM(curr->r_info))));
+             (dataName == nullptr ? "null" : dataName));
         success = false;
+      }
     }
   }
   return success;

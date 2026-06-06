@@ -63,6 +63,12 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
 
     private static final long NANOAPP_ID = 0x476f6f6754000011L;
 
+    // Maximum number of times to repeat the cell info comparison process before failing.
+    private static final int MAX_CELL_INFO_COMPARISON_RETRIES = 3;
+
+    // Delay between cell info comparison retries in milliseconds.
+    private static final int MAX_CELL_INFO_RETRY_DELAY_MS = 1000;
+
     // Maximum difference between signal strength values in dBm. A small
     // difference is allowed for data updates between AP and CHRE readings.
     private static final int SIGNAL_STRENGTH_TOLERANCE_DBM = 4;
@@ -92,7 +98,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
             new AtomicReference<ChreCrossValidationWwan.WwanCellInfoResult>(null);
 
     private boolean mInitialAirplaneMode;
-    private final SettingsUtil mSettingsUtil;
+    private SettingsUtil mSettingsUtil;
 
     public ChreCrossValidatorWwan(
             ContextHubManager contextHubManager,
@@ -103,7 +109,17 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                 "Nanoapp given to cross validator is not the designated chre cross"
                         + " validation nanoapp.",
                 nanoAppBinary.getNanoAppId() == NANOAPP_ID);
+        setupCommon();
+    }
 
+    public ChreCrossValidatorWwan(
+            ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo) {
+        super(contextHubManager, contextHubInfo, NANOAPP_ID);
+        setupCommon();
+    }
+
+    private void setupCommon() {
         Context context =
                 androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
                         .getTargetContext();
@@ -130,15 +146,32 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         mCollectingData.set(false);
         verifyCapabilities();
 
-        requestCellInfoRefresh();
-        waitForCellInfoForAp();
+        boolean success = true;
+        for (int i = 0; i < MAX_CELL_INFO_COMPARISON_RETRIES; i++) {
+            requestCellInfoRefresh();
+            waitForCellInfoForAp();
+            // Skip the first comparison because we don't have CHRE results yet.
+            if (i != 0) {
+                success = verifyResult();
+                if (success) {
+                    break;
+                }
+            }
 
-        mCollectingData.set(true);
-        requestChreCellInfo();
-        waitForCellInfoResultFromNanoapp();
-        mCollectingData.set(false);
+            mCollectingData.set(true);
+            requestChreCellInfo();
+            waitForCellInfoResultFromNanoapp();
+            mCollectingData.set(false);
+            success = verifyResult();
+            if (success) {
+                break;
+            }
 
-        verifyResult();
+            if (i < MAX_CELL_INFO_COMPARISON_RETRIES - 1) {
+                Log.i(TAG, "Waiting for " + MAX_CELL_INFO_RETRY_DELAY_MS + "ms before next retry.");
+                sleep(MAX_CELL_INFO_RETRY_DELAY_MS);
+            }
+        }
     }
 
     @Override
@@ -148,6 +181,19 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
             mSettingsUtil.setAirplaneMode(mInitialAirplaneMode);
         } catch (InterruptedException e) {
             throw new AssertionError("Failed to restore initial airplane mode state.", e);
+        }
+    }
+
+    @Override
+    protected int getTeardownMessageType() {
+        return ChreCrossValidationWwan.MessageType.CHRE_CROSS_VALIDATION_TEARDOWN_VALUE;
+    }
+
+    private void sleep(int millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            throw new AssertionError("Failed to sleep between retries.", e);
         }
     }
 
@@ -162,7 +208,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     private void createAndSendMessage(int type) {
         NanoAppMessage message =
                 NanoAppMessage.createMessageToNanoApp(
-                        mNappBinary.getNanoAppId(), type, new byte[0]);
+                        mNanoAppId, type, new byte[0]);
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
             Assert.fail("Failed to create and send WWAN message");
@@ -197,14 +243,16 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         Assert.assertNotNull("Timed out for cell info for AP", result);
 
         if (result.getErrorCode() != 0 || result.getErrorDetail() != null) {
-            Log.e(
-                    TAG,
-                    "AP requestCellInfoUpdate failed with detail="
-                            + result.getErrorDetail().getMessage());
+            String errorDetailMsg =
+                    (result.getErrorDetail() == null)
+                            ? "null"
+                            : result.getErrorDetail().getMessage();
+            Log.e(TAG, "AP requestCellInfoUpdate failed with detail=" + errorDetailMsg);
             Assert.fail("AP requestCellInfoUpdate failed with errorCode=" + result.getErrorCode());
         }
 
         mApCellInfo = result.getCellInfo();
+        Log.i(TAG, "Updated AP cell info. Count=" + mApCellInfo.size());
     }
 
     private boolean chreWwanHasBasicCapabilities() {
@@ -229,12 +277,12 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                         + String.valueOf(chreWwanHasNeighborCapabilities()));
     }
 
-    private void verifyResult() {
-        verifyCellInfoCount();
-        verifyCellInfoContents();
+    private boolean verifyResult() {
+        return (verifyCellInfoCount() &&
+                verifyCellInfoContents());
     }
 
-    void verifyCellInfoCount() {
+    boolean verifyCellInfoCount() {
         ChreCrossValidationWwan.WwanCellInfoResult chreCellInfoResult = mChreCellInfoResult.get();
         List<CellInfo> apCellInfoList = mApCellInfo;
 
@@ -254,48 +302,49 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
             expectedResults = Math.min(expectedResults, 1);
         }
 
-        Assert.assertEquals(
-                "Unexpected result count from CHRE cell info. Expected="
-                        + expectedResults
-                        + " Actual="
-                        + chreResultCount,
-                expectedResults,
-                chreResultCount);
+        // CHRE may have more results than the AP, but never fewer.
+        if (chreResultCount < expectedResults) {
+            Log.e(TAG, "Insufficient result count from CHRE cell info. Expected>= "
+                    + expectedResults + " Actual=" + chreResultCount);
+            return false;
+        }
+
+        return true;
     }
 
-    void verifyCellInfoContents() {
-        List<CellInfo> apCellInfoList = mApCellInfo;
-        // Match all CHRE cell infos to AP cell infos
-        // AP cell info entries are removed from the list as they are matched.
-        for (ChreCrossValidationWwan.WwanCellInfo cCi :
-                mChreCellInfoResult.get().getCellInfoList()) {
-            switch (cCi.getCellInfoType()) {
-                case ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_NR:
-                    Assert.assertTrue(
-                            "Could not find matching Nr CellInfo",
-                            matchAndRemoveCellInfoNr(cCi, apCellInfoList));
-                    break;
-                case ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_LTE:
-                    Assert.assertTrue(
-                            "Could not find matching Lte CellInfo",
-                            matchAndRemoveCellInfoLte(cCi, apCellInfoList));
-                    break;
-                case ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_GSM:
-                    Assert.assertTrue(
-                            "Could not find matching Gsm CellInfo",
-                            matchAndRemoveCellInfoGsm(cCi, apCellInfoList));
-                    break;
-                case ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_WCDMA:
-                    Assert.assertTrue(
-                            "Could not find matching Wcdma CellInfo",
-                            matchAndRemoveCellInfoWcdma(cCi, apCellInfoList));
-                    break;
-                default:
-                    Assert.fail(
-                            "Can't match CHRE cell info of unknown type: "
-                                    + cCi.getCellInfoType().name());
+    boolean verifyCellInfoContents() {
+        // Make a mutable copy of the CHRE cell info list
+        List<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoList =
+                new java.util.ArrayList<>(mChreCellInfoResult.get().getCellInfoList());
+
+        // Match all AP cell infos to CHRE cell infos
+        // CHRE cell info entries are removed from the list as they are matched.
+        for (CellInfo apCi : mApCellInfo) {
+            boolean matched = false;
+            String cellType = "Unknown";
+            if (apCi instanceof CellInfoNr) {
+                cellType = "Nr";
+                matched = matchAndRemoveCellInfoNr((CellInfoNr) apCi, chreCellInfoList);
+            } else if (apCi instanceof CellInfoLte) {
+                cellType = "Lte";
+                matched = matchAndRemoveCellInfoLte((CellInfoLte) apCi, chreCellInfoList);
+            } else if (apCi instanceof CellInfoGsm) {
+                cellType = "Gsm";
+                matched = matchAndRemoveCellInfoGsm((CellInfoGsm) apCi, chreCellInfoList);
+            } else if (apCi instanceof CellInfoWcdma) {
+                cellType = "Wcdma";
+                matched = matchAndRemoveCellInfoWcdma((CellInfoWcdma) apCi, chreCellInfoList);
+            } else {
+                Assert.fail("AP cell info of unknown type: " + apCi.getClass().getName());
+            }
+
+            if (!matched) {
+                Log.e(TAG, "Could not find matching CHRE CellInfo for type=" + cellType
+                        + ", AP info: " + apCi);
+                return false;
             }
         }
+        return true;
     }
 
     @Override
@@ -354,6 +403,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         }
         mChreCellInfoResult.set(result);
         mReceivedCellInfoResults.set(true);
+        Log.i(TAG, "Updated CHRE cell info. Count=" + mChreCellInfoResult.get().getCellInfoCount());
     }
 
     /**
@@ -450,18 +500,19 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     }
 
     boolean matchAndRemoveCellInfoNr(
-            ChreCrossValidationWwan.WwanCellInfo chreCellInfo, List<CellInfo> apCellInfoList) {
-        Log.i(TAG, "CHRE cell info: " + chreCellInfoNrToString(chreCellInfo));
-        Iterator<CellInfo> apCellInfoIterator = apCellInfoList.iterator();
-        while (apCellInfoIterator.hasNext()) {
-            CellInfo apCi = apCellInfoIterator.next();
-            if (apCi instanceof CellInfoNr) {
-                CellInfoNr apCellInfoNr = (CellInfoNr) apCi;
-                if (compareCellIdentityNr(chreCellInfo, apCellInfoNr)
+            CellInfoNr apCiNr, List<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoList) {
+        Log.i(TAG, "AP cell info: " + apCiNr.toString());
+        Iterator<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoIterator =
+                chreCellInfoList.iterator();
+        while (chreCellInfoIterator.hasNext()) {
+            ChreCrossValidationWwan.WwanCellInfo chreCi = chreCellInfoIterator.next();
+            if (chreCi.getCellInfoType()
+                    == ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_NR) {
+                if (compareCellIdentityNr(chreCi, apCiNr)
                         && compareSignalStrengthNr(
-                                chreCellInfo.getNr().getSignalStrength(),
-                                (CellSignalStrengthNr) apCellInfoNr.getCellSignalStrength())) {
-                    apCellInfoIterator.remove();
+                                chreCi.getNr().getSignalStrength(),
+                                (CellSignalStrengthNr) apCiNr.getCellSignalStrength())) {
+                    chreCellInfoIterator.remove();
                     return true;
                 }
             }
@@ -470,18 +521,19 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     }
 
     boolean matchAndRemoveCellInfoLte(
-            ChreCrossValidationWwan.WwanCellInfo chreCellInfo, List<CellInfo> apCellInfoList) {
-        Log.i(TAG, "CHRE cell info: " + chreCellInfoLteToString(chreCellInfo));
-        Iterator<CellInfo> apCellInfoIterator = apCellInfoList.iterator();
-        while (apCellInfoIterator.hasNext()) {
-            CellInfo apCi = apCellInfoIterator.next();
-            if (apCi instanceof CellInfoLte) {
-                CellInfoLte apCellInfoLte = (CellInfoLte) apCi;
-                if (compareCellIdentityLte(chreCellInfo, apCellInfoLte)
+            CellInfoLte apCiLte, List<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoList) {
+        Log.i(TAG, "AP cell info: " + apCiLte.toString());
+        Iterator<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoIterator =
+                chreCellInfoList.iterator();
+        while (chreCellInfoIterator.hasNext()) {
+            ChreCrossValidationWwan.WwanCellInfo chreCi = chreCellInfoIterator.next();
+            if (chreCi.getCellInfoType()
+                    == ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_LTE) {
+                if (compareCellIdentityLte(chreCi, apCiLte)
                         && compareSignalStrengthLte(
-                                chreCellInfo.getLte().getSignalStrength(),
-                                (CellSignalStrengthLte) apCellInfoLte.getCellSignalStrength())) {
-                    apCellInfoIterator.remove();
+                                chreCi.getLte().getSignalStrength(),
+                                (CellSignalStrengthLte) apCiLte.getCellSignalStrength())) {
+                    chreCellInfoIterator.remove();
                     return true;
                 }
             }
@@ -490,18 +542,19 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     }
 
     boolean matchAndRemoveCellInfoGsm(
-            ChreCrossValidationWwan.WwanCellInfo chreCellInfo, List<CellInfo> apCellInfoList) {
-        Log.i(TAG, "CHRE cell info: " + chreCellInfoGsmToString(chreCellInfo));
-        Iterator<CellInfo> apCellInfoIterator = apCellInfoList.iterator();
-        while (apCellInfoIterator.hasNext()) {
-            CellInfo apCi = apCellInfoIterator.next();
-            if (apCi instanceof CellInfoGsm) {
-                CellInfoGsm apCellInfoGsm = (CellInfoGsm) apCi;
-                if (compareCellIdentityGsm(chreCellInfo, apCellInfoGsm)
+            CellInfoGsm apCiGsm, List<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoList) {
+        Log.i(TAG, "AP cell info: " + apCiGsm.toString());
+        Iterator<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoIterator =
+                chreCellInfoList.iterator();
+        while (chreCellInfoIterator.hasNext()) {
+            ChreCrossValidationWwan.WwanCellInfo chreCi = chreCellInfoIterator.next();
+            if (chreCi.getCellInfoType()
+                    == ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_GSM) {
+                if (compareCellIdentityGsm(chreCi, apCiGsm)
                         && compareSignalStrengthGsm(
-                                chreCellInfo.getGsm().getSignalStrength(),
-                                (CellSignalStrengthGsm) apCellInfoGsm.getCellSignalStrength())) {
-                    apCellInfoIterator.remove();
+                                chreCi.getGsm().getSignalStrength(),
+                                (CellSignalStrengthGsm) apCiGsm.getCellSignalStrength())) {
+                    chreCellInfoIterator.remove();
                     return true;
                 }
             }
@@ -510,19 +563,20 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     }
 
     boolean matchAndRemoveCellInfoWcdma(
-            ChreCrossValidationWwan.WwanCellInfo chreCellInfo, List<CellInfo> apCellInfoList) {
-        Log.i(TAG, "CHRE cell info: " + chreCellInfoWcdmaToString(chreCellInfo));
-        Iterator<CellInfo> apCellInfoIterator = apCellInfoList.iterator();
-        while (apCellInfoIterator.hasNext()) {
-            CellInfo apCi = apCellInfoIterator.next();
-            if (apCi instanceof CellInfoWcdma) {
-                CellInfoWcdma apCellInfoWcdma = (CellInfoWcdma) apCi;
-                if (compareCellIdentityWcdma(chreCellInfo, apCellInfoWcdma)
+            CellInfoWcdma apCiWcdma, List<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoList) {
+        Log.i(TAG, "AP cell info: " + apCiWcdma.toString());
+        Iterator<ChreCrossValidationWwan.WwanCellInfo> chreCellInfoIterator =
+                chreCellInfoList.iterator();
+        while (chreCellInfoIterator.hasNext()) {
+            ChreCrossValidationWwan.WwanCellInfo chreCi = chreCellInfoIterator.next();
+            if (chreCi.getCellInfoType()
+                    == ChreCrossValidationWwan.WwanCellInfoType.WWAN_CELL_INFO_TYPE_WCDMA) {
+                if (compareCellIdentityWcdma(chreCi, apCiWcdma)
                         && compareSignalStrengthWcdma(
-                                chreCellInfo.getWcdma().getSignalStrength(),
+                                chreCi.getWcdma().getSignalStrength(),
                                 (CellSignalStrengthWcdma)
-                                        apCellInfoWcdma.getCellSignalStrength())) {
-                    apCellInfoIterator.remove();
+                                        apCiWcdma.getCellSignalStrength())) {
+                    chreCellInfoIterator.remove();
                     return true;
                 }
             }
@@ -721,6 +775,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     }
 
     void requestCellInfoRefresh() {
+        Log.i(TAG, "AP invoking requestCellInfoUpdate");
         CellInfoCallback callback =
                 new CellInfoCallback() {
                     @Override

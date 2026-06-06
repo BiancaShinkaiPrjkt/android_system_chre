@@ -82,6 +82,11 @@ extern "C" {
 //! CHRE supports offloading a Bluetooth connection socket for bidirectional
 //! data transfer over a Connection-Oriented Channel (COC).
 #define CHRE_BLE_CAPABILITIES_LE_COC_SOCKET UINT32_C (UINT32_C(1) << 4)
+
+//! CHRE supports bidirectional data transfer over an RFCOMM channel.
+//! Note: Even though this uses BT Classic, it shares the same generic socket
+//! APIs as BLE COC sockets, such as chreBleSocketAccept().
+#define CHRE_BLE_CAPABILITIES_RFCOMM_SOCKET UINT32_C (UINT32_C(1) << 5)
 /** @} */
 
 /**
@@ -180,7 +185,9 @@ extern "C" {
  * events in a single batch has been delivered (for example, batching
  * CHRE_EVENT_BLE_ADVERTISEMENT events if the platform has
  * CHRE_BLE_CAPABILITIES_SCAN_RESULT_BATCHING enabled, and a non-zero
- * reportDelayMs in chreBleStartScanAsync() was accepted).
+ * reportDelayMs in chreBleStartScanAsync() was accepted). CHRE implementations
+ * are recommended to *not* generate this event when a batching interval expired
+ * without producing any CHRE_EVENT_BLE_ADVERTISEMENT events.
  *
  * If the nanoapp receives a CHRE_EVENT_BLE_SCAN_STATUS_CHANGE with a non-zero
  * reportDelayMs and enabled set to true, then this event must be generated.
@@ -916,6 +923,7 @@ static inline uint8_t chreBleGetEventTypeAndDataStatus(uint8_t eventType,
  * struct and a cookie parameter. New code should use
  * chreBleStartScanAsyncV1_9() instead of this function. This function will be
  * removed in a future version.
+ * @since v1.6
  */
 bool chreBleStartScanAsync(enum chreBleScanMode mode, uint32_t reportDelayMs,
                            const struct chreBleScanFilter *filter);
@@ -961,10 +969,13 @@ bool chreBleStartScanAsync(enum chreBleScanMode mode, uint32_t reportDelayMs,
  * @param reportDelayMs Maximum requested batching delay in ms. 0 indicates no
  *                      batching. Note that the system may deliver results
  *                      before the maximum specified delay is reached.
- * @param filter Pointer to the requested best-effort filter configuration as
- *               defined by struct chreBleScanFilter. The ownership of filter
- *               and its nested elements remains with the caller, and the caller
- *               may release it as soon as chreBleStartScanAsync() returns.
+ * @param filter An optional pointer to a chreBleScanFilterV1_9 struct defining
+ *               hardware/software filtering criteria for the scan results. If
+ *               it is set to nullptr, no filtering is applied and all scanned
+ *               BLE advertisements will be reported to the nanoapp.
+ *               The ownership of the filter and its nested elements remains
+ *               with the caller, and the caller may release it as soon as this
+ *               function returns.
  * @param cookie An opaque value that will be included in the chreAsyncResult
  *               sent as a response to this request.
  *
@@ -985,6 +996,7 @@ bool chreBleStartScanAsyncV1_9(enum chreBleScanMode mode,
  * @deprecated as of v1.9 due to the addition of the cookie parameter. New code
  * should use chreBleStopScanAsyncV1_9() instead of this function. This function
  * will be removed in a future version.
+ * @since v1.6
  */
 bool chreBleStopScanAsync(void);
 

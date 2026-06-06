@@ -31,6 +31,7 @@
 #include "location/lbs/contexthub/nanoapps/proto/filter.nanopb.h"
 #include "third_party/contexthub/chre/util/include/chre/util/macros.h"
 #include "third_party/contexthub/chre/util/include/chre/util/nanoapp/log.h"
+#include "third_party/contexthub/chre/util/include/chre/util/segmented_queue.h"
 #include "third_party/contexthub/chre/util/include/chre/util/time.h"
 
 #define LOG_TAG "[NEARBY][APP_MANAGER]"
@@ -97,11 +98,10 @@ void AppManager::HandleEvent(uint32_t sender_instance_id, uint16_t event_type,
         adv_reports_cache_.Push(event->reports[i]);
       }
 
-      // If batch scan is not supported, requests the match process here.
-      // Otherwise, the match process is postponed to the batch complete event.
-      if (!ble_scanner_.IsBatchSupported()) {
-        HandleMatchAdvReports(adv_reports_cache_);
-      }
+      // TODO(b/450258575): The received scan results will be processed here
+      // instead of in the batch complete event. This is a temporary solution
+      // until the CHRE_EVENT_BLE_SCAN_STATUS_CHANGE is supported.
+      HandleMatchAdvReports(adv_reports_cache_);
       break;
     case CHRE_EVENT_BLE_FLUSH_COMPLETE:
       ble_scanner_.HandleEvent(event_type, event_data);
@@ -128,6 +128,9 @@ void AppManager::HandleEvent(uint32_t sender_instance_id, uint16_t event_type,
 }
 
 void AppManager::HandleMatchAdvReports(AdvReportCache &adv_reports_cache) {
+  if (adv_reports_cache.GetAdvReports().empty()) {
+    return;
+  }
 #ifdef NEARBY_PROFILE
   ashProfileBegin(&profile_data_);
 #endif
@@ -628,11 +631,11 @@ const char *AppManager::GetExtConfigNameFromTag(pb_size_t config_tag) {
 void AppManager::HandleHostAwakeEvent() {
   // Send tracker reports to host when receive host awake event.
   uint64_t current_time = chreGetTime();
-  uint64_t flush_threshold_nanosec =
-      tracker_filter_.GetBatchConfig().opportunistic_flush_threshold_time_ms *
-      chre::kOneMillisecondInNanoseconds;
-  if (current_time - last_tracker_report_flush_time_nanosec_ >=
-      flush_threshold_nanosec) {
+  uint64_t flush_threshold_nanosec = tracker_filter_.GetBatchConfig()
+      .opportunistic_flush_threshold_time_ms
+      * chre::kOneMillisecondInNanoseconds;
+  if (current_time - last_tracker_report_flush_time_nanosec_
+      >= flush_threshold_nanosec) {
     LOGD("Flush tracker reports by host awake event.");
     SendTrackerReportsToHost(tracker_storage_.GetBatchReports());
     tracker_storage_.Clear();
@@ -727,10 +730,13 @@ void AppManager::SendTrackerStorageFullEventToHost() {
 }
 
 void AppManager::SendTrackerReportsToHost(
-    chre::DynamicVector<TrackerReport> &tracker_reports) {
+    chre::SegmentedQueue<TrackerReport,
+                         TrackerStorage::kTrackerReportsBlockSize>&
+        tracker_reports) {
   last_tracker_report_flush_time_nanosec_ = chreGetTime();
   uint16_t host_end_point = tracker_filter_.GetHostEndPoint();
-  for (auto &tracker_report : tracker_reports) {
+  for (size_t i = 0; i < tracker_reports.size(); ++i) {
+    auto &tracker_report = tracker_reports[i];
     size_t encoded_size;
     uint8_t *msg_buf = (uint8_t *)chreHeapAlloc(kTrackerReportsBufSize);
     if (msg_buf == nullptr) {

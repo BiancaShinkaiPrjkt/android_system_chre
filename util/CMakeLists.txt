@@ -96,7 +96,6 @@ pw_add_library(chre.util.host INTERFACE
     include
 )
 
-
 pw_add_library(chre.util.nanoapp STATIC
   HEADERS
     include/chre/util/nanoapp/app_id.h
@@ -129,6 +128,18 @@ pw_add_library(chre.util.nanoapp STATIC
     nanoapp/wifi.cc
 )
 
+pw_add_library(chre.util.pigweed.allocators INTERFACE
+  HEADERS
+    include/chre/util/pigweed/default_pw_allocator.h
+    include/chre/util/pigweed/nanoapp_pw_allocator.h
+  PUBLIC_INCLUDES
+    include
+  PUBLIC_DEPS
+    chre.chre_api
+    chre.util
+    pw_allocator
+)
+
 pw_add_library(chre.util.pigweed STATIC
   HEADERS
     include/chre/util/pigweed/chre_channel_output.h
@@ -150,6 +161,7 @@ pw_add_library(chre.util.pigweed STATIC
     pw_span
   SOURCES
     pigweed/chre_channel_output.cc
+    pigweed/permission.cc
     pigweed/rpc_client.cc
     pigweed/rpc_helper.cc
     pigweed/rpc_server.cc
@@ -196,7 +208,7 @@ pw_add_library(chre.util.system STATIC
     chre.platform.system_time
     chre.util
     chre.variant.config
-    pw_allocator.deallocator
+    pw_allocator
     pw_containers.vector
     pw_intrusive_ptr
   SOURCES
@@ -204,6 +216,7 @@ pw_add_library(chre.util.system STATIC
     system/error_util.cc
     system/event_callbacks.cc
     system/debug_dump.cc
+    system/message_hub.cc
     system/message_router.cc
     system/service_helpers.cc
   PRIVATE_DEPS

@@ -22,6 +22,7 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
+#include "chre/platform/context.h"
 #include "chre/platform/system_time.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/macros.h"
@@ -100,11 +101,9 @@ void end() {
  * methods can be called.
  */
 void registerNanoapp(UniquePtr<TestNanoapp> app) {
-  if (nanoapps.count(app->id()) != 0) {
-    LOGE("A nanoapp with the same id is already registered");
-  } else {
-    nanoapps[app->id()] = std::move(app);
-  }
+  ASSERT_EQ(nanoapps.count(app->id()), 0)
+      << "A nanoapp with the same id is already registered";
+  nanoapps[app->id()] = std::move(app);
 }
 
 /**
@@ -140,17 +139,17 @@ UniquePtr<Nanoapp> createStaticNanoapp(
     const char *name, uint64_t appId, uint32_t appVersion, uint32_t appPerms,
     decltype(nanoappStart) *startFunc,
     decltype(nanoappHandleEvent) *handleEventFunc,
-    decltype(nanoappEnd) *endFunc) {
+    decltype(nanoappEnd) *endFunc, int8_t requestedThreadPriority) {
   return createStaticNanoapp(CHRE_NSL_NANOAPP_INFO_STRUCT_MINOR_VERSION, name,
                              appId, appVersion, appPerms, startFunc,
-                             handleEventFunc, endFunc);
+                             handleEventFunc, endFunc, requestedThreadPriority);
 }
 
 UniquePtr<Nanoapp> createStaticNanoapp(
     uint8_t infoStructVersion, const char *name, uint64_t appId,
     uint32_t appVersion, uint32_t appPerms, decltype(nanoappStart) *startFunc,
     decltype(nanoappHandleEvent) *handleEventFunc,
-    decltype(nanoappEnd) *endFunc) {
+    decltype(nanoappEnd) *endFunc, int8_t requestedThreadPriority) {
   auto nanoapp = MakeUnique<Nanoapp>();
   auto nanoappInfo = MakeUnique<chreNslNanoappInfo>();
   chreNslNanoappInfo *appInfo = nanoappInfo.get();
@@ -169,6 +168,8 @@ UniquePtr<Nanoapp> createStaticNanoapp(
   appInfo->entryPoints.end = endFunc;
   appInfo->appVersionString = "<undefined>";
   appInfo->appPermissions = appPerms;
+  appInfo->minChreApiVersion = CHRE_API_VERSION;
+  appInfo->requestedThreadPriority = requestedThreadPriority;
   EXPECT_FALSE(nanoapp.isNull());
   nanoapp->loadStatic(appInfo);
 
@@ -192,39 +193,42 @@ void defaultNanoappEnd() {}
 void loadNanoapp(const char *name, uint64_t appId, uint32_t appVersion,
                  uint32_t appPerms, decltype(nanoappStart) *startFunc,
                  decltype(nanoappHandleEvent) *handleEventFunc,
-                 decltype(nanoappEnd) *endFunc) {
-  UniquePtr<Nanoapp> nanoapp = createStaticNanoapp(
-      name, appId, appVersion, appPerms, startFunc, handleEventFunc, endFunc);
+                 decltype(nanoappEnd) *endFunc, EventLoop *eventLoop,
+                 int8_t requestedThreadPriority) {
+  UniquePtr<Nanoapp> nanoapp =
+      createStaticNanoapp(name, appId, appVersion, appPerms, startFunc,
+                          handleEventFunc, endFunc, requestedThreadPriority);
 
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::FinishLoadingNanoapp, std::move(nanoapp),
-      testFinishLoadingNanoappCallback);
+      testFinishLoadingNanoappCallback, eventLoop);
 
   TestEventQueueSingleton::get()->waitForEvent(
       CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
 }
 
-uint64_t loadNanoapp(UniquePtr<TestNanoapp> app) {
+uint64_t loadNanoappOnEventLoop(UniquePtr<TestNanoapp> app,
+                                EventLoop *eventLoop) {
   TestNanoapp *pApp = app.get();
   registerNanoapp(std::move(app));
   loadNanoapp(pApp->name(), pApp->id(), pApp->version(), pApp->perms(), &start,
-              &handleEvent, &end);
+              &handleEvent, &end, eventLoop, pApp->requestedThreadPriority());
 
   return pApp->id();
 }
 
 void sendEventToNanoapp(uint64_t appId, uint16_t eventType) {
   uint16_t instanceId;
-  if (EventLoopManagerSingleton::get()
-          ->getEventLoop()
-          .findNanoappInstanceIdByAppId(appId, &instanceId)) {
+  EventLoop *eventLoop =
+      EventLoopManagerSingleton::get()->getEventLoopByAppId(appId);
+  if (eventLoop != nullptr &&
+      eventLoop->findNanoappInstanceIdByAppId(appId, &instanceId)) {
     auto event = memoryAlloc<TestEvent>();
     ASSERT_NE(event, nullptr);
     event->type = eventType;
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         CHRE_EVENT_TEST_EVENT, static_cast<void *>(event),
         freeTestEventDataCallback, instanceId);
-
   } else {
     LOGE("No instance found for nanoapp id = 0x%016" PRIx64, appId);
   }
@@ -242,13 +246,13 @@ void sendEventToNanoappAndWait(uint64_t appId, uint16_t eventType,
       waitEventType);
 }
 
-void unloadNanoapp(uint64_t appId) {
+void unloadNanoappOnEventLoop(uint64_t appId, EventLoop *eventLoop) {
   uint64_t *ptr = memoryAlloc<uint64_t>();
   ASSERT_NE(ptr, nullptr);
   *ptr = appId;
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::HandleUnloadNanoapp, ptr,
-      testFinishUnloadingNanoappCallback);
+      testFinishUnloadingNanoappCallback, /* extraData= */ nullptr, eventLoop);
 
   TestEventQueueSingleton::get()->waitForEvent(
       CHRE_EVENT_SIMULATION_TEST_NANOAPP_UNLOADED);
@@ -258,21 +262,30 @@ void unloadNanoapp(uint64_t appId) {
 
 void testFinishLoadingNanoappCallback(SystemCallbackType /* type */,
                                       UniquePtr<Nanoapp> &&nanoapp) {
-  EventLoopManagerSingleton::get()->getEventLoop().startNanoapp(nanoapp);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  ASSERT_NE(eventLoop, nullptr);
+  auto *lock = EventLoopManagerSingleton::get()->getGlobalApiMutex();
+  lock->unlock();
+  eventLoop->startNanoapp(std::move(nanoapp));
   TestEventQueueSingleton::get()->pushEvent(
       CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
+  lock->lock();
 }
 
 void testFinishUnloadingNanoappCallback(uint16_t /* type */, void *data,
                                         void * /* extraData */) {
-  EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
+  EventLoop *eventLoop = getCurrentEventLoop();
+  ASSERT_NE(eventLoop, nullptr);
+  UniquePtr<uint64_t> appId =
+      UniquePtr<uint64_t>(static_cast<uint64_t *>(data));
   uint16_t instanceId = 0;
-  uint64_t *appId = static_cast<uint64_t *>(data);
-  eventLoop.findNanoappInstanceIdByAppId(*appId, &instanceId);
-  eventLoop.unloadNanoapp(instanceId, true);
-  memoryFree(data);
+  ASSERT_TRUE(eventLoop->findNanoappInstanceIdByAppId(*appId, &instanceId));
+  auto *lock = EventLoopManagerSingleton::get()->getGlobalApiMutex();
+  lock->unlock();
+  eventLoop->unloadNanoapp(instanceId, true);
   TestEventQueueSingleton::get()->pushEvent(
       CHRE_EVENT_SIMULATION_TEST_NANOAPP_UNLOADED);
+  lock->lock();
 }
 
 void freeTestEventDataCallback(uint16_t /*eventType*/, void *eventData) {

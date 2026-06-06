@@ -19,6 +19,7 @@
 
 #include "chre/platform/shared/memory.h"
 #include "chre/platform/shared/nanoapp_support_lib_dso.h"
+#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -39,6 +40,11 @@ class PlatformNanoappBase {
    *         copyNanoappFragment, loadFromFile/loadStatic() was successful
    */
   bool isLoaded() const;
+
+  /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
 
   /**
    * @return true if this app is loaded into TCM.
@@ -117,6 +123,9 @@ class PlatformNanoappBase {
   //! Buffer containing the complete DSO binary - only populated if
   //! copyNanoappFragment() was used to load this nanoapp
   void *mAppBinary = nullptr;
+  //! The raw buffer allocated, used to guarantee the alignment requirements
+  void *mAppBinaryAllocatedMemory = nullptr;
+
   size_t mAppBinaryLen = 0;
 
   //! Null-terminated ASCII string containing the file name that contains the
@@ -150,14 +159,6 @@ class PlatformNanoappBase {
   bool verifyNanoappInfo();
 
   /**
-   * Calls through to openNanoappFromBuffer or openNanoappFromFile, depending on
-   * how this nanoapp was loaded.
-   *
-   * @return true if the nanoapp is successfully opened.
-   */
-  bool openNanoapp();
-
-  /**
    * Releases the DSO handle if it was active, by calling dlclose(). This will
    * result in execution of any unload handlers in the nanoapp.
    */
@@ -179,6 +180,11 @@ class PlatformNanoappBase {
    * if the token database section is not found in the nanoapp binary.
    */
   void sendTokenDatabaseInfo();
+
+  /**
+   * Returns true if the nanoapp supports requested thread priority.
+   */
+  bool supportsRequestedThreadPriority() const;
 
   /** If this app needs to access DRAM to function, enables DRAM access. */
   inline void enableDramAccessIfRequired() const {

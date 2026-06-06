@@ -17,6 +17,7 @@
 package com.google.android.utils.chre;
 
 import android.content.Context;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 
@@ -52,6 +53,8 @@ import dev.pigweed.pw_rpc.UnaryResult;
  * A set of helper functions for tests that use the CHRE API Test nanoapp.
  */
 public class ChreApiTestUtil {
+    private static final String TAG = "ChreApiTestUtil";
+
     /**
      * The default timeout for an RPC call in seconds.
      */
@@ -201,7 +204,7 @@ public class ChreApiTestUtil {
             List<ResponseType> callConcurrentUnaryRpcMethodSync(
                     @NonNull List<ChreRpcClient> rpcClients,
                     @NonNull String method,
-                    @NonNull List<RequestType> requests) throws Exception {
+            @NonNull List<RequestType> requests) {
         Objects.requireNonNull(rpcClients);
         Objects.requireNonNull(method);
         Objects.requireNonNull(requests);
@@ -230,6 +233,7 @@ public class ChreApiTestUtil {
                                 TimeUnit.MILLISECONDS);
                 responses.add(responseResult.response());
             } catch (Exception exception) {
+                Log.e(TAG, "Failed to get a response result: ", exception);
                 success = false;
             }
         }
@@ -253,7 +257,7 @@ public class ChreApiTestUtil {
             List<ResponseType> callConcurrentUnaryRpcMethodSync(
                     @NonNull List<ChreRpcClient> rpcClients,
                     @NonNull String method,
-                    @NonNull RequestType request) throws Exception {
+            @NonNull RequestType request) {
         Objects.requireNonNull(rpcClients);
         Objects.requireNonNull(method);
         Objects.requireNonNull(request);
@@ -280,12 +284,12 @@ public class ChreApiTestUtil {
             callUnaryRpcMethodSync(
                     @NonNull ChreRpcClient rpcClient,
                     @NonNull String method,
-                    @NonNull RequestType request) throws Exception {
+            @NonNull RequestType request) {
         Objects.requireNonNull(rpcClient);
         Objects.requireNonNull(method);
         Objects.requireNonNull(request);
 
-        List<ResponseType> responses = callConcurrentUnaryRpcMethodSync(Arrays.asList(rpcClient),
+        List<ResponseType> responses = callConcurrentUnaryRpcMethodSync(List.of(rpcClient),
                 method, request);
         return responses == null || responses.isEmpty() ? null : responses.get(0);
     }
@@ -300,8 +304,7 @@ public class ChreApiTestUtil {
      * @return                the proto response or null if there was an error.
      */
     public static <ResponseType extends MessageLite> ResponseType
-            callUnaryRpcMethodSync(@NonNull ChreRpcClient rpcClient, @NonNull String method)
-            throws Exception {
+               callUnaryRpcMethodSync(@NonNull ChreRpcClient rpcClient, @NonNull String method) {
         Objects.requireNonNull(rpcClient);
         Objects.requireNonNull(method);
 
@@ -426,6 +429,7 @@ public class ChreApiTestUtil {
         Objects.requireNonNull(audioEvents);
         // Assert audioEvents isn't empty
         if (audioEvents.size() == 0) {
+            Log.w(TAG, "Audio events list is empty.");
             return null;
         }
 
@@ -485,14 +489,50 @@ public class ChreApiTestUtil {
                         "ChreBleGetFilterCapabilities",
                         Empty.parser(),
                         ChreApiTest.Capabilities.parser()),
+                Service.unaryMethod(
+                        "ChreWifiGetCapabilities",
+                        Empty.parser(),
+                        ChreApiTest.Capabilities.parser()),
+                Service.unaryMethod(
+                        "ChreWwanGetCapabilities",
+                        Empty.parser(),
+                        ChreApiTest.Capabilities.parser()),
+                Service.unaryMethod(
+                        "ChreWifiConfigureScanMonitorAsync",
+                        ChreApiTest.ChreWifiConfigureScanMonitorAsyncInput.parser(),
+                        ChreApiTest.Status.parser()),
                 Service.serverStreamingMethod(
                         "ChreBleStartScanSync",
                         ChreApiTest.ChreBleStartScanAsyncInput.parser(),
                         ChreApiTest.GeneralSyncMessage.parser()),
                 Service.serverStreamingMethod(
+                        "ChreBleStartScanSyncV1_9",
+                        ChreApiTest.ChreBleStartScanAsyncInputV1_9.parser(),
+                        ChreApiTest.GeneralSyncMessage.parser()),
+                Service.serverStreamingMethod(
                         "ChreBleStopScanSync",
                         Empty.parser(),
                         ChreApiTest.GeneralSyncMessage.parser()),
+                Service.serverStreamingMethod(
+                        "ChreBleStopScanSyncV1_9",
+                        Empty.parser(),
+                        ChreApiTest.GeneralSyncMessage.parser()),
+                Service.serverStreamingMethod(
+                        "ChreBleSocketOpenedSync",
+                        Empty.parser(),
+                        ChreApiTest.ChreBleSocketConnectionEvent.parser()),
+                Service.unaryMethod(
+                        "ChreBleSocketSend",
+                        ChreApiTest.ChreBleSocketPacket.parser(),
+                        ChreApiTest.ChreBleSocketSendStatus.parser()),
+                Service.serverStreamingMethod(
+                        "ChreBleSocketReceiveSync",
+                        Empty.parser(),
+                        ChreApiTest.ChreBleSocketPacketEvent.parser()),
+                Service.serverStreamingMethod(
+                        "ChreBleSocketClosedSync",
+                        Empty.parser(),
+                        ChreApiTest.ChreBleSocketDisconnectionEvent.parser()),
                 Service.unaryMethod(
                         "ChreSensorFindDefault",
                         ChreApiTest.ChreSensorFindDefaultInput.parser(),

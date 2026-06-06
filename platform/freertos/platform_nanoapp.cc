@@ -23,12 +23,14 @@
 #include "chre/platform/host_link.h"
 #include "chre/platform/log.h"
 #include "chre/platform/shared/authentication.h"
+#include "chre/platform/shared/dram_vote_client.h"
 #include "chre/platform/shared/nanoapp_dso_util.h"
 #include "chre/platform/shared/nanoapp_loader.h"
 #include "chre/platform/shared/nanoapp_memory_guard.h"
 #include "chre/util/macros.h"
 #include "chre/util/system/napp_header_utils.h"
 #include "chre/util/system/napp_permissions.h"
+#include "chre/variant/config.h"
 #include "chre_api/chre/version.h"
 
 namespace chre {
@@ -41,15 +43,35 @@ namespace {
 const char kDefaultAppVersionString[] = "<undefined>";
 size_t kDefaultAppVersionStringSize = ARRAY_SIZE(kDefaultAppVersionString);
 
+// TODO(b/498341164) - This is a temporary solution and should be updated once
+//  we have memoryAlignedAlloc ready for use.
+template <typename T>
+T roundUpToNanoappLoadAlignment(T size) {
+  if (CHRE_NANOAPP_LOAD_ALIGNMENT == 0 || CHRE_NANOAPP_LOAD_ALIGNMENT == 1) {
+    return size;
+  }
+
+  static_assert(
+      (CHRE_NANOAPP_LOAD_ALIGNMENT & (CHRE_NANOAPP_LOAD_ALIGNMENT - 1)) == 0,
+      "CHRE_NANOAPP_LOAD_ALIGNMENT must be a power of 2");
+
+  return (size + CHRE_NANOAPP_LOAD_ALIGNMENT - 1) &
+         ~(CHRE_NANOAPP_LOAD_ALIGNMENT - 1);
+}
+
 }  // namespace
 
 PlatformNanoapp::~PlatformNanoapp() {
   closeNanoapp();
 
   if (mAppBinary != nullptr) {
-    forceDramAccess();
-    nanoappBinaryDramFree(mAppBinary);
+    DramAccessGuard dramAccessGuard;
+    memoryFreeDram(mAppBinaryAllocatedMemory);
   }
+}
+
+bool PlatformNanoappBase::initNanoapp() {
+  return mIsStatic || dlinit(mDsoHandle) == 0;
 }
 
 bool PlatformNanoapp::start() {
@@ -62,8 +84,9 @@ bool PlatformNanoapp::start() {
   } else if (mAppInfo == nullptr) {
     LOGE("Null app info!");
   } else {
+    sendTokenDatabaseInfo();
     NanoappMemoryGuard guard(*this);
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   }
 
   return success;
@@ -116,6 +139,19 @@ const char *PlatformNanoapp::getAppName() const {
   return (mAppInfo != nullptr) ? mAppInfo->name : "Unknown";
 }
 
+bool PlatformNanoappBase::supportsRequestedThreadPriority() const {
+  return (mAppInfo != nullptr) ? (mAppInfo->structMinorVersion >=
+                                  CHRE_NSL_NANOAPP_INFO_STRUCT_MINOR_VERSION_4)
+                               : false;
+}
+
+int8_t PlatformNanoapp::getRequestedThreadPriority() const {
+  enableDramAccessIfRequired();
+  return supportsRequestedThreadPriority()
+             ? mAppInfo->requestedThreadPriority
+             : NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL;
+}
+
 uint32_t PlatformNanoapp::getTargetApiVersion() const {
   enableDramAccessIfRequired();
   return (mAppInfo != nullptr) ? mAppInfo->targetApiVersion
@@ -132,8 +168,12 @@ void PlatformNanoapp::logStateToBuffer(DebugDumpWrapper &debugDump) const {
     enableDramAccessIfRequired();
     size_t versionLen = 0;
     const char *version = getAppVersionString(&versionLen);
-    debugDump.print("%s (%s) @ build: %.*s", mAppInfo->name, mAppInfo->vendor,
-                    static_cast<int>(versionLen), version);
+    int8_t prio = supportsRequestedThreadPriority()
+                      ? mAppInfo->requestedThreadPriority
+                      : NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL;
+    debugDump.print("%s (%s) @ build: %.*s prio=%" PRId8, mAppInfo->name,
+                    mAppInfo->vendor, static_cast<int>(versionLen), version,
+                    prio);
   }
 }
 
@@ -192,44 +232,48 @@ bool PlatformNanoappBase::isTcmApp() const {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
+  mIsTcmNanoapp = appInfo->isTcmNanoapp;
 }
 
 bool PlatformNanoappBase::reserveBuffer(uint64_t appId, uint32_t appVersion,
                                         uint32_t appFlags, size_t appBinaryLen,
                                         uint32_t targetApiVersion) {
   CHRE_ASSERT(!isLoaded());
-
-  forceDramAccess();
-
-  bool success = false;
-  mAppBinary =
-      nanoappBinaryDramAlloc(appBinaryLen, CHRE_NANOAPP_LOAD_ALIGNMENT);
-
   bool isSigned = IS_BIT_SET(appFlags, CHRE_NAPP_HEADER_SIGNED);
   if (!isSigned) {
     LOGE("Unable to load unsigned nanoapps");
-  } else if (mAppBinary == nullptr) {
-    LOG_OOM();
-  } else {
-    bool tcmCapable = IS_BIT_SET(appFlags, CHRE_NAPP_HEADER_TCM_CAPABLE);
-    mExpectedAppId = appId;
-    mExpectedAppVersion = appVersion;
-    mExpectedTargetApiVersion = targetApiVersion;
-    mExpectedTcmCapable = tcmCapable;
-    mAppBinaryLen = appBinaryLen;
-    success = true;
+    return false;
   }
 
-  return success;
+  DramAccessGuard dramAccessGuard;
+
+  size_t requiredSize = roundUpToNanoappLoadAlignment(
+      CHRE_NANOAPP_LOAD_ALIGNMENT - 1 + appBinaryLen);
+  mAppBinaryAllocatedMemory = memoryAllocDram(requiredSize);
+  if (mAppBinaryAllocatedMemory == nullptr) {
+    LOG_OOM();
+    return false;
+  }
+
+  mAppBinary = reinterpret_cast<void *>(roundUpToNanoappLoadAlignment(
+      reinterpret_cast<uintptr_t>(mAppBinaryAllocatedMemory)));
+  bool tcmCapable = IS_BIT_SET(appFlags, CHRE_NAPP_HEADER_TCM_CAPABLE);
+  mExpectedAppId = appId;
+  mExpectedAppVersion = appVersion;
+  mExpectedTargetApiVersion = targetApiVersion;
+  mExpectedTcmCapable = tcmCapable;
+  mAppBinaryLen = appBinaryLen;
+  return true;
 }
 
 bool PlatformNanoappBase::copyNanoappFragment(const void *buffer,
                                               size_t bufferLen) {
   CHRE_ASSERT(!isLoaded());
 
-  forceDramAccess();
+  DramAccessGuard dramAccessGuard;
 
   bool success = true;
 
@@ -272,15 +316,15 @@ bool PlatformNanoappBase::verifyNanoappInfo() {
         if (!success) {
           mAppInfo = nullptr;
         } else {
+          int8_t requestedThreadPriority =
+              (supportsRequestedThreadPriority()
+                   ? mAppInfo->requestedThreadPriority
+                   : NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
           LOGI("Nanoapp loaded: %s (0x%016" PRIx64 ") version 0x%" PRIx32
-               " (%s) uimg %d system %d",
+               " (%s) uimg %d system %d requestedPrio=%" PRId8,
                mAppInfo->name, mAppInfo->appId, mAppInfo->appVersion,
                mAppInfo->appVersionString, mAppInfo->isTcmNanoapp,
-               mAppInfo->isSystemNanoapp);
-          if (mAppInfo->structMinorVersion >=
-              CHRE_NSL_NANOAPP_INFO_STRUCT_MINOR_VERSION_3) {
-            LOGI("Nanoapp permissions: 0x%" PRIx32, mAppInfo->appPermissions);
-          }
+               mAppInfo->isSystemNanoapp, requestedThreadPriority);
         }
       }
     }
@@ -290,19 +334,30 @@ bool PlatformNanoappBase::verifyNanoappInfo() {
 
 void PlatformNanoappBase::sendTokenDatabaseInfo() {
   auto *loader = reinterpret_cast<chre::NanoappLoader *>(mDsoHandle);
-  uint32_t databaseOffset = 0;
-  size_t databaseSize = 0;
+  // For static nanoapps, mDsoHandle is null and no-op is ok.
+  if (loader != nullptr) {
+    uint32_t databaseOffset = 0;
+    size_t databaseSize = 0;
 
-  loader->getTokenDatabaseSectionInfo(&databaseOffset, &databaseSize);
-  HostLinkBase::sendNanoappTokenDatabaseInfo(mExpectedAppId, databaseOffset,
-                                             databaseSize);
+    loader->getTokenDatabaseSectionInfo(&databaseOffset, &databaseSize);
+    HostLinkBase::sendNanoappTokenDatabaseInfo(mExpectedAppId, databaseOffset,
+                                               databaseSize);
+  }
 }
 
-bool PlatformNanoappBase::openNanoapp() {
+bool PlatformNanoapp::isOpen() const {
+  // Note: mDsoHandle and mAppBinary will always be nullptr for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
+}
+
+bool PlatformNanoapp::openNanoapp() {
+  if (isOpen()) {
+    return true;
+  }
+
   bool success = false;
-  if (mIsStatic) {
-    success = true;
-  } else if (mAppBinary != nullptr) {
+  DramAccessGuard dramAccessGuard;
+  if (mAppBinary != nullptr) {
     //! The true start of the binary will be after the authentication header.
     //! Use the returned value from authenticateBinary to ensure dlopenbuf has
     //! the starting address to a valid ELF.
@@ -314,9 +369,6 @@ bool PlatformNanoappBase::openNanoapp() {
     } else {
       mDsoHandle = dlopenbuf(binaryStart, mExpectedTcmCapable);
       success = verifyNanoappInfo();
-      if (success) {
-        sendTokenDatabaseInfo();
-      }
     }
   }
 
@@ -325,8 +377,10 @@ bool PlatformNanoappBase::openNanoapp() {
   }
 
   if (mAppBinary != nullptr) {
-    nanoappBinaryDramFree(mAppBinary);
+    dlclosebinary(mDsoHandle);
+    memoryFreeDram(mAppBinaryAllocatedMemory);
     mAppBinary = nullptr;
+    mAppBinaryAllocatedMemory = nullptr;
   }
 
   // Save this flag locally since it may be referenced while the system is in
@@ -334,15 +388,12 @@ bool PlatformNanoappBase::openNanoapp() {
   if (mAppInfo != nullptr) {
     mIsTcmNanoapp = mAppInfo->isTcmNanoapp;
   }
-
   return success;
 }
 
 void PlatformNanoappBase::closeNanoapp() {
   if (mDsoHandle != nullptr) {
-    // Force DRAM access since dl* functions are only safe to call with DRAM
-    // available.
-    forceDramAccess();
+    DramAccessGuard dramAccessGuard;
     mAppInfo = nullptr;
     if (dlclose(mDsoHandle) != 0) {
       LOGE("dlclose failed");

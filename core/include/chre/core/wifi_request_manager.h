@@ -19,6 +19,7 @@
 
 #ifdef CHRE_WIFI_SUPPORT_ENABLED
 
+#include "chre/core/multi_threading_api_mutex.h"
 #include "chre/core/nanoapp.h"
 #include "chre/core/settings.h"
 #include "chre/core/timer_pool.h"
@@ -357,7 +358,7 @@ class WifiRequestManager : public NonCopyable {
   struct DebugLogEntry {
     static DebugLogEntry forScanRequest(uint16_t nanoappInstanceId,
                                         const chreWifiScanParams &scanParams,
-                                        bool syncResult);
+                                        bool syncResult, uint32_t timerHandle);
     static DebugLogEntry forScanResponse(uint16_t nanoappInstanceId,
                                          bool pending, uint8_t errorCode);
     static DebugLogEntry forScanEvent(const chreWifiScanEvent &scanEvent);
@@ -376,6 +377,7 @@ class WifiRequestManager : public NonCopyable {
         uint8_t radioChainPref : 2;
         uint8_t channelSet : 1;
         bool syncResult;
+        uint32_t timerHandle;
       } scanRequest;
 
       struct {
@@ -617,42 +619,23 @@ class WifiRequestManager : public NonCopyable {
                                        uint8_t errorCode, const void *cookie);
 
   /**
-   * Synchronously distributes an event to a nanoapp indicating the result of a
-   * request for an active wifi scan.
+   * Releases a WiFi scan event after nanoapps have consumed it.
    *
-   * @param nanoappInstanceId The nanoapp instance ID to direct the event to.
-   * @param success If the request for a wifi resource was successful.
-   * @param errorCode The error code when success is set to false.
-   * @param cookie The cookie to be provided to the nanoapp. This is
-   *        round-tripped from the nanoapp to provide context.
-   *
-   * @return true if the event was successfully delivered.
+   * @param event The scan event to free.
    */
-  bool distributeScanRequestAsyncResultSync(uint16_t nanoappInstanceId,
-                                            bool success, uint8_t errorCode,
-                                            const void *cookie);
+  void releaseWifiScanEvent(struct chreWifiScanEvent *event) {
+    mPlatformWifi.releaseScanEvent(event);
+  }
 
   /**
-   * Determines if the current WifiScanEvent was requested by a nanoapp that is
-   * not registered to receive broadcast events of CHRE_EVENT_WIFI_SCAN_RESULT.
-   *
-   * For use in conjunction with distributeScanEventSync so that the nanoapp can
-   * be temporarily registered for broadcast delievery of the event.
-   *
-   * @return A pointer to the nanoapp which needs to be temporarily registered,
-   *         if any. Otherwise nullptr.
-   */
-  Nanoapp *getUnregisteredNanoappRequestingScan() const;
-
-  /**
-   * Synchronously distributes a chreWifiScanEvent to the requesting nanoapp as
-   * well as any nanoapps registered for broadcast. This allows for pre- and
-   * post-processing of the event to neatly manage broadcast registrations.
-   * This method must be invoked on the CHRE event loop thread.
+   * Delivers a chreWifiScanEvent to the requesting nanoapp as
+   * well as any nanoapps registered for broadcast. This method must be invoked
+   * on the CHRE event loop thread.
    *
    * @param event the wifi scan event.
    */
-  void distributeScanEventSync(chreWifiScanEvent *event);
+  void handleScanEventSync(chreWifiScanEvent *event)
+      CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   /**
    * Posts an event to a nanoapp indicating the async result of a NAN operation.
@@ -696,7 +679,8 @@ class WifiRequestManager : public NonCopyable {
    *        type of error has occurred. See the chreError enum in the CHRE API
    *        for additional details.
    */
-  void handleScanResponseSync(bool pending, uint8_t errorCode);
+  void handleScanResponseSync(bool pending, uint8_t errorCode)
+      CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   /**
    * Handles the result of a NAN subscription request.
@@ -971,6 +955,17 @@ class WifiRequestManager : public NonCopyable {
    * called after scan response and all pending data have been delivered.
    */
   void cancelScanRequestTimer();
+
+  /**
+   * Clears the system timer tracking timeout of the configure scan monitor
+   * request.
+   */
+  void cancelConfigureScanMonitorTimer();
+
+  /**
+   * Clears the system timer tracking timeout of the ranging request.
+   */
+  void cancelRangingRequestTimer();
 
   void resetScanEventResultCountAccumulator() {
     mScanEventResultCountAccumulator = 0;

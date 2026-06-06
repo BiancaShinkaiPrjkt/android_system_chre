@@ -22,28 +22,42 @@
 namespace chre {
 Mutex Sensor::mSamplingStatusMutex;
 
-Sensor::Sensor(Sensor &&other)
-    : PlatformSensor(std::move(other)), mFlushRequestPending(false) {
-  *this = std::move(other);
-}
-
-Sensor &Sensor::operator=(Sensor &&other) {
-  PlatformSensor::operator=(std::move(other));
+void Sensor::moveFrom(Sensor &other) {
+  // Don't call base class's move assignment operator in this class. It is not
+  // safe because of the possibly duplicate moves:
+  //  1. The base class's move assignment operator is already called in this
+  //     class's move assignment operator.
+  //  2. This class's move constructor already calls base class's move
+  //     constructor.
+  if (&other == this) {
+    return;
+  }
 
   mSensorRequests = std::move(other.mSensorRequests);
 
   mFlushRequestTimerHandle = other.mFlushRequestTimerHandle;
   other.mFlushRequestTimerHandle = CHRE_TIMER_INVALID;
 
-  mFlushRequestPending = other.mFlushRequestPending.load();
-  other.mFlushRequestPending = false;
+  mConfigureRequestTimerHandle = other.mConfigureRequestTimerHandle;
+  other.mConfigureRequestTimerHandle = CHRE_TIMER_INVALID;
+
+  mFlushRequestPending = other.mFlushRequestPending.exchange(false);
 
   mLastEvent = other.mLastEvent;
   other.mLastEvent = nullptr;
 
   mLastEventValid = other.mLastEventValid;
   other.mLastEventValid = false;
+}
 
+Sensor::Sensor(Sensor &&other)
+    : PlatformSensor(std::move(other)), mFlushRequestPending(false) {
+  moveFrom(other);
+}
+
+Sensor &Sensor::operator=(Sensor &&other) {
+  PlatformSensor::operator=(std::move(other));
+  moveFrom(other);
   return *this;
 }
 
@@ -96,6 +110,14 @@ void Sensor::cancelPendingFlushRequestTimer() {
   }
 }
 
+void Sensor::cancelPendingConfigureRequestTimer() {
+  if (mConfigureRequestTimerHandle != CHRE_TIMER_INVALID) {
+    EventLoopManagerSingleton::get()->cancelDelayedCallback(
+        mConfigureRequestTimerHandle);
+    mConfigureRequestTimerHandle = CHRE_TIMER_INVALID;
+  }
+}
+
 void Sensor::setLastEvent(ChreSensorData *event) {
   if (event == nullptr) {
     mLastEventValid = false;
@@ -119,5 +141,29 @@ void Sensor::setSamplingStatus(const struct chreSensorSamplingStatus &status) {
   LockGuard<Mutex> mLock(mSamplingStatusMutex);
   mSamplingStatus = status;
 }
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+void Sensor::markNextRequestInFlight(
+    const SensorRequest &prevRequest, SensorRequestAction action,
+    const Optional<SensorRequest> &prevNanoappRequest) {
+  CHRE_ASSERT(!mPendingSensorRequests.empty());
+  CHRE_ASSERT(mPendingSensorRequests.front().state ==
+              SensorAsyncRequestState::Pending);
+  mPendingSensorRequests.front().state = SensorAsyncRequestState::InFlight;
+  mPendingSensorRequests.front().prevSensorMaximalRequest = prevRequest;
+  mPendingSensorRequests.front().action = action;
+  mPendingSensorRequests.front().prevNanoappRequest = prevNanoappRequest;
+}
+
+Sensor::SensorRequestWithCookie Sensor::getNextPendingRequest() {
+  CHRE_ASSERT(!mPendingSensorRequests.empty());
+  return mPendingSensorRequests.front();
+}
+
+void Sensor::popNextPendingRequest() {
+  CHRE_ASSERT(!mPendingSensorRequests.empty());
+  mPendingSensorRequests.erase(0);
+}
+#endif
 
 }  // namespace chre

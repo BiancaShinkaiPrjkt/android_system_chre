@@ -11,8 +11,10 @@ COMMON_CFLAGS += -I$(CHRE_PREFIX)/core/include
 
 COMMON_SRCS += $(CHRE_PREFIX)/core/chre_message_hub_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/debug_dump_manager.cc
+COMMON_SRCS += $(CHRE_PREFIX)/core/data_flow_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/event.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/event_loop.cc
+COMMON_SRCS += $(CHRE_PREFIX)/core/multi_threading_api_mutex.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/event_loop_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/event_ref_queue.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/host_comms_manager.cc
@@ -20,9 +22,11 @@ COMMON_SRCS += $(CHRE_PREFIX)/core/host_endpoint_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/host_message_hub_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/nanoapp.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/settings.cc
+COMMON_SRCS += $(CHRE_PREFIX)/core/shared_data_region_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/static_nanoapps.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/system_health_monitor.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/timer_pool.cc
+COMMON_SRCS += $(CHRE_PREFIX)/core/wakeup_stats_manager.cc
 
 # Optional audio support.
 ifeq ($(CHRE_AUDIO_SUPPORT_ENABLED), true)
@@ -73,7 +77,7 @@ COMMON_CFLAGS += -DPB_FIELD_32BIT
 COMMON_CFLAGS += -DCHRE_TELEMETRY_SUPPORT_ENABLED
 
 NANOPB_EXTENSION = nanopb
-
+NANOPB_INCLUDES += $(CHRE_PREFIX)/
 NANOPB_SRCS += $(CHRE_PREFIX)/core/chre_metrics.proto
 
 include $(CHRE_PREFIX)/build/nanopb.mk

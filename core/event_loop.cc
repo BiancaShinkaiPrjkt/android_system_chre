@@ -23,6 +23,7 @@
 #include "chre/core/event.h"
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
+#include "chre/core/static_nanoapps.h"
 #include "chre/platform/assert.h"
 #include "chre/platform/context.h"
 #include "chre/platform/event_loop_hooks.h"
@@ -36,7 +37,9 @@
 #include "chre/util/system/stats_container.h"
 #include "chre/util/throttle.h"
 #include "chre/util/time.h"
+#include "chre/variant/config.h"
 #include "chre_api/chre/version.h"
+#include "pw_span/span.h"
 
 using ::chre::message::EndpointInfo;
 using ::chre::message::EndpointType;
@@ -112,7 +115,7 @@ bool isNonNanoappLowPriorityEvent(Event *event, void * /* data */,
 bool EventLoop::findNanoappInstanceIdByAppId(uint64_t appId,
                                              uint16_t *instanceId) const {
   CHRE_ASSERT(instanceId != nullptr);
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
 
   bool found = false;
   for (const UniquePtr<Nanoapp> &app : mNanoapps) {
@@ -127,10 +130,19 @@ bool EventLoop::findNanoappInstanceIdByAppId(uint64_t appId,
 }
 
 void EventLoop::forEachNanoapp(NanoappCallbackFunction *callback, void *data) {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
 
   for (const UniquePtr<Nanoapp> &nanoapp : mNanoapps) {
     callback(nanoapp.get(), data);
+  }
+}
+
+void EventLoop::unregisterEventForNanoapp(uint16_t instanceId,
+                                          uint16_t eventType,
+                                          uint16_t targetGroupMask) {
+  Nanoapp *nanoapp = findNanoappByInstanceId(instanceId);
+  if (nanoapp != nullptr) {
+    nanoapp->unregisterForBroadcastEvent(eventType, targetGroupMask);
   }
 }
 
@@ -140,6 +152,10 @@ void EventLoop::invokeMessageFreeFunction(uint64_t appId,
   Nanoapp *nanoapp = lookupAppByAppId(appId);
   if (nanoapp == nullptr) {
     LOGE("Couldn't find app 0x%016" PRIx64 " for message free callback", appId);
+    return;
+  }
+  if (freeFunction == nullptr) {
+    LOGW("Null free function for app 0x%016" PRIx64 ". Skipping", appId);
     return;
   }
   auto prevCurrentApp = mCurrentApp;
@@ -157,15 +173,22 @@ void EventLoop::run() {
     // queue mEvents (potentially posted from another thread), then within
     // this context these events are distributed to all interested Nanoapps,
     // with their free callback invoked after distribution.
-    mEventPoolUsage.addValue(static_cast<uint32_t>(mEvents.size()));
+    mEventQueueUsage.addValue(static_cast<uint32_t>(mEvents.size()));
 
     // mEvents.pop() will be a blocking call if mEvents.empty()
     Event *event = mEvents.pop();
+#if CHRE_PLATFORM_EVENT_LOOP_ENABLED
+    distributeEvent(this, event);
+#else
     // Need size() + 1 since the to-be-processed event has already been removed.
-    mPowerControlManager.preEventLoopProcess(mEvents.size() + 1);
+    EventLoopManagerSingleton::get()
+        ->getPowerControlManager()
+        .preEventLoopProcess(mEvents.size() + 1);
     distributeEvent(event);
-
-    mPowerControlManager.postEventLoopProcess(mEvents.size());
+    EventLoopManagerSingleton::get()
+        ->getPowerControlManager()
+        .postEventLoopProcess(mEvents.size());
+#endif  // CHRE_PLATFORM_EVENT_LOOP_ENABLED
   }
 
   // Purge the main queue of events pending distribution. All nanoapps should be
@@ -183,11 +206,9 @@ void EventLoop::run() {
   LOGI("Exiting EventLoop");
 }
 
-bool EventLoop::startNanoapp(UniquePtr<Nanoapp> &nanoapp) {
+bool EventLoop::startNanoapp(UniquePtr<Nanoapp> &&nanoapp) {
   CHRE_ASSERT(!nanoapp.isNull());
   bool success = false;
-  auto *eventLoopManager = EventLoopManagerSingleton::get();
-  EventLoop &eventLoop = eventLoopManager->getEventLoop();
   uint16_t existingInstanceId;
 
   if (nanoapp.isNull()) {
@@ -198,11 +219,16 @@ bool EventLoop::startNanoapp(UniquePtr<Nanoapp> &nanoapp) {
          ", first supported ver 0x%" PRIx32 ")",
          nanoapp->getTargetApiVersion(),
          static_cast<uint32_t>(CHRE_FIRST_SUPPORTED_API_VERSION));
-  } else if (eventLoop.findNanoappInstanceIdByAppId(nanoapp->getAppId(),
-                                                    &existingInstanceId)) {
-    LOGE("App with ID 0x%016" PRIx64 " already exists as instance ID %" PRIu16,
+  } else if (findNanoappInstanceIdByAppId(nanoapp->getAppId(),
+                                          &existingInstanceId)) {
+    LOGE("App with ID 0x%016" PRIx64
+         " already exists as instance ID 0x%" PRIx16,
          nanoapp->getAppId(), existingInstanceId);
   } else {
+    nanoapp->setInstanceId(
+        EventLoopManagerSingleton::get()->getNextInstanceId());
+    LOGD("Instance ID 0x%" PRIx16 " assigned to app ID 0x%" PRIx64,
+         nanoapp->getInstanceId(), nanoapp->getAppId());
     Nanoapp *newNanoapp = nanoapp.get();
     {
       LockGuard<Mutex> lock(mNanoappsLock);
@@ -217,7 +243,7 @@ bool EventLoop::startNanoapp(UniquePtr<Nanoapp> &nanoapp) {
       success = newNanoapp->start();
       mCurrentApp = nullptr;
       if (!success) {
-        LOGE("Nanoapp %" PRIu16 " failed to start",
+        LOGE("Nanoapp 0x%" PRIx16 " failed to start",
              newNanoapp->getInstanceId());
         unloadNanoapp(newNanoapp->getInstanceId(),
                       /*allowSystemNanoappUnload=*/true,
@@ -226,7 +252,8 @@ bool EventLoop::startNanoapp(UniquePtr<Nanoapp> &nanoapp) {
         notifyAppStatusChange(CHRE_EVENT_NANOAPP_STARTED, *newNanoapp);
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
-        eventLoopManager->getChreMessageHubManager()
+        EventLoopManagerSingleton::get()
+            ->getChreMessageHubManager()
             .getMessageHub()
             .registerEndpoint(newNanoapp->getAppId());
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
@@ -277,7 +304,7 @@ bool EventLoop::unloadNanoapp(uint16_t instanceId,
         unloadNanoappAtIndex(i, nanoappStarted);
         mStoppingNanoapp = nullptr;
 
-        LOGD("Unloaded nanoapp with instanceId %" PRIu16, instanceId);
+        LOGD("Unloaded nanoapp with instanceId 0x%" PRIx16, instanceId);
         unloaded = true;
       }
       break;
@@ -315,97 +342,78 @@ bool EventLoop::removeNonNanoappLowPriorityEventsFromBack(
 }
 
 bool EventLoop::hasNoSpaceForHighPriorityEvent() {
-  return mEventPool.full() && !removeNonNanoappLowPriorityEventsFromBack(
-                                  targetLowPriorityEventRemove);
+  return mEvents.full() && !removeNonNanoappLowPriorityEventsFromBack(
+                               targetLowPriorityEventRemove);
 }
 
 bool EventLoop::distributeEventSync(uint16_t eventType, void *eventData,
                                     uint16_t targetInstanceId,
                                     uint16_t targetGroupMask) {
-  CHRE_ASSERT(inEventLoopThread());
+  CHRE_ASSERT(inThisEventLoopThread());
   Event event(eventType, eventData,
               /* freeCallback= */ nullptr,
               /* isLowPriority= */ false,
               /* senderInstanceId= */ kSystemInstanceId, targetInstanceId,
               targetGroupMask);
-  return distributeEventCommon(&event);
+
+  return distributeEventSyncInternal(&event, getMultiThreadingApiMutex());
 }
 
-// TODO(b/264108686): Refactor this function and postSystemEvent
-void EventLoop::postEventOrDie(uint16_t eventType, void *eventData,
-                               chreEventCompleteFunction *freeCallback,
-                               uint16_t targetInstanceId,
-                               uint16_t targetGroupMask) {
-  if (mRunning) {
-    if (hasNoSpaceForHighPriorityEvent() ||
-        !allocateAndPostEvent(eventType, eventData, freeCallback,
-                              /* isLowPriority= */ false, kSystemInstanceId,
-                              targetInstanceId, targetGroupMask)) {
-      CHRE_HANDLE_FAILED_SYSTEM_EVENT_ENQUEUE(
-          this, eventType, eventData, freeCallback, kSystemInstanceId,
-          targetInstanceId, targetGroupMask);
-      FATAL_ERROR("Failed to post critical system event 0x%" PRIx16, eventType);
-    }
-  } else if (freeCallback != nullptr) {
-    freeCallback(eventType, eventData);
-  }
+bool EventLoop::distributeEventSyncInternal(Event *event,
+                                            MultiThreadingApiMutex *lock) {
+  // This function is only called from a deferred callback context,
+  // and the global mutex must be unlocked prior to potentially entering
+  // nanoapp code.
+  lock->unlock();
+  bool success = distributeEventCommon(event);
+  lock->lock();
+  return success;
 }
 
-bool EventLoop::postSystemEvent(uint16_t eventType, void *eventData,
-                                SystemEventCallbackFunction *callback,
-                                void *extraData) {
+bool EventLoop::postEvent(Event *event, bool isLowPriority) {
   if (!mRunning) {
     return false;
   }
-
-  if (hasNoSpaceForHighPriorityEvent()) {
-    CHRE_HANDLE_EVENT_QUEUE_FULL_DURING_SYSTEM_POST(this, eventType, eventData,
-                                                    callback, extraData);
-    FATAL_ERROR("Failed to post critical system event 0x%" PRIx16
-                ": Full of high priority "
-                "events",
-                eventType);
-  }
-
-  Event *event = mEventPool.allocate(eventType, eventData, callback, extraData);
-  if (event == nullptr || !mEvents.push(event)) {
-    CHRE_HANDLE_FAILED_SYSTEM_EVENT_ENQUEUE(
-        this, eventType, eventData, callback, kSystemInstanceId,
-        kBroadcastInstanceId, kDefaultTargetGroupMask);
-    FATAL_ERROR("Failed to post critical system event 0x%" PRIx16
-                ": out of memory",
-                eventType);
-  }
-
-  return true;
-}
-
-bool EventLoop::postLowPriorityEventOrFree(
-    uint16_t eventType, void *eventData,
-    chreEventCompleteFunction *freeCallback, uint16_t senderInstanceId,
-    uint16_t targetInstanceId, uint16_t targetGroupMask) {
-  bool eventPosted = false;
-
-  if (mRunning) {
-    eventPosted =
-        allocateAndPostEvent(eventType, eventData, freeCallback,
-                             /* isLowPriority= */ true, senderInstanceId,
-                             targetInstanceId, targetGroupMask);
-    if (!eventPosted) {
-      LOGE("Failed to allocate event 0x%" PRIx16 " to instanceId %" PRIu16,
-           eventType, targetInstanceId);
+  if (event == nullptr) {
+    // TODO(b/454046664): Clean up the macro to remove unused args.
+    if (!isLowPriority) {
+      CHRE_HANDLE_FAILED_SYSTEM_EVENT_ENQUEUE(
+          this, /* eventType = */ 0, /* eventData = */ nullptr,
+          /* freeCallback = */ nullptr, /* senderInstanceId = */ 0,
+          /* targetInstanceId = */ 0, /* targetGroupMask = */ 0);
+    } else {
       CHRE_HANDLE_LOW_PRIORITY_ENQUEUE_FAILURE(
-          this, eventType, eventData, freeCallback, senderInstanceId,
-          targetInstanceId, targetGroupMask);
+          this, /* eventType = */ 0, /* eventData = */ nullptr,
+          /* freeCallback = */ nullptr, /* senderInstanceId = */ 0,
+          /* targetInstanceId = */ 0,
+          /* targetGroupMask = */ 0);
+      ++mNumDroppedLowPriEvents;
+    }
+    return false;
+  }
+
+  if (!event->isLowPriority && hasNoSpaceForHighPriorityEvent()) {
+    CHRE_HANDLE_EVENT_QUEUE_FULL_DURING_SYSTEM_POST(
+        this, event->eventType, event->eventData, event->systemEventCallback,
+        event->extraData);
+  }
+
+  const bool success = mEvents.push(event);
+  if (!success) {
+    if (!event->isLowPriority) {
+      CHRE_HANDLE_FAILED_SYSTEM_EVENT_ENQUEUE(
+          this, event->eventType, event->eventData, event->systemEventCallback,
+          event->senderInstanceId, event->targetInstanceId,
+          event->targetAppGroupMask);
+    } else {
+      CHRE_HANDLE_LOW_PRIORITY_ENQUEUE_FAILURE(
+          this, event->eventType, event->eventData, event->freeCallback,
+          event->senderInstanceId, event->targetInstanceId,
+          event->targetAppGroupMask);
       ++mNumDroppedLowPriEvents;
     }
   }
-
-  if (!eventPosted && freeCallback != nullptr) {
-    freeCallback(eventType, eventData);
-  }
-
-  return eventPosted;
+  return success;
 }
 
 void EventLoop::stop() {
@@ -415,8 +423,10 @@ void EventLoop::stop() {
   };
 
   // Stop accepting new events and tell the main loop to finish
-  postSystemEvent(static_cast<uint16_t>(SystemCallbackType::Shutdown),
-                  /*eventData=*/this, callback, /*extraData=*/nullptr);
+  EventLoopManagerSingleton::get()->postSystemEvent(
+      static_cast<uint16_t>(SystemCallbackType::Shutdown),
+      /*eventData=*/this, callback, /*extraData=*/nullptr,
+      /* eventLoop= */ this);
 }
 
 void EventLoop::onStopComplete() {
@@ -424,25 +434,25 @@ void EventLoop::onStopComplete() {
 }
 
 Nanoapp *EventLoop::findNanoappByInstanceId(uint16_t instanceId) const {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   return lookupAppByInstanceId(instanceId);
 }
 
 Nanoapp *EventLoop::findNanoappByAppId(uint64_t appId) const {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   return lookupAppByAppId(appId);
 }
 
 bool EventLoop::populateNanoappInfoForAppId(
     uint64_t appId, struct chreNanoappInfo *info) const {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   Nanoapp *app = lookupAppByAppId(appId);
   return populateNanoappInfo(app, info);
 }
 
 bool EventLoop::populateNanoappInfoForInstanceId(
     uint16_t instanceId, struct chreNanoappInfo *info) const {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   Nanoapp *app = lookupAppByInstanceId(instanceId);
   return populateNanoappInfo(app, info);
 }
@@ -451,10 +461,11 @@ bool EventLoop::currentNanoappIsStopping() const {
   return (mCurrentApp == mStoppingNanoapp || !mRunning);
 }
 
-void EventLoop::logStateToBuffer(DebugDumpWrapper &debugDump) const {
+void EventLoop::logStateToBuffer(DebugDumpWrapper &debugDump,
+                                 bool logFrameworkWakeStats) const {
   debugDump.print("\nEvent Loop:\n");
   debugDump.print("  Max event pool usage: %" PRIu32 "/%zu\n",
-                  mEventPoolUsage.getMax(), kMaxEventCount);
+                  mEventQueueUsage.getMax(), kMaxEventCount);
   debugDump.print("  Number of low priority events dropped: %" PRIu32 "\n",
                   mNumDroppedLowPriEvents);
 
@@ -484,24 +495,32 @@ void EventLoop::logStateToBuffer(DebugDumpWrapper &debugDump) const {
     for (const UniquePtr<Nanoapp> &app : mNanoapps) {
       app->logMessageHistoryEntry(debugDump);
     }
-  }
-}
 
-void EventLoop::onMatchingNanoappEndpoint(
-    const pw::Function<bool(const EndpointInfo &)> &function) {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
-
-  for (const UniquePtr<Nanoapp> &app : mNanoapps) {
-    if (function(getEndpointInfoFromNanoappLocked(*app.get()))) {
-      break;
+    if (logFrameworkWakeStats) {
+      // Log framework wakeup stats once with the first (default) event loop.
+      EventLoopManagerSingleton::get()
+          ->getWakeupStatsManager()
+          .logStateToBuffer(debugDump);
     }
   }
 }
 
-void EventLoop::onMatchingNanoappService(
+bool EventLoop::onMatchingNanoappEndpoint(
+    const pw::Function<bool(const EndpointInfo &)> &function) {
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
+
+  for (const UniquePtr<Nanoapp> &app : mNanoapps) {
+    if (function(getEndpointInfoFromNanoappLocked(*app.get()))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool EventLoop::onMatchingNanoappService(
     const pw::Function<bool(const EndpointInfo &, const ServiceInfo &)>
         &function) {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
 
   // Format for legacy service descriptors:
   // serviceDescriptor = FORMAT_STRING(
@@ -524,39 +543,60 @@ void EventLoop::onMatchingNanoappService(
       ServiceInfo serviceInfo(buffer, service.version, /* minorVersion= */ 0,
                               RpcFormat::PW_RPC_PROTOBUF);
       if (function(getEndpointInfoFromNanoappLocked(*app.get()), serviceInfo)) {
-        return;
+        return true;
       }
     }
   }
+  return false;
 }
 
 std::optional<EndpointInfo> EventLoop::getEndpointInfo(uint64_t appId) {
-  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inEventLoopThread());
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   Nanoapp *app = lookupAppByAppId(appId);
   return app == nullptr
              ? std::nullopt
              : std::make_optional(getEndpointInfoFromNanoappLocked(*app));
 }
 
-bool EventLoop::allocateAndPostEvent(uint16_t eventType, void *eventData,
-                                     chreEventCompleteFunction *freeCallback,
-                                     bool isLowPriority,
-                                     uint16_t senderInstanceId,
-                                     uint16_t targetInstanceId,
-                                     uint16_t targetGroupMask) {
-  bool success = false;
+PowerControlManager &EventLoop::getPowerControlManager() {
+  return EventLoopManagerSingleton::get()->getPowerControlManager();
+}
 
-  Event *event =
-      mEventPool.allocate(eventType, eventData, freeCallback, isLowPriority,
-                          senderInstanceId, targetInstanceId, targetGroupMask);
-  if (event != nullptr) {
-    success = mEvents.push(event);
+void EventLoop::loadStaticNanoapps(
+    pw::span<const StaticNanoappInitFunction> initList) {
+  for (auto &initFunc : initList) {
+    UniquePtr<Nanoapp> nanoapp = initFunc();
+    startNanoapp(std::move(nanoapp));
   }
-  if (!success) {
-    LOG_OOM();
-  }
+}
 
-  return success;
+uint16_t EventLoop::getNextNanoappInstanceId() {
+  constexpr uint16_t kMaxInstanceId =
+      EventLoopManager::NanoappInstanceId::kMaxPureInstanceId;
+
+  // Get the next available instance ID and mask off the upper 12 bit.
+  uint16_t instanceId =
+      static_cast<uint16_t>(mNextInstanceId++ & kMaxInstanceId);
+
+  // 4096 instance IDs should be enough for normal use cases. If we need to
+  // support wraparound for stress testing load/unload, then we can set a flag
+  // when wraparound occurs and use EventLoop::findNanoappByInstanceId to ensure
+  // we avoid conflicts
+  if (instanceId == kMaxInstanceId || instanceId == kSystemInstanceId) {
+    FATAL_ERROR("Exhausted instance IDs!");
+  }
+  return instanceId;
+}
+
+uint16_t EventLoop::getEventLatencyMs(const Event *event) const {
+  uint32_t now = Event::getTimeMillis();
+  static_assert(
+      std::is_same<decltype(event->receivedTimeMillis), const uint16_t>::value);
+
+  if (now < event->receivedTimeMillis) {
+    now += UINT16_MAX + 1;
+  }
+  return static_cast<uint16_t>(now - event->receivedTimeMillis);
 }
 
 void EventLoop::deliverNextEvent(const UniquePtr<Nanoapp> &app, Event *event) {
@@ -564,15 +604,7 @@ void EventLoop::deliverNextEvent(const UniquePtr<Nanoapp> &app, Event *event) {
   constexpr Seconds kThrottleInterval(1);
   constexpr uint16_t kThrottleCount = 10;
 
-  // Handle time rollover. If Event ever changes the type used to store the
-  // received time, this will need to be updated.
-  uint32_t now = Event::getTimeMillis();
-  static_assert(
-      std::is_same<decltype(event->receivedTimeMillis), const uint16_t>::value);
-  if (now < event->receivedTimeMillis) {
-    now += UINT16_MAX + 1;
-  }
-  Milliseconds latency(now - event->receivedTimeMillis);
+  Milliseconds latency(getEventLatencyMs(event));
 
   if (latency >= kLatencyThreshold) {
     CHRE_THROTTLE(LOGW("Delayed event 0x%" PRIx16 " from instanceId %" PRIu16
@@ -589,13 +621,19 @@ void EventLoop::deliverNextEvent(const UniquePtr<Nanoapp> &app, Event *event) {
   mCurrentApp = nullptr;
 }
 
+#if !CHRE_PLATFORM_EVENT_LOOP_ENABLED
 void EventLoop::distributeEvent(Event *event) {
   distributeEventCommon(event);
-  CHRE_ASSERT(event->isUnreferenced());
   freeEvent(event);
 }
+#endif  // CHRE_PLATFORM_EVENT_LOOP_ENABLED
 
 bool EventLoop::distributeEventCommon(Event *event) {
+  uint16_t latencyMs = getEventLatencyMs(event);
+  if (latencyMs > mMaxQueueDelayMs) {
+    mMaxQueueDelayMs = latencyMs;
+  }
+
   bool eventDelivered = false;
   if (event->targetInstanceId == kBroadcastInstanceId) {
     for (const UniquePtr<Nanoapp> &app : mNanoapps) {
@@ -620,7 +658,8 @@ bool EventLoop::distributeEventCommon(Event *event) {
   // after queues are flushed while it's unloading)
   if (!eventDelivered && event->targetInstanceId != kBroadcastInstanceId &&
       event->targetInstanceId != kSystemInstanceId) {
-    LOGW("Dropping event 0x%" PRIx16 " from instanceId %" PRIu16 "->%" PRIu16,
+    LOGW("Dropping event 0x%" PRIx16 " from instanceId 0x%" PRIx16
+         "->0x%" PRIx16,
          event->eventType, event->senderInstanceId, event->targetInstanceId);
   }
   return eventDelivered;
@@ -628,31 +667,84 @@ bool EventLoop::distributeEventCommon(Event *event) {
 
 void EventLoop::flushInboundEventQueue() {
   while (!mEvents.empty()) {
+#if CHRE_PLATFORM_EVENT_LOOP_ENABLED
+    distributeEvent(this, mEvents.pop());
+#else
     distributeEvent(mEvents.pop());
+#endif  // CHRE_PLATFORM_EVENT_LOOP_ENABLED
   }
 }
 
+void EventLoop::invokeNanoappFreeCallback(Event *event) {
+  mCurrentApp = lookupAppByInstanceId(event->senderInstanceId);
+  if (mCurrentApp != nullptr) {
+    mCurrentApp->invokeEventFreeCallback(event->freeCallback, event->eventType,
+                                         event->eventData);
+  } else {
+    LOGE("No app found (senderInstanceId=0x%" PRIx16
+         ", targetInstanceId=0x%" PRIx16 ", type=0x%" PRIx16
+         ") for free event callback",
+         event->senderInstanceId, event->targetInstanceId, event->eventType);
+  }
+  mCurrentApp = nullptr;
+}
+
 void EventLoop::freeEvent(Event *event) {
+  // Free the event if and only if this was the last reference to it.
+  if (event->decrementRefCount() != 1) return;
+
+  bool eventDeallocatedDeferred = false;
+  mCurrentFreeingEventStack.push_back(event);
+  // It's possible for a deferred callback or free event to result in
+  // modifying internal states, so we lock the global mutex here.
   if (event->targetInstanceId == kSystemInstanceId) {
+    GlobalApiLockGuard lock;
     event->invokeSystemEventCallback();
   } else if (event->freeCallback != nullptr) {
     if (event->senderInstanceId == kSystemInstanceId) {
+      GlobalApiLockGuard lock;
       event->invokeEventFreeCallback();
     } else {
-      mCurrentApp = lookupAppByInstanceId(event->senderInstanceId);
-      if (mCurrentApp != nullptr) {
-        mCurrentApp->invokeEventFreeCallback(
-            event->freeCallback, event->eventType, event->eventData);
+      // If the sender event loop is not the current loop, defer a callback
+      // to invoke the free callback in the nanoapp's context, and deallocate
+      // the event afterwards.
+      EventLoop *senderEventLoop =
+          EventLoopManagerSingleton::get()->getEventLoopByInstanceId(
+              event->senderInstanceId);
+      CHRE_ASSERT(senderEventLoop != nullptr);
+      if (senderEventLoop != getCurrentEventLoop()) {
+        // TODO(b/475537998): Optimize callbacks to avoid unnecessary global
+        // mutex locks
+        auto callback =
+            [](uint16_t /* eventType */, void *data,
+               void * /* extraData */) CHRE_NO_THREAD_SAFETY_ANALYSIS {
+              auto *mutex = getMultiThreadingApiMutex();
+              mutex->unlock();
+              EventLoop *currentEventLoop = getCurrentEventLoop();
+              CHRE_ASSERT(currentEventLoop != nullptr);
+              Event *event = static_cast<Event *>(data);
+              EventLoop *senderEventLoop =
+                  EventLoopManagerSingleton::get()->getEventLoopByInstanceId(
+                      event->senderInstanceId);
+              CHRE_ASSERT(currentEventLoop == senderEventLoop);
+
+              currentEventLoop->freeEvent(event);
+              mutex->lock();
+            };
+        event->incrementRefCount();
+        eventDeallocatedDeferred =
+            EventLoopManagerSingleton::get()->deferCallback(
+                chre::SystemCallbackType::NanoappSendEventFreeCallback, event,
+                callback, /* extraData= */ nullptr, senderEventLoop);
       } else {
-        LOGE("No app found (senderIId=%" PRIu16 ", targetIId=%" PRIu16
-             ", type=0x%" PRIx16 ") for free event callback",
-             event->senderInstanceId, event->targetInstanceId,
-             event->eventType);
+        invokeNanoappFreeCallback(event);
       }
-      mCurrentApp = nullptr;
     }
   }
-  mEventPool.deallocate(event);
+  if (!eventDeallocatedDeferred) {
+    EventLoopManagerSingleton::get()->deallocateEvent(event);
+  }
+  mCurrentFreeingEventStack.pop_back();
 }
 
 Nanoapp *EventLoop::lookupAppByAppId(uint64_t appId) const {
@@ -689,7 +781,8 @@ void EventLoop::notifyAppStatusChange(uint16_t eventType,
     info->version = nanoapp.getAppVersion();
     info->instanceId = nanoapp.getInstanceId();
 
-    postEventOrDie(eventType, info, freeEventDataCallback);
+    EventLoopManagerSingleton::get()->postEventOrDie(eventType, info,
+                                                     freeEventDataCallback);
   }
 }
 
@@ -710,67 +803,77 @@ void EventLoop::unloadNanoappAtIndex(size_t index, bool nanoappStarted) {
   }
 
   // Cleanup resources.
+  {
+    GlobalApiLockGuard apiLock;
 #ifdef CHRE_WIFI_SUPPORT_ENABLED
-  const uint32_t numDisabledWifiSubscriptions =
-      EventLoopManagerSingleton::get()
-          ->getWifiRequestManager()
-          .disableAllSubscriptions(nanoapp.get());
-  logDanglingResources("WIFI subscriptions", numDisabledWifiSubscriptions);
+    const uint32_t numDisabledWifiSubscriptions =
+        EventLoopManagerSingleton::get()
+            ->getWifiRequestManager()
+            .disableAllSubscriptions(nanoapp.get());
+    logDanglingResources("WIFI subscriptions", numDisabledWifiSubscriptions);
 #endif  // CHRE_WIFI_SUPPORT_ENABLED
 
 #ifdef CHRE_GNSS_SUPPORT_ENABLED
-  const uint32_t numDisabledGnssSubscriptions =
-      EventLoopManagerSingleton::get()
-          ->getGnssManager()
-          .disableAllSubscriptions(nanoapp.get());
-  logDanglingResources("GNSS subscriptions", numDisabledGnssSubscriptions);
+    const uint32_t numDisabledGnssSubscriptions =
+        EventLoopManagerSingleton::get()
+            ->getGnssManager()
+            .disableAllSubscriptions(nanoapp.get());
+    logDanglingResources("GNSS subscriptions", numDisabledGnssSubscriptions);
 #endif  // CHRE_GNSS_SUPPORT_ENABLED
 
 #ifdef CHRE_SENSORS_SUPPORT_ENABLED
-  const uint32_t numDisabledSensorSubscriptions =
-      EventLoopManagerSingleton::get()
-          ->getSensorRequestManager()
-          .disableAllSubscriptions(nanoapp.get());
-  logDanglingResources("Sensor subscriptions", numDisabledSensorSubscriptions);
+    const uint32_t numDisabledSensorSubscriptions =
+        EventLoopManagerSingleton::get()
+            ->getSensorRequestManager()
+            .disableAllSubscriptions(nanoapp.get());
+    logDanglingResources("Sensor subscriptions",
+                         numDisabledSensorSubscriptions);
 #endif  // CHRE_SENSORS_SUPPORT_ENABLED
 
 #ifdef CHRE_AUDIO_SUPPORT_ENABLED
-  const uint32_t numDisabledAudioRequests =
-      EventLoopManagerSingleton::get()
-          ->getAudioRequestManager()
-          .disableAllAudioRequests(nanoapp.get());
-  logDanglingResources("Audio requests", numDisabledAudioRequests);
+    const uint32_t numDisabledAudioRequests =
+        EventLoopManagerSingleton::get()
+            ->getAudioRequestManager()
+            .disableAllAudioRequests(nanoapp.get());
+    logDanglingResources("Audio requests", numDisabledAudioRequests);
 #endif  // CHRE_AUDIO_SUPPORT_ENABLED
 
 #ifdef CHRE_BLE_SUPPORT_ENABLED
-  const uint32_t numDisabledBleScans = EventLoopManagerSingleton::get()
-                                           ->getBleRequestManager()
-                                           .disableActiveScan(nanoapp.get());
-  logDanglingResources("BLE scan", numDisabledBleScans);
+    const uint32_t numDisabledBleScans = EventLoopManagerSingleton::get()
+                                             ->getBleRequestManager()
+                                             .disableActiveScan(nanoapp.get());
+    logDanglingResources("BLE scan", numDisabledBleScans);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
 
 #ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
-  uint32_t numSocketsClosed =
-      EventLoopManagerSingleton::get()
-          ->getBleSocketManager()
-          .closeSocketsOnNanoappUnload(nanoapp.get()->getInstanceId());
-  logDanglingResources("BLE socket", numSocketsClosed);
+    uint32_t numSocketsClosed =
+        EventLoopManagerSingleton::get()
+            ->getBleSocketManager()
+            .closeSocketsOnNanoappUnload(nanoapp.get()->getInstanceId());
+    logDanglingResources("BLE socket", numSocketsClosed);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
-  EventLoopManagerSingleton::get()
-      ->getChreMessageHubManager()
-      .unregisterEndpoint(nanoapp->getAppId());
+    EventLoopManagerSingleton::get()
+        ->getChreMessageHubManager()
+        .unregisterEndpoint(nanoapp->getAppId());
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
-  const uint32_t numCancelledTimers =
-      getTimerPool().cancelAllNanoappTimers(nanoapp.get());
-  logDanglingResources("timers", numCancelledTimers);
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+    EventLoopManagerSingleton::get()->getDataFlowManager().onNanoappUnload(
+        nanoapp->getInstanceId(), nanoapp->getAppId());
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 
-  const uint32_t numFreedBlocks =
-      EventLoopManagerSingleton::get()->getMemoryManager().nanoappFreeAll(
-          nanoapp.get());
-  logDanglingResources("heap blocks", numFreedBlocks);
+    const uint32_t numCancelledTimers =
+        EventLoopManagerSingleton::get()->getTimerPool().cancelAllNanoappTimers(
+            nanoapp.get());
+    logDanglingResources("timers", numCancelledTimers);
+
+    const uint32_t numFreedBlocks =
+        EventLoopManagerSingleton::get()->getMemoryManager().nanoappFreeAll(
+            nanoapp.get());
+    logDanglingResources("heap blocks", numFreedBlocks);
+  }
 
   // Destroy the Nanoapp instance
   mNanoapps.erase(index);
@@ -786,22 +889,31 @@ void EventLoop::setCycleWakeupBucketsTimer() {
   }
 
   auto callback = [](uint16_t /*type*/, void * /*data*/, void * /*extraData*/) {
-    EventLoopManagerSingleton::get()
-        ->getEventLoop()
-        .handleNanoappWakeupBuckets();
+    EventLoop *eventLoop = getCurrentEventLoop();
+    CHRE_ASSERT(eventLoop != nullptr);
+    eventLoop->handleWakeupBuckets();
   };
   mCycleWakeupBucketsHandle =
       EventLoopManagerSingleton::get()->setDelayedCallback(
           SystemCallbackType::CycleNanoappWakeupBucket, nullptr /*data*/,
-          callback, kIntervalWakeupBucket);
+          callback, kIntervalWakeupBucket, /* eventLoop= */ this);
 #endif  // CHRE_IS_SIMULATOR_BUILD
 }
 
-void EventLoop::handleNanoappWakeupBuckets() {
+void EventLoop::handleWakeupBuckets() {
   mTimeLastWakeupBucketCycled = SystemTime::getMonotonicTime();
-  for (auto &nanoapp : mNanoapps) {
+  for (const auto &nanoapp : mNanoapps) {
     nanoapp->cycleWakeupBuckets(mTimeLastWakeupBucketCycled);
   }
+
+  // Ensure framework host wakeup stats are only cycled on the default event
+  // loop to prevent duplicate counting across multiple event loops.
+  if (this == &EventLoopManagerSingleton::get()->getEventLoop()) {
+    EventLoopManagerSingleton::get()
+        ->getWakeupStatsManager()
+        .handleCycleWakeupBuckets();
+  }
+
   mCycleWakeupBucketsHandle = CHRE_TIMER_INVALID;
   setCycleWakeupBucketsTimer();
 }
@@ -821,6 +933,10 @@ EndpointInfo EventLoop::getEndpointInfoFromNanoappLocked(
       /* version= */ nanoapp.getAppVersion(),
       /* type= */ EndpointType::NANOAPP,
       /* requiredPermissions= */ nanoapp.getAppPermissions());
+}
+
+bool EventLoop::inThisEventLoopThread() const {
+  return getCurrentEventLoop() == this;
 }
 
 }  // namespace chre

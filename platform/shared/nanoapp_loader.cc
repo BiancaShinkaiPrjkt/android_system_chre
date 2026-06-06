@@ -263,6 +263,28 @@ const ExportedData kExportedData[] = {
     ADD_EXPORTED_C_SYMBOL(chreMsgSessionGetInfo),
     ADD_EXPORTED_C_SYMBOL(chreMsgSessionOpenAsync),
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowCreateAsync),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowDestroy),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceAddSinkAsync),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceAddSinkOverSessionAsync),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceConfigureSink),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceReserve),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceCommit),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourcePush),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceTruncateCurVariableElement),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceGetSize),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSourceGetCapacity),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkEnable),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkDisable),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkGetState),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkPeek),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkRelease),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkPop),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkSeek),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkGetOffset),
+    ADD_EXPORTED_C_SYMBOL(chreDataFlowSinkGetHeadVariableElementSize),
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
     ADD_EXPORTED_C_SYMBOL(chreSendEvent),
     ADD_EXPORTED_C_SYMBOL(chreSendMessageToHost),
     ADD_EXPORTED_C_SYMBOL(chreSendMessageToHostEndpoint),
@@ -274,6 +296,8 @@ const ExportedData kExportedData[] = {
     ADD_EXPORTED_C_SYMBOL(chreSensorFindDefault),
     ADD_EXPORTED_C_SYMBOL(chreSensorFlushAsync),
     ADD_EXPORTED_C_SYMBOL(chreSensorGetThreeAxisBias),
+    ADD_EXPORTED_C_SYMBOL(chreSensorConfigureAsync),
+    ADD_EXPORTED_C_SYMBOL(chreSensorGetCapabilities),
     ADD_EXPORTED_C_SYMBOL(chreTimerCancel),
     ADD_EXPORTED_C_SYMBOL(chreTimerSet),
     ADD_EXPORTED_C_SYMBOL(chreUserSettingConfigureEvents),
@@ -349,7 +373,7 @@ bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
     }
   }
 
-  LOGD("Totally %zu loadable Segments. Starting vAddr: 0x%" PRIx64
+  LOGV("Totally %zu loadable Segments. Starting vAddr: 0x%" PRIx64
        ", memory span: %zu, binary base addr: %p",
        mSegments.size(), static_cast<uint64_t>(mStartingVa), mMemorySpan,
        mAddr);
@@ -424,14 +448,7 @@ bool NanoappLoader::open() {
   } else if (!resolveGot()) {
     LOGE("Failed to resolve GOT");
   } else {
-    // Wipe caches before calling init array to ensure initializers are not in
-    // the data cache.
-    mMapping.wipeCache();
-    if (!callInitArray()) {
-      LOGE("Failed to perform static init");
-    } else {
-      return true;
-    }
+    return true;
   }
   freeAllocatedData();
   return false;
@@ -447,7 +464,17 @@ void NanoappLoader::close() {
   freeAllocatedData();
 }
 
+void NanoappLoader::clearBinaryPointers() {
+  mBinary = nullptr;
+  mDynamicStringTablePtr = nullptr;
+  mDynamicSymbolTablePtr = nullptr;
+}
+
 void *NanoappLoader::findSymbolByName(const char *name) {
+  if (mDynamicSymbolTablePtr == nullptr) {
+    return nullptr;
+  }
+
   for (size_t offset = 0; offset < mDynamicSymbolTableSize;
        offset += sizeof(ElfSym)) {
     ElfSym *currSym =
@@ -469,6 +496,10 @@ void NanoappLoader::registerAtexitFunction(struct AtExitCallback &cb) {
 }
 
 bool NanoappLoader::callInitArray() {
+  // Wipe caches before calling init array to ensure initializers are not in
+  // the data cache.
+  mMapping.wipeCache();
+
   bool success = true;
   // Sets global variable used by atexit in case it's invoked as part of
   // initializing static data.
@@ -693,7 +724,10 @@ NanoappLoader::ElfSym *NanoappLoader::getDynamicSymbol(
 }
 
 const char *NanoappLoader::getDataName(const ElfSym *symbol) {
-  return symbol == nullptr ? nullptr : &mDynamicStringTablePtr[symbol->st_name];
+  if (mDynamicStringTablePtr == nullptr || symbol == nullptr) {
+    return nullptr;
+  }
+  return &mDynamicStringTablePtr[symbol->st_name];
 }
 
 void *NanoappLoader::getSymbolTarget(const ElfSym *symbol) {

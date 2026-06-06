@@ -26,141 +26,20 @@
 
 namespace chre::message {
 
-MessageRouter::MessageHub::MessageHub()
-    : mRouter(nullptr), mHubId(MESSAGE_HUB_ID_INVALID) {}
-
-MessageRouter::MessageHub::MessageHub(MessageRouter &router, MessageHubId id)
-    : mRouter(&router), mHubId(id) {}
-
-MessageRouter::MessageHub::MessageHub(MessageHub &&other)
-    : mRouter(other.mRouter), mHubId(other.mHubId) {
-  other.mRouter = nullptr;
-  other.mHubId = MESSAGE_HUB_ID_INVALID;
-}
-
-MessageRouter::MessageHub &MessageRouter::MessageHub::operator=(
-    MessageHub &&other) {
-  unregister();
-  mRouter = other.mRouter;
-  mHubId = other.mHubId;
-  other.mRouter = nullptr;
-  other.mHubId = MESSAGE_HUB_ID_INVALID;
-  return *this;
-}
-
-MessageRouter::MessageHub::~MessageHub() {
-  unregister();
-}
-
-void MessageRouter::MessageHub::onSessionOpenComplete(SessionId sessionId) {
-  if (mRouter != nullptr) {
-    mRouter->onSessionOpenComplete(mHubId, sessionId);
-  }
-}
-
-SessionId MessageRouter::MessageHub::openSession(EndpointId fromEndpointId,
-                                                 MessageHubId toMessageHubId,
-                                                 EndpointId toEndpointId,
-                                                 const char *serviceDescriptor,
-                                                 SessionId sessionId) {
-  return mRouter == nullptr
-             ? SESSION_ID_INVALID
-             : mRouter->openSession(mHubId, fromEndpointId, toMessageHubId,
-                                    toEndpointId, serviceDescriptor, sessionId);
-}
-
-bool MessageRouter::MessageHub::closeSession(SessionId sessionId,
-                                             Reason reason) {
-  return mRouter != nullptr && mRouter->closeSession(mHubId, sessionId, reason);
-}
-
-std::optional<Session> MessageRouter::MessageHub::getSessionWithId(
-    SessionId sessionId) {
-  return mRouter == nullptr ? std::nullopt
-                            : mRouter->getSessionWithId(mHubId, sessionId);
-}
-
-bool MessageRouter::MessageHub::sendMessage(pw::UniquePtr<std::byte[]> &&data,
-                                            uint32_t messageType,
-                                            uint32_t messagePermissions,
-                                            SessionId sessionId,
-                                            EndpointId fromEndpointId) {
-  return mRouter != nullptr &&
-         mRouter->sendMessage(std::move(data), messageType, messagePermissions,
-                              sessionId, fromEndpointId, mHubId);
-}
-
-bool MessageRouter::MessageHub::registerEndpoint(EndpointId endpointId) {
-  return mRouter != nullptr && mRouter->registerEndpoint(mHubId, endpointId);
-}
-
-bool MessageRouter::MessageHub::unregisterEndpoint(EndpointId endpointId) {
-  return mRouter != nullptr && mRouter->unregisterEndpoint(mHubId, endpointId);
-}
-
-MessageHubId MessageRouter::MessageHub::getId() {
-  return mHubId;
-}
-
-bool MessageRouter::MessageHub::isRegistered() {
-  return mRouter != nullptr;
-}
-
-void MessageRouter::MessageHub::unregister() {
-  if (mRouter != nullptr) {
-    mRouter->unregisterMessageHub(mHubId);
-  }
-  mRouter = nullptr;
+std::optional<typename MessageRouter::MessageHub>
+MessageRouter::registerMessageHub(
+    const MessageHubInfo &info,
+    pw::IntrusivePtr<MessageRouter::MessageHubCallback> callback) {
+  return registerMessageHub(info, callback, /* version= */ 1);
 }
 
 std::optional<typename MessageRouter::MessageHub>
-MessageRouter::registerMessageHub(
-    const char *name, MessageHubId id,
-    pw::IntrusivePtr<MessageRouter::MessageHubCallback> callback) {
-  DynamicVector<MessageHubRecord> hubsToNotify;
-  std::optional<MessageHub> newHub;
-  MessageHubInfo newHubInfo;
-  {
-    LockGuard<Mutex> lock(mMutex);
-    if (mMessageHubs.full()) {
-      LOGE(
-          "Message hub '%s' not registered: maximum number of message hubs "
-          "reached",
-          name);
-      return std::nullopt;
-    }
-
-    for (MessageHubRecord &messageHub : mMessageHubs) {
-      if (std::strcmp(messageHub.info.name, name) == 0 ||
-          messageHub.info.id == id) {
-        LOGE(
-            "Message hub '%s' not registered: hub with same name or ID already "
-            "exists",
-            name);
-        return std::nullopt;
-      }
-    }
-
-    if (auto hubRecords = getMessageHubRecordsLocked(); hubRecords) {
-      hubsToNotify = std::move(*hubRecords);
-    } else {
-      return std::nullopt;
-    }
-
-    MessageHubRecord messageHubRecord = {
-        .info = {.id = id, .name = name},
-        .callback = std::move(callback),
-    };
-    newHubInfo = messageHubRecord.info;
-    mMessageHubs.push_back(std::move(messageHubRecord));
-    newHub = MessageHub(*this, id);
-  }
-
-  // NOTE: newHubInfo is guaranteed to be valid while we have newHub.
-  for (const auto &hubRecord : hubsToNotify) {
-    hubRecord.callback->onHubRegistered(newHubInfo);
-  }
-  return newHub;
+MessageRouter::registerMessageHubV2(
+    const MessageHubInfo &info,
+    pw::IntrusivePtr<MessageRouter::MessageHubCallbackV2> callback) {
+  return registerMessageHub(info,
+                            pw::IntrusivePtr<MessageHubCallback>(callback),
+                            /* version= */ 2);
 }
 
 bool MessageRouter::forEachEndpointOfHub(
@@ -271,6 +150,72 @@ bool MessageRouter::doesEndpointHaveService(MessageHubId messageHubId,
   return callback->doesEndpointHaveService(endpointId, serviceDescriptor);
 }
 
+MessageHubId MessageRouter::findDefaultMessageHubId(EndpointId endpointId) {
+  struct SearchContext {
+    MessageHubId toMessageHubId = MESSAGE_HUB_ID_INVALID;
+    EndpointId toEndpointId;
+  };
+  SearchContext context = {
+      .toEndpointId = endpointId,
+  };
+
+  forEachEndpoint([&context](const MessageHubInfo &hubInfo,
+                             const EndpointInfo &endpointInfo) {
+    if (context.toMessageHubId == MESSAGE_HUB_ID_INVALID &&
+        endpointInfo.id == context.toEndpointId) {
+      context.toMessageHubId = hubInfo.id;
+    }
+  });
+  return context.toMessageHubId;
+}
+
+std::optional<Endpoint> MessageRouter::searchForEndpoint(
+    MessageHubId messageHubId, EndpointId endpointId,
+    const char *serviceDescriptor) {
+  if (endpointId == ENDPOINT_ID_INVALID) {
+    if (serviceDescriptor == nullptr) {
+      LOGD(
+          "Failed to search for an endpoint: no endpoint ID or service "
+          "descriptor");
+      return std::nullopt;
+    }
+    return getEndpointForService(messageHubId, serviceDescriptor);
+  }
+
+  if (serviceDescriptor != nullptr) {
+    if (messageHubId == MESSAGE_HUB_ID_INVALID) {
+      LOGD(
+          "Failed to search for an endpoint: no message hub ID provided with "
+          "endpoint and service descriptor");
+      return std::nullopt;
+    }
+
+    if (!doesEndpointHaveService(messageHubId, endpointId, serviceDescriptor)) {
+      LOGD("Failed to search for an endpoint: endpoint 0x%" PRIx64
+           " on hub 0x%" PRIx64 " does not have service %s",
+           messageHubId, endpointId, serviceDescriptor);
+      return std::nullopt;
+    }
+    return Endpoint(messageHubId, endpointId);
+  }
+
+  if (messageHubId == MESSAGE_HUB_ID_INVALID) {
+    messageHubId = findDefaultMessageHubId(endpointId);
+    if (messageHubId == MESSAGE_HUB_ID_INVALID) {
+      LOGD(
+          "Failed to search for an endpoint: no default message hub ID "
+          "found");
+      return std::nullopt;
+    }
+  } else if (!getEndpointInfo(messageHubId, endpointId).has_value()) {
+    LOGD("Failed to search for an endpoint: endpoint 0x%" PRIx64
+         " on hub 0x%" PRIx64 " does not exist",
+         messageHubId, endpointId);
+    return std::nullopt;
+  }
+  return Endpoint(messageHubId, endpointId);
+}
+
 bool MessageRouter::forEachService(
     const pw::Function<bool(const MessageHubInfo &, const EndpointInfo &,
                             const ServiceInfo &)> &function) {
@@ -312,6 +257,56 @@ bool MessageRouter::forEachMessageHub(
     function(messageHubRecord.info);
   }
   return true;
+}
+
+std::optional<MessageRouter::MessageHub> MessageRouter::registerMessageHub(
+    const MessageHubInfo &info, pw::IntrusivePtr<MessageHubCallback> callback,
+    uint8_t version) {
+  DynamicVector<MessageHubRecord> hubsToNotify;
+  std::optional<MessageHub> newHub;
+  MessageHubInfo newHubInfo;
+  {
+    LockGuard<Mutex> lock(mMutex);
+    if (mMessageHubs.full()) {
+      LOGE(
+          "Message hub '%s' not registered: maximum number of message hubs "
+          "reached",
+          info.name);
+      return std::nullopt;
+    }
+
+    for (MessageHubRecord &messageHub : mMessageHubs) {
+      if (std::strcmp(messageHub.info.name, info.name) == 0 ||
+          messageHub.info.id == info.id) {
+        LOGE("Message hub '%s' with ID 0x%" PRIx64
+             " not registered: hub with same name or ID already "
+             "exists",
+             info.name, info.id);
+        return std::nullopt;
+      }
+    }
+
+    if (auto hubRecords = getMessageHubRecordsLocked(); hubRecords) {
+      hubsToNotify = std::move(*hubRecords);
+    } else {
+      return std::nullopt;
+    }
+
+    MessageHubRecord messageHubRecord = {
+        .info = info,
+        .callback = std::move(callback),
+        .version = version,
+    };
+    newHubInfo = messageHubRecord.info;
+    mMessageHubs.push_back(std::move(messageHubRecord));
+    newHub = MessageHub(*this, info.id);
+  }
+
+  // NOTE: newHubInfo is guaranteed to be valid while we have newHub.
+  for (const auto &hubRecord : hubsToNotify) {
+    hubRecord.callback->onHubRegistered(newHubInfo);
+  }
+  return newHub;
 }
 
 bool MessageRouter::unregisterMessageHub(MessageHubId fromMessageHubId) {
@@ -546,42 +541,15 @@ bool MessageRouter::sendMessage(pw::UniquePtr<std::byte[]> &&data,
   {
     LockGuard<Mutex> lock(mMutex);
 
-    std::optional<size_t> index =
-        findSessionIndexLocked(fromMessageHubId, sessionId);
-    if (!index.has_value()) {
-      LOGE("Failed to send message: session with ID %" PRIu16 " not found",
-           sessionId);
+    auto result = verifyMessageSessionLocked(
+        sessionId, fromMessageHubId, fromEndpointId, MESSAGE_HUB_ID_ANY,
+        ENDPOINT_ID_ANY, "Failed to send message");
+    if (!result) {
       return false;
     }
+    session = result->first;
+    sentBySessionInitiator = result->second;
 
-    session = mSessions[*index];
-    if (!session.isActive) {
-      LOGE("Failed to send message: session with ID %" PRIu16 " is inactive",
-           sessionId);
-      return false;
-    }
-
-    Endpoint sender(fromMessageHubId, fromEndpointId);
-    if (fromEndpointId == ENDPOINT_ID_ANY) {
-      if (session.initiator.messageHubId == session.peer.messageHubId) {
-        LOGE("Unable to infer sender endpoint ID: session with ID %" PRIu16
-             " is between endpoints on the same message hub with ID 0x%" PRIx64,
-             sessionId, fromMessageHubId);
-        return false;
-      }
-      sender.endpointId = session.initiator.messageHubId == fromMessageHubId
-                              ? session.initiator.endpointId
-                              : session.peer.endpointId;
-    }
-
-    if (sender != session.initiator && sender != session.peer) {
-      LOGE("Failed to send message: session with ID %" PRIu16
-           " does not contain endpoint with hub ID 0x%" PRIx64
-           " and endpoint ID 0x%" PRIx64,
-           sessionId, fromMessageHubId, fromEndpointId);
-      return false;
-    }
-    sentBySessionInitiator = sender == session.initiator;
     receiverCallback = getCallbackFromMessageHubIdLocked(
         sentBySessionInitiator ? session.peer.messageHubId
                                : session.initiator.messageHubId);
@@ -696,19 +664,6 @@ std::optional<size_t> MessageRouter::findSessionIndexLocked(
   return std::nullopt;
 }
 
-pw::IntrusivePtr<MessageRouter::MessageHubCallback>
-MessageRouter::getCallbackFromMessageHubId(MessageHubId messageHubId) {
-  LockGuard<Mutex> lock(mMutex);
-  return getCallbackFromMessageHubIdLocked(messageHubId);
-}
-
-pw::IntrusivePtr<MessageRouter::MessageHubCallback>
-MessageRouter::getCallbackFromMessageHubIdLocked(MessageHubId messageHubId) {
-  const MessageHubRecord *messageHubRecord =
-      getMessageHubRecordLocked(messageHubId);
-  return messageHubRecord == nullptr ? nullptr : messageHubRecord->callback;
-}
-
 bool MessageRouter::checkIfEndpointExists(
     const pw::IntrusivePtr<MessageRouter::MessageHubCallback> &callback,
     EndpointId endpointId) {
@@ -755,6 +710,171 @@ SessionId MessageRouter::getNextSessionIdLocked() {
   } while (foundSessionIdConflict && iterations < kMaxIterations);
 
   return foundSessionIdConflict ? SESSION_ID_INVALID : mNextSessionId++;
+}
+
+bool MessageRouter::registerDataFlowSink(
+    DataFlowSinkRegistration &&registration) {
+  pw::IntrusivePtr<MessageHubCallbackV2> callback = nullptr;
+  {
+    LockGuard<Mutex> lock(mMutex);
+
+    if (registration.sessionMessage &&
+        !verifyMessageSessionLocked(registration.sessionMessage->sessionId,
+                                    registration.sourceId.messageHubId,
+                                    registration.sourceId.endpointId,
+                                    registration.sinkId.messageHubId,
+                                    registration.sinkId.endpointId,
+                                    "Failed to register data flow sink")) {
+      return false;
+    }
+
+    callback = getCallbackFromMessageHubIdLocked<MessageHubCallbackV2>(
+        registration.sinkId.messageHubId, /* minVersion= */ 2);
+  }
+
+  if (callback != nullptr) {
+    callback->onRegisterDataFlowSink(std::move(registration));
+    return true;
+  }
+
+  LOGE("Failed to register data flow sink: sink hub 0x%" PRIx64
+       " not found or not V2",
+       registration.sinkId.messageHubId);
+  return false;
+}
+
+void MessageRouter::reportDataFlowSinkUnregistered(
+    const DataFlowSinkUnregistration &unregistration) {
+  pw::IntrusivePtr<MessageHubCallbackV2> callback = nullptr;
+  {
+    LockGuard<Mutex> lock(mMutex);
+    callback = getCallbackFromMessageHubIdLocked<MessageHubCallbackV2>(
+        unregistration.dataFlowId.hubId, /* minVersion= */ 2);
+  }
+
+  if (callback != nullptr) {
+    callback->onDataFlowSinkUnregistered(unregistration);
+  }
+}
+
+void MessageRouter::reportDataFlowStopped(const DataFlowStopped &stopped) {
+  if (!stopped.destinationEndpoints.has_value()) {
+    return;
+  }
+  DynamicVector<HubCallbackRecipients> hubs =
+      getHubCallbackRecipientList(stopped.destinationEndpoints.value());
+  for (auto &hub : hubs) {
+    DataFlowStopped hubStopped = stopped;
+    hubStopped.destinationEndpoints =
+        pw::span<Endpoint>(hub.endpoints.data(), hub.endpoints.size());
+    hub.callback->onDataFlowStopped(hubStopped);
+  }
+}
+
+void MessageRouter::reportDataFlowAlert(const DataFlowAlert &alert) {
+  DynamicVector<HubCallbackRecipients> hubs =
+      getHubCallbackRecipientList(alert.receiverEndpoints);
+  for (auto &hub : hubs) {
+    DataFlowAlert hubAlert = alert;
+    hubAlert.receiverEndpoints =
+        pw::span<Endpoint>(hub.endpoints.data(), hub.endpoints.size());
+    hub.callback->onDataFlowAlert(hubAlert);
+  }
+}
+
+std::optional<std::pair<Session, bool>>
+MessageRouter::verifyMessageSessionLocked(SessionId sessionId,
+                                          MessageHubId fromMessageHubId,
+                                          EndpointId fromEndpointId,
+                                          MessageHubId toHubId,
+                                          EndpointId toEndpointId,
+                                          const char *errorTag) {
+  std::optional<size_t> index =
+      findSessionIndexLocked(fromMessageHubId, sessionId);
+  if (!index.has_value()) {
+    LOGE("%s: session with ID %" PRIu16 " not found", errorTag, sessionId);
+    return {};
+  }
+
+  Session session = mSessions[*index];
+  if (!session.isActive) {
+    LOGE("%s: session with ID %" PRIu16 " is inactive", errorTag, sessionId);
+    return {};
+  }
+
+  Endpoint sender(fromMessageHubId, fromEndpointId);
+  if (fromEndpointId == ENDPOINT_ID_ANY) {
+    if (session.initiator.messageHubId == session.peer.messageHubId) {
+      LOGE("%s: session with ID %" PRIu16
+           " is between endpoints on the same message hub with ID 0x%" PRIx64
+           " (unable to infer sender endpoint ID)",
+           errorTag, sessionId, fromMessageHubId);
+      return {};
+    }
+    sender.endpointId = session.initiator.messageHubId == fromMessageHubId
+                            ? session.initiator.endpointId
+                            : session.peer.endpointId;
+  }
+
+  if (sender != session.initiator && sender != session.peer) {
+    LOGE("%s: session with ID %" PRIu16
+         " does not contain endpoint with hub ID 0x%" PRIx64
+         " and endpoint ID 0x%" PRIx64,
+         errorTag, sessionId, fromMessageHubId, fromEndpointId);
+    return {};
+  }
+  bool sentBySessionInitiator = sender == session.initiator;
+
+  Endpoint expectedRecipient =
+      sentBySessionInitiator ? session.peer : session.initiator;
+  if ((toEndpointId != ENDPOINT_ID_ANY &&
+       toEndpointId != expectedRecipient.endpointId) ||
+      (toHubId != MESSAGE_HUB_ID_ANY &&
+       toHubId != expectedRecipient.messageHubId)) {
+    LOGE(
+        "%s: recipient mismatch for data flow sink registration over session "
+        "with ID %" PRIu16,
+        errorTag, sessionId);
+    return {};
+  }
+
+  return std::make_pair(session, sentBySessionInitiator);
+}
+
+DynamicVector<MessageRouter::HubCallbackRecipients>
+MessageRouter::getHubCallbackRecipientList(pw::span<const Endpoint> endpoints) {
+  DynamicVector<HubCallbackRecipients> hubs;
+  LockGuard<Mutex> lock(mMutex);
+  for (const Endpoint &endpoint : endpoints) {
+    HubCallbackRecipients *hub = nullptr;
+    for (auto &h : hubs) {
+      if (h.hubId == endpoint.messageHubId) {
+        hub = &h;
+        break;
+      }
+    }
+
+    if (hub == nullptr) {
+      auto callback = getCallbackFromMessageHubIdLocked<MessageHubCallbackV2>(
+          endpoint.messageHubId, /* minVersion= */ 2);
+      if (callback == nullptr) {
+        continue;
+      }
+      HubCallbackRecipients newHub;
+      newHub.hubId = endpoint.messageHubId;
+      newHub.callback = std::move(callback);
+      if (!hubs.push_back(std::move(newHub))) {
+        LOG_OOM();
+        return {};
+      }
+      hub = &hubs.back();
+    }
+    if (!hub->endpoints.push_back(endpoint)) {
+      LOG_OOM();
+      return {};
+    }
+  }
+  return hubs;
 }
 
 }  // namespace chre::message

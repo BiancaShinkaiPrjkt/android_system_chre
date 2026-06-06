@@ -18,6 +18,7 @@
 #include "chre/core/event_loop_manager.h"
 #include "chre/platform/power_control_manager.h"
 #include "chre/platform/shared/log_buffer_manager.h"
+#include "chre/variant/config.h"
 
 extern "C" {
 #include "sensorhub/comm/host_suspend.h"
@@ -26,8 +27,7 @@ extern "C" {
 namespace chre {
 
 void PowerControlManagerBase::onHostWakeSuspendEvent(bool awake) {
-  if (mHostIsAwake != awake) {
-    mHostIsAwake = awake;
+  if (mHostIsAwake.exchange(awake) != awake) {
     if (!awake) {
       EventLoopManagerSingleton::get()
           ->getHostCommsManager()
@@ -38,15 +38,17 @@ void PowerControlManagerBase::onHostWakeSuspendEvent(bool awake) {
       LogBufferManagerSingleton::get()->flushLogs();
     }
 #endif
-    EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+    EventLoopManagerSingleton::get()->postEventOrDie(
         awake ? CHRE_EVENT_HOST_AWAKE : CHRE_EVENT_HOST_ASLEEP,
         /* eventData= */ nullptr, /* freeCallback= */ nullptr);
   }
 }
 
+#if !(CHRE_PLATFORM_EVENT_LOOP_ENABLED)
 void PowerControlManager::preEventLoopProcess(size_t /* numPendingEvents */) {}
 
 void PowerControlManager::postEventLoopProcess(size_t /* numPendingEvents */) {}
+#endif  // CHRE_PLATFORM_EVENT_LOOP_ENABLED
 
 bool PowerControlManager::hostIsAwake() {
   return !host_suspended();

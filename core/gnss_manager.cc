@@ -308,8 +308,8 @@ void GnssSession::handleReportEvent(void *event) {
              .getSettingEnabled(Setting::LOCATION)) {
       freeReportEventCallback(reportEventType, data);
     } else {
-      EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
-          reportEventType, data, freeReportEventCallback);
+      EventLoopManagerSingleton::get()->postEventOrDie(reportEventType, data,
+                                                       freeReportEventCallback);
     }
   };
 
@@ -530,9 +530,10 @@ bool GnssSession::stateTransitionIsRequired(bool requestedState,
 bool GnssSession::updateRequests(bool enable, Milliseconds minInterval,
                                  uint16_t instanceId) {
   bool success = true;
-  Nanoapp *nanoapp =
-      EventLoopManagerSingleton::get()->getEventLoop().findNanoappByInstanceId(
-          instanceId);
+  EventLoop *eventLoop =
+      EventLoopManagerSingleton::get()->getEventLoopByInstanceId(instanceId);
+  CHRE_ASSERT(eventLoop != nullptr);
+  Nanoapp *nanoapp = eventLoop->findNanoappByInstanceId(instanceId);
   if (nanoapp == nullptr) {
     LOGW("Failed to update GNSS session request list for non-existent nanoapp");
   } else {
@@ -597,7 +598,7 @@ bool GnssSession::postAsyncResultEvent(uint16_t instanceId, bool success,
         LOGE("Undefined error in gnssAsyncResult: %" PRIu8, errorCode);
       }
 
-      EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(
+      EventLoopManagerSingleton::get()->postEventOrDie(
           CHRE_EVENT_GNSS_ASYNC_RESULT, event, freeEventDataCallback,
           instanceId);
       eventPosted = true;

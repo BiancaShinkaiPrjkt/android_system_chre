@@ -98,8 +98,8 @@ struct ChppWifiClientState {
 // Note: This global definition of gWifiClientContext supports only one
 // instance of the CHPP WiFi client at a time.
 struct ChppWifiClientState gWifiClientContext;
-static const struct chrePalSystemApi *gSystemApi;
-static const struct chrePalWifiCallbacks *gCallbacks;
+static const struct chrePalSystemApi *gSystemApi = NULL;
+static const struct chrePalWifiCallbacks *gCallbacks = NULL;
 
 /**
  * Configuration parameters for this client
@@ -141,7 +141,9 @@ static const struct ChppClient kWifiClientConfig = {
 };
 
 static const struct chrePalWifiCallbacks *getPalCallbacks(void) {
-  gSystemApi->forceDramAccess();
+  if (gSystemApi != NULL) {
+    gSystemApi->forceDramAccess();
+  }
   return gCallbacks;
 }
 
@@ -174,6 +176,16 @@ static void chppWifiRequestScanResult(struct ChppWifiClientState *clientContext,
 static void chppWifiRequestRangingResult(
     struct ChppWifiClientState *clientContext, uint8_t *buf, size_t len);
 static void chppWifiRequestNanSubscribeResult(uint8_t *buf, size_t len);
+
+static bool chppWifiClientNanSubscribe(
+    const struct chreWifiNanSubscribeConfig *config);
+static bool chppWifiClientNanSubscribeCancel(uint32_t subscriptionId);
+static void chppWifiClientNanReleaseDiscoveryEvent(
+    struct chreWifiNanDiscoveryEvent *event);
+static bool chppWifiClientNanRequestNanRanging(
+    const struct chreWifiNanRangingParams *params);
+static bool chppWifiGetNanCapabilites(
+    struct chreWifiNanCapabilities *capabilities);
 
 static void chppWifiScanEventNotification(
     struct ChppWifiClientState *clientContext, uint8_t *buf, size_t len);
@@ -212,6 +224,11 @@ static enum ChppAppErrorCode chppDispatchWifiResponse(void *clientContext,
   struct ChppWifiClientState *wifiClientContext =
       (struct ChppWifiClientState *)clientContext;
   enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
+
+  if (gCallbacks == NULL) {
+    CHPP_LOGW("PAL callbacks not yet initialized");
+    return CHPP_APP_ERROR_NOT_READY;
+  }
 
   if (rxHeader->command > CHPP_WIFI_CLIENT_REQUEST_MAX) {
     error = CHPP_APP_ERROR_INVALID_COMMAND;
@@ -502,12 +519,12 @@ static void chppWifiGetCapabilitiesResult(
     CHPP_LOGD("chppWifiGetCapabilitiesResult received capabilities=0x%" PRIx32,
               result->capabilities);
 
-    CHPP_ASSERT((result->capabilities & CHPP_WIFI_DEFAULT_CAPABILITIES) ==
-                CHPP_WIFI_DEFAULT_CAPABILITIES);
     if (result->capabilities != CHPP_WIFI_DEFAULT_CAPABILITIES) {
       CHPP_LOGE("WiFi capabilities 0x%" PRIx32 " != 0x%" PRIx32,
                 result->capabilities, CHPP_WIFI_DEFAULT_CAPABILITIES);
     }
+    CHPP_ASSERT((result->capabilities & CHPP_WIFI_DEFAULT_CAPABILITIES) ==
+                CHPP_WIFI_DEFAULT_CAPABILITIES);
 
     clientContext->capabilitiesValid = true;
     clientContext->capabilities = result->capabilities;
@@ -531,7 +548,13 @@ static void chppWifiConfigureScanMonitorResult(
     // Short response length indicates an error
     uint8_t error = chppAppShortResponseErrorHandler(buf, len, "ScanMonitor");
     if (!gWifiClientContext.scanMonitorSilenceCallback) {
-      getPalCallbacks()->scanMonitorStatusChangeCallback(false, error);
+      const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+      if (callbacks == NULL) {
+        CHPP_LOGE(
+            "PAL callbacks not initialized for scan monitor status change");
+      } else {
+        callbacks->scanMonitorStatusChangeCallback(false, error);
+      }
     }
   } else {
     struct ChppWifiConfigureScanMonitorAsyncResponseParameters *result =
@@ -548,8 +571,14 @@ static void chppWifiConfigureScanMonitorResult(
       // calls to scanMonitorStatusChangeCallback must not be made, and it
       // should only be invoked as the direct result of an earlier call to
       // configureScanMonitor.
-      getPalCallbacks()->scanMonitorStatusChangeCallback(result->enabled,
-                                                         result->errorCode);
+      const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+      if (callbacks == NULL) {
+        CHPP_LOGE(
+            "PAL callbacks not initialized for scan monitor status change");
+      } else {
+        callbacks->scanMonitorStatusChangeCallback(result->enabled,
+                                                   result->errorCode);
+      }
     }  // Else, the WiFi subsystem has been reset and we are required to
        // silently reenable the scan monitor.
 
@@ -572,8 +601,13 @@ static void chppWifiRequestScanResult(struct ChppWifiClientState *clientContext,
 
   if (len < sizeof(struct ChppWifiRequestScanResponse)) {
     // Short response length indicates an error
-    getPalCallbacks()->scanResponseCallback(
-        false, chppAppShortResponseErrorHandler(buf, len, "ScanRequest"));
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for scan response");
+    } else {
+      callbacks->scanResponseCallback(
+          false, chppAppShortResponseErrorHandler(buf, len, "ScanRequest"));
+    }
 
   } else {
     struct ChppWifiRequestScanResponseParameters *result =
@@ -589,7 +623,12 @@ static void chppWifiRequestScanResult(struct ChppWifiClientState *clientContext,
         clientContext->scanTimeoutPending = true;
       }
     }
-    getPalCallbacks()->scanResponseCallback(result->pending, result->errorCode);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for scan response");
+    } else {
+      callbacks->scanResponseCallback(result->pending, result->errorCode);
+    }
   }
 }
 
@@ -610,8 +649,13 @@ static void chppWifiRequestRangingResult(
   struct ChppAppHeader *rxHeader = (struct ChppAppHeader *)buf;
 
   if (rxHeader->error != CHPP_APP_ERROR_NONE) {
-    getPalCallbacks()->rangingEventCallback(
-        chppAppErrorToChreError(rxHeader->error), NULL);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for ranging event");
+    } else {
+      callbacks->rangingEventCallback(chppAppErrorToChreError(rxHeader->error),
+                                      NULL);
+    }
 
   } else {
     CHPP_LOGD("Ranging request accepted at service");
@@ -632,8 +676,13 @@ static void chppWifiRequestNanSubscribeResult(uint8_t *buf, size_t len) {
   struct ChppAppHeader *rxHeader = (struct ChppAppHeader *)buf;
 
   if (rxHeader->error != CHPP_APP_ERROR_NONE) {
-    getPalCallbacks()->nanServiceIdentifierCallback(
-        chppAppErrorToChreError(rxHeader->error), 0 /* subscriptionId */);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for NAN service identifier");
+    } else {
+      callbacks->nanServiceIdentifierCallback(
+          chppAppErrorToChreError(rxHeader->error), 0 /* subscriptionId */);
+    }
 
   } else {
     CHPP_LOGD("NAN sub accepted at service");
@@ -654,8 +703,13 @@ static void chppWifiNanSubscriptionCanceledResult(uint8_t *buf, size_t len) {
   struct ChppAppHeader *rxHeader = (struct ChppAppHeader *)buf;
 
   if (rxHeader->error != CHPP_APP_ERROR_NONE) {
-    getPalCallbacks()->nanSubscriptionCanceledCallback(
-        chppAppErrorToChreError(rxHeader->error), 0 /* subscriptionId */);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for NAN subscription canceled");
+    } else {
+      callbacks->nanSubscriptionCanceledCallback(
+          chppAppErrorToChreError(rxHeader->error), 0 /* subscriptionId */);
+    }
 
   } else {
     CHPP_LOGD("NAN sub cancel accepted at service");
@@ -709,7 +763,27 @@ static void chppWifiScanEventNotification(
       clientContext->scanTimeoutPending = false;
     }
 
-    getPalCallbacks()->scanEventCallback(chre);
+    if (!(clientContext->capabilities & CHRE_WIFI_CAPABILITIES_VENUE_INFO)) {
+      for (size_t i = 0; i < chre->resultCount; i++) {
+        if (chre->results[i].venueInfo != 0) {
+// Remove const qualification to allow for venueInfo to be set to 0.
+// This is safe because the buffer was not const as it was provided to
+// this function, and it has yet to be distributed to clients.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-qual"
+          ((struct chreWifiScanResult *)chre->results)[i].venueInfo = 0;
+#pragma GCC diagnostic pop
+        }
+      }
+    }
+
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for scan event");
+      chppWifiClientReleaseScanEvent(chre);  // Release memory to prevent leak
+    } else {
+      callbacks->scanEventCallback(chre);
+    }
   }
 }
 
@@ -732,32 +806,6 @@ static void chppWifiRangingEventNotification(
   buf += sizeof(struct ChppAppHeader);
   len -= sizeof(struct ChppAppHeader);
 
-  // Timestamp correction prior to conversion to avoid const casting issues.
-#ifdef CHPP_CLIENT_ENABLED_TIMESYNC
-  struct ChppWifiRangingEvent *event = (struct ChppWifiRangingEvent *)buf;
-
-  for (size_t i = 0; i < event->resultCount; i++) {
-    struct ChppWifiRangingResult *results =
-        (struct ChppWifiRangingResult *)&buf[event->results.offset];
-
-    uint64_t correctedTime =
-        results[i].timestamp -
-        (uint64_t)chppTimesyncGetOffset(gWifiClientContext.client.appContext,
-                                        CHPP_WIFI_MAX_TIMESYNC_AGE_NS);
-    uint64_t currentTime = chppGetCurrentTimeNs();
-    if (correctedTime > currentTime) {
-      CHPP_LOGW("WiFi ranging time overcorrected %" PRIu64 " current %" PRIu64,
-                correctedTime / CHPP_NSEC_PER_MSEC,
-                currentTime / CHPP_NSEC_PER_MSEC);
-      correctedTime = currentTime;
-    }
-    CHPP_LOGD("WiFi ranging result time corrected from %" PRIu64 "to %" PRIu64,
-              results[i].timestamp / CHPP_NSEC_PER_MSEC,
-              correctedTime / CHPP_NSEC_PER_MSEC);
-    results[i].timestamp = correctedTime;
-  }
-#endif
-
   struct chreWifiRangingEvent *chre =
       chppWifiRangingEventToChre((struct ChppWifiRangingEvent *)buf, len);
 
@@ -765,9 +813,41 @@ static void chppWifiRangingEventNotification(
   if (chre == NULL) {
     error = CHRE_ERROR;
     CHPP_LOGE("Ranging event conversion failed len=%" PRIuSIZE, len);
+  } else {
+#ifdef CHPP_CLIENT_ENABLED_TIMESYNC
+    int64_t offset = chppTimesyncGetOffset(gWifiClientContext.client.appContext,
+                                           CHPP_WIFI_MAX_TIMESYNC_AGE_NS);
+    uint64_t now = chppGetCurrentTimeNs();
+    for (size_t i = 0; i < chre->resultCount; i++) {
+      // chre->results was bounds-validated and freshly allocated by
+      // chppWifiRangingEventToChre(); cast away const as in scan path.
+      struct chreWifiRangingResult *r =
+          CHPP_CONST_CAST_POINTER(&chre->results[i]);
+      uint64_t corrected = r->timestamp - (uint64_t)offset;
+      if (corrected > now) {
+        CHPP_LOGW("WiFi ranging time overcorrected %" PRIu64
+                  " current %" PRIu64,
+                  corrected / CHPP_NSEC_PER_MSEC, now / CHPP_NSEC_PER_MSEC);
+        corrected = now;
+      }
+      CHPP_LOGD(
+          "WiFi ranging result time corrected from %" PRIu64 "to %" PRIu64,
+          r->timestamp / CHPP_NSEC_PER_MSEC, corrected / CHPP_NSEC_PER_MSEC);
+      r->timestamp = corrected;
+    }
+#endif
   }
 
-  getPalCallbacks()->rangingEventCallback(error, chre);
+  const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+  if (callbacks == NULL) {
+    CHPP_LOGE("PAL callbacks not initialized for ranging event");
+    if (chre != NULL) {  // Only release if it was successfully allocated
+      chppWifiClientReleaseRangingEvent(
+          chre);  // Release memory to prevent leak
+    }
+  } else {
+    callbacks->rangingEventCallback(error, chre);
+  }
 }
 
 /**
@@ -792,7 +872,13 @@ static void chppWifiDiscoveryEventNotification(uint8_t *buf, size_t len) {
   if (event == NULL) {
     CHPP_LOGE("Discovery event CHPP -> CHRE conversion failed");
   } else {
-    getPalCallbacks()->nanServiceDiscoveryCallback(event);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for NAN service discovery");
+      chppWifiClientNanReleaseDiscoveryEvent(event);  // Release memory
+    } else {
+      callbacks->nanServiceDiscoveryCallback(event);
+    }
   }
 }
 
@@ -816,7 +902,13 @@ static void chppWifiNanServiceLostEventNotification(uint8_t *buf, size_t len) {
   if (event == NULL) {
     CHPP_LOGE("Session lost event CHPP -> CHRE conversion failed");
   } else {
-    getPalCallbacks()->nanServiceLostCallback(event->id, event->peerId);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for NAN service lost");
+      CHPP_FREE_AND_NULLIFY(event);  // Release memory
+    } else {
+      callbacks->nanServiceLostCallback(event->id, event->peerId);
+    }
   }
 }
 
@@ -841,7 +933,13 @@ static void chppWifiNanServiceTerminatedEventNotification(uint8_t *buf,
   if (event == NULL) {
     CHPP_LOGE("Session terminated event CHPP -> CHRE conversion failed");
   } else {
-    getPalCallbacks()->nanServiceTerminatedCallback(event->reason, event->id);
+    const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+    if (callbacks == NULL) {
+      CHPP_LOGE("PAL callbacks not initialized for NAN service terminated");
+      CHPP_FREE_AND_NULLIFY(event);  // Release memory
+    } else {
+      callbacks->nanServiceTerminatedCallback(event->reason, event->id);
+    }
   }
 }
 
@@ -865,7 +963,14 @@ static void chppWifiRequestNanSubscribeNotification(uint8_t *buf, size_t len) {
     errorCode = id->errorCode;
     subscriptionId = id->subscriptionId;
   }
-  getPalCallbacks()->nanServiceIdentifierCallback(errorCode, subscriptionId);
+  const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+  if (callbacks == NULL) {
+    CHPP_LOGE(
+        "PAL callbacks not initialized for NAN service identifier "
+        "notification");
+  } else {
+    callbacks->nanServiceIdentifierCallback(errorCode, subscriptionId);
+  }
 }
 
 /**
@@ -888,7 +993,14 @@ static void chppWifiNanSubscriptionCanceledNotification(uint8_t *buf,
     errorCode = chppNotif->errorCode;
     subscriptionId = chppNotif->subscriptionId;
   }
-  getPalCallbacks()->nanSubscriptionCanceledCallback(errorCode, subscriptionId);
+  const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();
+  if (callbacks == NULL) {
+    CHPP_LOGE(
+        "PAL callbacks not initialized for NAN subscription canceled "
+        "notification");
+  } else {
+    callbacks->nanSubscriptionCanceledCallback(errorCode, subscriptionId);
+  }
 }
 
 /**
@@ -934,6 +1046,9 @@ static bool chppWifiClientOpen(const struct chrePalSystemApi *systemApi,
  * Deinitializes the WiFi client.
  */
 static void chppWifiClientClose(void) {
+  gSystemApi = NULL;
+  gCallbacks = NULL;
+
   // Remote
   struct ChppAppHeader *request = chppAllocClientRequestCommand(
       &gWifiClientContext.client, CHPP_WIFI_CLOSE);

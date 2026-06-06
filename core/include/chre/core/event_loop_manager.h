@@ -21,6 +21,7 @@
 #include "chre/core/ble_request_manager.h"
 #include "chre/core/ble_socket_manager.h"
 #include "chre/core/chre_message_hub_manager.h"
+#include "chre/core/data_flow_manager.h"
 #include "chre/core/debug_dump_manager.h"
 #include "chre/core/event_loop.h"
 #include "chre/core/gnss_manager.h"
@@ -29,20 +30,27 @@
 #include "chre/core/host_message_hub_manager.h"
 #include "chre/core/sensor_request_manager.h"
 #include "chre/core/settings.h"
+#include "chre/core/shared_data_region_manager.h"
 #include "chre/core/system_health_monitor.h"
 #include "chre/core/telemetry_manager.h"
+#include "chre/core/timer_pool.h"
+#include "chre/core/wakeup_stats_manager.h"
 #include "chre/core/wifi_request_manager.h"
 #include "chre/core/wwan_request_manager.h"
 #include "chre/platform/atomic.h"
+#include "chre/platform/fatal_error.h"
 #include "chre/platform/memory_manager.h"
 #include "chre/platform/mutex.h"
 #include "chre/util/always_false.h"
 #include "chre/util/fixed_size_vector.h"
+#include "chre/util/lock_guard.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/singleton.h"
 #include "chre/util/system/system_callback_type.h"
 #include "chre/util/unique_ptr.h"
+#include "chre/util/unlock_guard.h"
 #include "chre_api/chre/event.h"
+#include "pw_span/span.h"
 
 #include <cstddef>
 
@@ -62,6 +70,8 @@ class WifiRequestManager;
 class WwanRequestManager;
 class ChreMessageHubManager;
 class HostMessageHubManager;
+class DataFlowManager;
+class SharedDataRegionManager;
 
 /**
  * A class that keeps track of all event loops in the system. This class
@@ -91,17 +101,23 @@ class HostMessageHubManager;
  */
 class EventLoopManager : public NonCopyable {
  public:
-  EventLoopManager(BleSocketManager *bleSocketManager, GnssManager *gnssManager,
+  EventLoopManager(pw::span<EventLoop> eventLoops,
+                   BleSocketManager *bleSocketManager, GnssManager *gnssManager,
                    WifiRequestManager *wifiRequestManager,
                    WwanRequestManager *wwanRequestManager,
                    ChreMessageHubManager *chreMessageHubManager,
-                   HostMessageHubManager *hostMessageHubManager)
-      : mBleSocketManager(bleSocketManager),
+                   HostMessageHubManager *hostMessageHubManager,
+                   SharedDataRegionManager *sharedDataRegionManager,
+                   DataFlowManager *dataFlowManager)
+      : mEventLoops(checkEventLoops(eventLoops)),
+        mBleSocketManager(bleSocketManager),
         mGnssManager(gnssManager),
         mWifiRequestManager(wifiRequestManager),
         mWwanRequestManager(wwanRequestManager),
         mChreMessageHubManager(chreMessageHubManager),
-        mHostMessageHubManager(hostMessageHubManager) {
+        mHostMessageHubManager(hostMessageHubManager),
+        mSharedDataRegionManager(sharedDataRegionManager),
+        mDataFlowManager(dataFlowManager) {
 #ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
     CHRE_ASSERT(mBleSocketManager != nullptr);
 #endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
@@ -118,6 +134,10 @@ class EventLoopManager : public NonCopyable {
     CHRE_ASSERT(mChreMessageHubManager != nullptr);
     CHRE_ASSERT(mHostMessageHubManager != nullptr);
 #endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+    CHRE_ASSERT(mSharedDataRegionManager != nullptr);
+    CHRE_ASSERT(mDataFlowManager != nullptr);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
   }
 
   /**
@@ -137,6 +157,150 @@ class EventLoopManager : public NonCopyable {
   static Nanoapp *validateChreApiCall(const char *functionName);
 
   /**
+   * Validates that the current thread is running the event loop for the given
+   * nanoapp and returns true if so.
+   *
+   * @param appId ID of the nanoapp to validate the context of
+   * @return true if the current thread is running the event loop for the given
+   *         nanoapp; false otherwise
+   */
+  static bool inEventLoopForNanoapp(uint64_t appId);
+
+  /**
+   * Returns a pointer to the EventLoop that manages the nanoapp with the given
+   * app ID.
+   *
+   * @param appId The app ID of the nanoapp to search for.
+   * @return A pointer to the EventLoop that manages the nanoapp, or nullptr if
+   *         no such nanoapp is found.
+   */
+  EventLoop *getEventLoopByAppId(uint64_t appId);
+
+  /**
+   * Returns a pointer to the EventLoop that manages the nanoapp with the given
+   * instance ID.
+   *
+   * @param nanoappInstanceId The instance ID of the nanoapp to search for.
+   * @return A pointer to the EventLoop that manages the nanoapp, or nullptr if
+   *         no such nanoapp is found.
+   */
+  EventLoop *getEventLoopByInstanceId(uint16_t instanceId);
+
+  /**
+   * Posts an event to a nanoapp that is currently running (or all nanoapps if
+   * the target instance ID is kBroadcastInstanceId). A senderInstanceId cannot
+   * be provided to this method because it must only be used to post events
+   * sent by the system. If the event fails to post and the event loop thread is
+   * running, this is considered a fatal error. If the thread is not running
+   * (e.g. CHRE is shutting down), the event is silently dropped and the free
+   * callback is invoked prior to returning (if not null).
+   *
+   * Safe to call from any thread.
+   *
+   * @param eventType Event type identifier, which implies the type of eventData
+   * @param eventData The data being posted
+   * @param freeCallback Function to invoke to when the event has been processed
+   *        by all recipients; this must be safe to call immediately, to handle
+   *        the case where CHRE is shutting down
+   * @param targetInstanceId The instance ID of the destination of this event
+   * @param targetGroupMask Mask used to limit the recipients that are
+   *        registered to receive this event
+   *
+   * @see postLowPriorityEventOrFree
+   */
+  void postEventOrDie(uint16_t eventType, void *eventData,
+                      chreEventCompleteFunction *freeCallback,
+                      uint16_t targetInstanceId = kBroadcastInstanceId,
+                      uint16_t targetGroupMask = kDefaultTargetGroupMask);
+
+  /**
+   * Posts an event for processing by the system from within the context of the
+   * CHRE thread. Uses the same underlying event queue as is used for nanoapp
+   * events, but gives the ability to provide an additional data pointer. If the
+   * event loop is running and the system event can't be posted (i.e. queue is
+   * full), then a fatal error is raised.
+   *
+   * Safe to call from any thread.
+   *
+   * @param eventType Event type identifier, which is forwarded to the callback
+   * @param eventData Arbitrary data to pass to the callback
+   * @param callback Function to invoke from the context of the CHRE thread
+   * @param extraData Additional arbitrary data to provide to the callback
+   * @param eventLoop An optional pointer to specify the event loop to post to.
+   * If null, the event will be posted on the default event loop.
+   *
+   * @return true if successfully posted; false ONLY IF the CHRE event loop is
+   *         shutting down and not accepting any new events - in this case,
+   *         the callback will not be invoked and any allocated memory must be
+   *         cleaned up
+   *
+   * @see postEventOrDie
+   * @see deferCallback
+   *
+   * TODO(b/435246073): Avoid default override by requiring caller to specify
+   * the eventLoop argument.
+   */
+  bool postSystemEvent(uint16_t eventType, void *eventData,
+                       SystemEventCallbackFunction *callback, void *extraData,
+                       EventLoop *eventLoop = nullptr);
+
+  /**
+   * Posts an event to a nanoapp that is currently running (or all nanoapps if
+   * the target instance ID is kBroadcastInstanceId). If the event fails to
+   * post, freeCallback is invoked prior to returning (if not null).
+   *
+   * Safe to call from any thread.
+   *
+   * @param eventType Event type identifier, which implies the type of eventData
+   * @param eventData The data being posted
+   * @param freeCallback Function to invoke to when the event has been processed
+   *        by all recipients; this must be safe to call immediately, to handle
+   *        the case where CHRE is shutting down
+   * @param senderInstanceId The instance ID of the sender of this event
+   * @param targetInstanceId The instance ID of the destination of this event
+   * @param targetGroupMask Mask used to limit the recipients that are
+   *        registered to receive this event
+   *
+   * @return true if the event was successfully added to the queue.
+   *
+   * @see chreSendEvent
+   */
+  bool postLowPriorityEventOrFree(
+      uint16_t eventType, void *eventData,
+      chreEventCompleteFunction *freeCallback,
+      uint16_t senderInstanceId = kSystemInstanceId,
+      uint16_t targetInstanceId = kBroadcastInstanceId,
+      uint16_t targetGroupMask = kDefaultTargetGroupMask);
+
+  /**
+   * Posts an event to a nanoapp that is currently running (or all nanoapps if
+   * the target instance ID is kBroadcastInstanceId). If the event fails to
+   * post, freeCallback is invoked prior to returning (if not null).
+   *
+   * Safe to call from any thread.
+   *
+   * @param eventType Event type identifier, which implies the type of eventData
+   * @param eventData The data being posted
+   * @param freeCallback Function to invoke to when the event has been processed
+   *        by all recipients; this must be safe to call immediately, to handle
+   *        the case where CHRE is shutting down
+   * @param isLowPriority true if the event is low priority
+   * @param senderInstanceId The instance ID of the sender of this event
+   * @param targetInstanceId The instance ID of the destination of this event
+   * @param targetGroupMask Mask used to limit the recipients that are
+   *        registered to receive this event
+   *
+   * @return true if the event was successfully added to the queue.
+   *
+   * @see chreSendEvent
+   */
+  bool postEvent(uint16_t eventType, void *eventData,
+                 chreEventCompleteFunction *freeCallback, bool isLowPriority,
+                 uint16_t senderInstanceId = kSystemInstanceId,
+                 uint16_t targetInstanceId = kBroadcastInstanceId,
+                 uint16_t targetGroupMask = kDefaultTargetGroupMask);
+
+  /**
    * Leverages the event queue mechanism to schedule a CHRE system callback to
    * be invoked at some point in the future from within the context of the
    * "main" EventLoop. Which EventLoop is considered to be the "main" one is
@@ -150,13 +314,16 @@ class EventLoopManager : public NonCopyable {
    * @param data Arbitrary data to provide to the callback
    * @param callback Function to invoke from within the main CHRE thread
    * @param extraData Additional arbitrary data to provide to the callback
+   * @param eventLoop An optional pointer to specify the event loop to post to.
+   * If null, the event will be posted on the default event loop.
    * @return If true, the callback was deferred successfully; false otherwise.
    */
   bool deferCallback(SystemCallbackType type, void *data,
                      SystemEventCallbackFunction *callback,
-                     void *extraData = nullptr) {
-    return mEventLoop.postSystemEvent(static_cast<uint16_t>(type), data,
-                                      callback, extraData);
+                     void *extraData = nullptr,
+                     EventLoop *eventLoop = nullptr) {
+    return postSystemEvent(static_cast<uint16_t>(type), data, callback,
+                           extraData, eventLoop);
   }
 
   /**
@@ -171,11 +338,14 @@ class EventLoopManager : public NonCopyable {
    *        uint16_t, and can also be useful for debugging
    * @param data Pointer to arbitrary data to provide to the callback
    * @param callback Function to invoke from within the main CHRE thread
+   * @param eventLoop An optional pointer to specify the event loop to post to.
+   * If null, the event will be posted on the default event loop.
    * @return If true, the callback was deferred successfully; false otherwise.
    */
   template <typename T>
   bool deferCallback(SystemCallbackType type, UniquePtr<T> &&data,
-                     TypedSystemEventCallbackFunction<T> *callback) {
+                     TypedSystemEventCallbackFunction<T> *callback,
+                     EventLoop *eventLoop = nullptr) {
     auto outerCallback = [](uint16_t callbackType, void *eventData,
                             void *extraData) {
       // Re-wrap eventData in UniquePtr so its destructor will get called and
@@ -189,9 +359,9 @@ class EventLoopManager : public NonCopyable {
     // Pass the "inner" callback (the caller's callback) through to the "outer"
     // callback using the extraData parameter. Note that we're leveraging the
     // C++11 ability to cast a function pointer to void*
-    bool status = mEventLoop.postSystemEvent(
-        static_cast<uint16_t>(type), data.get(), outerCallback,
-        reinterpret_cast<void *>(callback));
+    bool status =
+        postSystemEvent(static_cast<uint16_t>(type), data.get(), outerCallback,
+                        reinterpret_cast<void *>(callback), eventLoop);
     if (status) {
       data.release();
     }
@@ -201,10 +371,11 @@ class EventLoopManager : public NonCopyable {
   //! Override that allows passing a lambda for the callback
   template <typename T, typename LambdaT>
   bool deferCallback(SystemCallbackType type, UniquePtr<T> &&data,
-                     LambdaT callback) {
+                     LambdaT callback, EventLoop *eventLoop = nullptr) {
     return deferCallback(
         type, std::move(data),
-        static_cast<TypedSystemEventCallbackFunction<T> *>(callback));
+        static_cast<TypedSystemEventCallbackFunction<T> *>(callback),
+        eventLoop);
   }
 
   //! Disallows passing a null callback, as we don't include a null check in the
@@ -220,6 +391,20 @@ class EventLoopManager : public NonCopyable {
   }
 
   /**
+   * Deallocates an event from the event pool.
+   *
+   * @param event The event to deallocate
+   */
+  void deallocateEvent(Event *event) {
+    mEventPool.deallocate(event);
+  }
+
+  /**
+   * @return true if there is an event pending to be processed.
+   */
+  bool isEventPending();
+
+  /**
    * Schedules a CHRE system callback to be invoked at some point in the future
    * after a specified amount of time, in the context of the "main" CHRE
    * EventLoop.
@@ -232,15 +417,24 @@ class EventLoopManager : public NonCopyable {
    * @param callback Function to invoke from within the main CHRE event loop -
    *        note that extraData is always passed back as nullptr
    * @param delay The delay to postpone posting the event
+   * @param index An optional parameter to specify the index of the event loop
+   * to post to.
+   * @param eventLoop An optional pointer to specify the event loop to schedule
+   * the callback. If null, the timer will be scheduled on the default event
+   * loop.
    * @return TimerHandle of the requested timer.
    *
    * @see deferCallback
    */
   TimerHandle setDelayedCallback(SystemCallbackType type, void *data,
                                  SystemEventCallbackFunction *callback,
-                                 Nanoseconds delay) {
-    return mEventLoop.getTimerPool().setSystemTimer(delay, callback, type,
-                                                    data);
+                                 Nanoseconds delay,
+                                 EventLoop *eventLoop = nullptr) {
+    if (eventLoop == nullptr) {
+      eventLoop = &getEventLoop();
+    }
+    return getTimerPool().setSystemTimer(delay, callback, type, data,
+                                         eventLoop);
   }
 
   /**
@@ -249,11 +443,13 @@ class EventLoopManager : public NonCopyable {
    * This function is safe to call from any thread.
    *
    * @param timerHandle The TimerHandle returned by setDelayedCallback
+   * @param index An optional parameter to specify the index of the event loop
+   * to cancel delayed callback for.
    *
    * @return true if the callback was successfully cancelled
    */
   bool cancelDelayedCallback(TimerHandle timerHandle) {
-    return mEventLoop.getTimerPool().cancelSystemTimer(timerHandle);
+    return getTimerPool().cancelSystemTimer(timerHandle);
   }
 
   /**
@@ -296,10 +492,28 @@ class EventLoopManager : public NonCopyable {
   }
 
   /**
-   * @return The event loop managed by this event loop manager.
+   * @return The default event loop managed by this event loop manager.
    */
   EventLoop &getEventLoop() {
-    return mEventLoop;
+    return mEventLoops[0];
+  }
+
+  /**
+   * Returns the "next" event loop after the provided event loop based on the
+   * EventLoopManager's internal storage of event loops. This can be useful if
+   * the user wishes to operate for each event loop in a round-robin way given
+   * the default event loop as a starting point.
+   *
+   * @param current The current event loop.
+   * @return The "next" event loop in the internal event loop list.
+   */
+  EventLoop *getNextEventLoop(EventLoop *current) {
+    for (size_t i = 0; i < mEventLoops.size(); ++i) {
+      if (&mEventLoops[i] == current && i < mEventLoops.size() - 1) {
+        return &mEventLoops[i + 1];
+      }
+    }
+    return nullptr;
   }
 
   /**
@@ -353,6 +567,13 @@ class EventLoopManager : public NonCopyable {
   }
 
   /**
+   * @return A reference to the wakeup stats manager.
+   */
+  WakeupStatsManager &getWakeupStatsManager() {
+    return mWakeupStatsManager;
+  }
+
+  /**
    * @return A reference to the memory manager. This allows central control of
    *         the heap space allocated by nanoapps.
    */
@@ -396,6 +617,28 @@ class EventLoopManager : public NonCopyable {
     return *mHostMessageHubManager;
   }
 
+  SharedDataRegionManager &getSharedDataRegionManager() {
+    return *mSharedDataRegionManager;
+  }
+
+  DataFlowManager &getDataFlowManager() {
+    return *mDataFlowManager;
+  }
+
+  /**
+   * @return The global timer pool.
+   */
+  TimerPool &getTimerPool() {
+    return mTimerPool;
+  }
+
+  /**
+   * @return The global power control manager.
+   */
+  PowerControlManager &getPowerControlManager() {
+    return mPowerControlManager;
+  }
+
   /**
    * Performs second-stage initialization of things that are not necessarily
    * required at construction time but need to be completed prior to executing
@@ -403,9 +646,174 @@ class EventLoopManager : public NonCopyable {
    */
   void lateInit();
 
+  /**
+   * An internal representation of a nanoapp's instance ID, incorporating the
+   * event loop index.
+   *
+   * This struct is used to pack both the nanoapp's unique instance ID and the
+   * index of the EventLoop it belongs to into a single uint16_t. This allows
+   * for efficient routing of events to the correct EventLoop and nanoapp.
+   *
+   * The instanceId field uniquely identifies a nanoapp within its EventLoop.
+   * The eventLoopIndex field identifies which EventLoop the nanoapp is
+   * associated with in a multi-threaded CHRE environment.
+   */
+  struct NanoappInstanceId {
+    //! The number of bits allocated for the nanoapp's instance ID.
+    static constexpr size_t kInstanceIdBits = 12;
+    //! The number of bits allocated for the EventLoop index.
+    static constexpr size_t kEventLoopIndexBits = 4;
+
+    union {
+      struct {
+        uint16_t instanceId : kInstanceIdBits;
+        uint16_t eventLoopIndex : kEventLoopIndexBits;
+      };
+      uint16_t instanceIdAndEventLoopIndex;
+    };
+    static constexpr uint16_t kMaxPureInstanceId = (1 << kInstanceIdBits) - 1;
+    static constexpr uint16_t kMaxEventLoopIndex =
+        (1 << kEventLoopIndexBits) - 1;
+  };
+
+  /**
+   * @return The global API mutex used to synchronizes resources for CHRE API
+   * calls from multiple threads, or no-op if multi-threading is not enabled.
+   */
+  MultiThreadingApiMutex *getGlobalApiMutex() {
+    return &mGlobalApiMutex;
+  }
+
+  /**
+   * @return The BLE capabilities. This function must be called with the global
+   * API mutex locked.
+   */
+  uint32_t getBleCapabilitiesLocked();
+
+  /**
+Same as chreBleGetFilterCapabilities, but must be called with the global API
+   * mutex locked.
+   *
+   * @return The BLE filter capabilities.
+   */
+  uint32_t getBleFilterCapabilitiesLocked();
+
+  /**
+   * Same as chreWifiGetCapabilities, but must be called with the global API
+   * mutex locked.
+   *
+   * @return The WiFi capabilities.
+   */
+  uint32_t getWifiCapabilitiesLocked();
+
+  /**
+   * Same as chreGnssGetCapabilities, but must be called with the global API
+   * mutex locked.
+   *
+   * @return The GNSS capabilities.
+   */
+  uint32_t getGnssCapabilitiesLocked();
+
+  /**
+   * Same as chreWwanGetCapabilities, but must be called with the global API
+   * mutex locked.
+   *
+   * @return The WWAN capabilities.
+   */
+  uint32_t getWwanCapabilitiesLocked();
+
+  /**
+   * Iterates through all nanoapps in all event loops and calls the provided
+   * function for each nanoapp's endpoint.
+   *
+   * @param function The function to call for each endpoint. Return true to stop
+   *     iteration.
+   */
+  void onMatchingNanoappEndpoint(
+      const pw::Function<bool(const message::EndpointInfo &)> &function);
+
+  /**
+   * Gets the endpoint info for a given endpoint ID by searching through all
+   * event loops.
+   *
+   * @param endpointId The endpoint ID to search for.
+   * @return The endpoint info if found, otherwise std::nullopt.
+   */
+  std::optional<message::EndpointInfo> getEndpointInfo(
+      message::EndpointId endpointId);
+
+  /**
+   * Checks if a nanoapp has a legacy RPC service.
+   *
+   * @param nanoappId The app ID of the nanoapp.
+   * @param serviceId The service ID to check for.
+   * @return true if the nanoapp has the service, false otherwise.
+   */
+  bool doesNanoappHaveLegacyService(uint64_t nanoappId, uint64_t serviceId);
+
+  /**
+   * Iterates through all nanoapps in all event loops and calls the provided
+   * function for each nanoapp's service.
+   *
+   * @param function The function to call for each service. Return true to stop
+   *     iteration.
+   */
+  void onMatchingNanoappService(
+      const pw::Function<bool(const message::EndpointInfo &,
+                              const message::ServiceInfo &)> &function);
+
  private:
-  //! The instance ID generated by getNextInstanceId().
-  AtomicUint32 mNextInstanceId{kSystemInstanceId + 1};
+  /**
+   * Posts an event to a specific event loop.
+   *
+   * @param loop The EventLoop to post the event to.
+   * @param event The event to post. The ownership of the event is transferred
+   *        to the event loop if successfully posted.
+   * @param isLowPriority true if the event is low priority, false otherwise.
+   *
+   * @return true if the event was successfully added to the queue of the
+   *         specified event loop, false otherwise.
+   */
+  bool postEventToLoop(EventLoop &loop, Event *event, bool isLowPriority);
+
+  /**
+   * Static function to check the event loop argument.
+   */
+  static pw::span<EventLoop> checkEventLoops(pw::span<EventLoop> eventLoops) {
+#ifdef CHRE_MULTI_THREADING_ENABLED
+    CHRE_ASSERT(eventLoops.size() > 0);
+#else
+    CHRE_ASSERT(eventLoops.size() == 1);
+#endif  // CHRE_MULTI_THREADING_ENABLED
+    return eventLoops;
+  }
+
+  //! The global timer pool used schedule timed events.
+  //! Note: the TimerPool must be initialized first to allow any other members
+  //! of the EventLoopManager to access it during initialization.
+  TimerPool mTimerPool;
+
+#ifdef CHRE_STATIC_EVENT_LOOP
+  //! The maximum number of events that can be active in the system.
+  static constexpr size_t kMaxEventCount = CHRE_MAX_EVENT_COUNT;
+
+  //! The memory pool to allocate incoming events from.
+  SynchronizedMemoryPool<Event, kMaxEventCount> mEventPool;
+
+#else
+  //! The maximum number of event that can be stored in a block in mEventPool.
+  static constexpr size_t kEventPerBlock = CHRE_EVENT_PER_BLOCK;
+
+  //! The maximum number of event blocks that mEventPool can hold.
+  static constexpr size_t kMaxEventBlock = CHRE_MAX_EVENT_BLOCKS;
+
+  //! The memory pool to allocate incoming events from.
+  SynchronizedExpandableMemoryPool<Event, kEventPerBlock, kMaxEventBlock>
+      mEventPool;
+#endif
+
+  //! The event loops managed by this event loop manager.
+  pw::span<EventLoop> mEventLoops;
 
 #ifdef CHRE_AUDIO_SUPPORT_ENABLED
   //! The audio request manager handles requests for all nanoapps and manages
@@ -423,15 +831,15 @@ class EventLoopManager : public NonCopyable {
   //! packets between nanoapps and offloaded sockets.
   BleSocketManager *mBleSocketManager = nullptr;
 
-  //! The event loop managed by this event loop manager.
-  EventLoop mEventLoop;
-
   //! The GnssManager that handles requests for all nanoapps. This manages the
   //! state of the GNSS subsystem that the runtime subscribes to.
   GnssManager *mGnssManager = nullptr;
 
   //! Handles communications with the host processor.
   HostCommsManager mHostCommsManager;
+
+  //! Central manager for host wakeup attribution.
+  WakeupStatsManager mWakeupStatsManager;
 
   HostEndpointManager mHostEndpointManager;
 
@@ -471,6 +879,19 @@ class EventLoopManager : public NonCopyable {
 
   //! The HostMessageHubManager handling communication with host message hubs.
   HostMessageHubManager *mHostMessageHubManager = nullptr;
+
+  //! The SharedDataRegionManager handling management of shared data regions.
+  SharedDataRegionManager *mSharedDataRegionManager = nullptr;
+
+  //! The DataFlowManager handling data flow support.
+  DataFlowManager *mDataFlowManager = nullptr;
+
+  //! A global mutex used to synchronize concurrent CHRE API calls across
+  //! potentially multiple threads, or no-op if multi-threading is not enabled.
+  MultiThreadingApiMutex mGlobalApiMutex;
+
+  //! The object which manages power related controls.
+  PowerControlManager mPowerControlManager;
 };
 
 //! Provide an alias to the EventLoopManager singleton.
@@ -486,6 +907,31 @@ inline SensorRequestManager &getSensorRequestManager() {
 }
 #endif  // CHRE_SENSORS_SUPPORT_ENABLED
 
+/**
+ * A convenience class to acquire and release the global API mutex.
+ * This is useful for synchronizing access to CHRE resources when multiple
+ * threads might be calling CHRE APIs.
+ * The lock is acquired upon construction and released upon destruction.
+ */
+class GlobalApiLockGuard : public LockGuard<MultiThreadingApiMutex> {
+ public:
+  GlobalApiLockGuard()
+      : LockGuard<MultiThreadingApiMutex>(
+            *EventLoopManagerSingleton::get()->getGlobalApiMutex()) {}
+};
+
+/**
+ * A convenience class to release and re-acquire the global API mutex.
+ * This is useful for temporarily releasing the global lock to call a function
+ * that may re-acquire it.
+ * The lock is released upon construction and re-acquired upon destruction.
+ */
+class GlobalApiUnlockGuard : public UnlockGuard<MultiThreadingApiMutex> {
+ public:
+  GlobalApiUnlockGuard()
+      : UnlockGuard<MultiThreadingApiMutex>(
+            *EventLoopManagerSingleton::get()->getGlobalApiMutex()) {}
+};
 }  // namespace chre
 
 #endif  // CHRE_CORE_EVENT_LOOP_MANAGER_H_

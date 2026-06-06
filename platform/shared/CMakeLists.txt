@@ -11,6 +11,13 @@ pw_add_facade(chre.platform.shared.authentication INTERFACE
     include
 )
 
+pw_add_library(chre.platform.shared.assert_func INTERFACE
+  HEADERS
+    include/chre/platform/shared/assert_func.h
+  PUBLIC_INCLUDES
+    include/
+)
+
 pw_add_facade(chre.platform.shared.bt_snoop_log INTERFACE
   BACKEND
     chre.platform.shared.bt_snoop_log_BACKEND
@@ -161,6 +168,18 @@ pw_add_library(chre.platform.shared.chre_api_gnss STATIC
 pw_add_library(chre.platform.shared.chre_api_msg STATIC
   SOURCES
     chre_api_msg.cc
+  PRIVATE_DEPS
+    chre.chre_api.facade
+    chre.core
+    chre.util
+    chre.util.system
+)
+
+# Implements chre_api/chre/data.h's:
+# TODO
+pw_add_library(chre.platform.shared.chre_api_data STATIC
+  SOURCES
+    chre_api_data_flow.cc
   PRIVATE_DEPS
     chre.chre_api.facade
     chre.core
@@ -363,6 +382,11 @@ pw_add_library(chre.platform.shared.init STATIC
     init.cc
   PRIVATE_DEPS
     chre.core
+    chre.platform.assert
+    chre.platform.log
+    chre.platform.system_time
+    chre.platform.version
+    chre.util
 )
 
 pw_add_library(chre.platform.shared.loader_util INTERFACE
@@ -495,6 +519,7 @@ pw_add_facade(chre.platform.shared.nanoapp_loader STATIC
     chre.platform.shared.chre_api_msg
     chre.platform.shared.dlfcn
     chre.platform.shared.memory
+    chre.platform.shared.nanoapp_memory_guard
     chre.platform.shared.nanoapp_tokenized_log
     chre.platform.shared.platform_cache_management
     chre.variant.config
@@ -542,12 +567,24 @@ pw_add_library(chre.platform.shared.nanoapp_tokenized_log STATIC
     pw_tokenizer
 )
 
-# Note that this is only for building purpose. In the future it can be changed to a facade if needed
+# No-op backend for the `chre.platform.shared.nanoapp_memory_guard` facade.
 pw_add_library(chre.platform.shared.nanoapp_memory_guard_no_op INTERFACE
   HEADERS
     nanoapp_memory_guard_no_op/include/chre/target_platform/nanoapp_memory_guard_base.h
   PUBLIC_INCLUDES
     nanoapp_memory_guard_no_op/include
+)
+
+pw_add_facade(chre.platform.shared.nanoapp_memory_guard INTERFACE
+  BACKEND
+    chre.platform.shared.nanoapp_memory_guard_BACKEND
+  HEADERS
+    include/chre/platform/shared/nanoapp_memory_guard.h
+  PUBLIC_INCLUDES
+    include/
+  PUBLIC_DEPS
+    chre.platform.platform_nanoapp
+    chre.platform.shared.nanoapp_loader
 )
 
 pw_add_library(chre.platform.shared.pal_audio_stub STATIC
@@ -656,6 +693,18 @@ pw_add_library(chre.platform.shared.platform_debug_dump_manager STATIC
     chre.util
 )
 
+pw_add_library(chre.platform.shared.platform_event_loop_unspecialized STATIC
+  HEADERS
+    platform_event_loop_unspecialized/include/chre/target_platform/platform_event_loop_base.h
+  SOURCES
+    platform_event_loop_unspecialized/platform_event_loop.cc
+  PUBLIC_INCLUDES
+    platform_event_loop_unspecialized/include
+  PRIVATE_DEPS
+    chre.core
+    chre.platform.platform_event_loop.facade
+)
+
 pw_add_library(chre.platform.shared.platform_gnss_pal STATIC
   HEADERS
     public_platform_gnss_pal/chre/target_platform/platform_gnss_base.h
@@ -718,4 +767,71 @@ pw_add_library(chre.platform.shared.platform_wwan_pal STATIC
     chre.platform.platform_wwan.facade
     chre.platform.shared.pal_system_api
     chre.variant.config
+)
+
+pw_add_library(chre.platform.shared.system_time STATIC
+  SOURCES
+    system_time.cc
+  PRIVATE_DEPS
+    chre.platform.system_time.facade
+)
+
+pw_add_library(chre.platform.shared.platform_audio_pal STATIC
+  HEADERS
+    audio_pal/include/chre/target_platform/platform_audio_base.h
+  PUBLIC_INCLUDES
+    audio_pal/include
+  PUBLIC_DEPS
+    chre.pal.audio
+    chre.platform.shared.platform_pal
+  SOURCES
+    audio_pal/platform_audio.cc
+  PRIVATE_DEPS
+    chre.chre_api
+    chre.core
+    chre.platform.log
+    chre.platform.platform_audio.facade
+    chre.platform.shared.pal_system_api
+    chre.util
+)
+
+pw_add_library(chre.platform.shared.platform_sensor STATIC
+  HEADERS
+    sensor_pal/include/chre/target_platform/platform_sensor_base.h
+  PUBLIC_INCLUDES
+    sensor_pal/include
+  PUBLIC_DEPS
+    chre.chre_api
+  SOURCES
+    sensor_pal/platform_sensor.cc
+  PRIVATE_DEPS
+    chre.platform.platform_sensor.facade
+)
+
+pw_add_library(chre.platform.shared.platform_sensor_manager STATIC
+  HEADERS
+    sensor_pal/include/chre/target_platform/platform_sensor_manager_base.h
+  PUBLIC_INCLUDES
+    sensor_pal/include
+  PUBLIC_DEPS
+    chre.pal.sensor
+  SOURCES
+    sensor_pal/platform_sensor_manager.cc
+  PRIVATE_DEPS
+    chre.core
+    chre.platform.log
+    chre.platform.platform_sensor_manager.facade
+    chre.platform.shared.pal_system_api
+)
+
+pw_add_library(chre.platform.shared.platform_sensor_type_helpers STATIC
+  HEADERS
+    sensor_pal/include/chre/target_platform/platform_sensor_type_helpers_base.h
+  PUBLIC_INCLUDES
+    sensor_pal/include
+  SOURCES
+    sensor_pal/platform_sensor_type_helpers.cc
+  PRIVATE_DEPS
+    chre.platform.platform_sensor_type_helpers.facade
+    chre.util
 )

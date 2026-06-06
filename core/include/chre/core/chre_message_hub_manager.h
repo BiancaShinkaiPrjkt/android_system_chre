@@ -19,6 +19,7 @@
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 
+#include "chre/core/multi_threading_api_mutex.h"
 #include "chre/platform/mutex.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/non_copyable.h"
@@ -107,7 +108,17 @@ class ChreMessageHubManager : public NonCopyable {
   bool sendMessage(void *message, size_t messageSize, uint32_t messageType,
                    uint16_t sessionId, uint32_t messagePermissions,
                    chreMessageFreeFunction *freeCallback,
-                   message::EndpointId fromEndpointId);
+                   message::EndpointId fromEndpointId,
+                   bool &asyncFreeScheduled);
+
+  //! Creates a session message to be bundled with a registration or request.
+  //! This function verifies that the fromEndpointId is a member of the session.
+  //! @return The message if successful, std::nullopt otherwise.
+  std::optional<message::Message> createSessionMessage(
+      void *message, size_t messageSize, uint32_t messageType,
+      uint16_t sessionId, uint32_t messagePermissions,
+      chreMessageFreeFunction *freeCallback,
+      message::EndpointId fromEndpointId);
 
   //! Publishes a service from the given nanoapp.
   //! This function must be called from the event loop thread.
@@ -169,9 +180,9 @@ class ChreMessageHubManager : public NonCopyable {
   };
 
   //! The callback used to register the CHRE MessageHub with the MessageRouter
-  //! @see MessageRouter::MessageHubCallback
+  //! @see MessageRouter::MessageHubCallbackV2
   class ChreMessageHubCallback
-      : public message::MessageRouter::MessageHubCallback,
+      : public message::MessageRouter::MessageHubCallbackV2,
         pw::Recyclable<ChreMessageHubCallback> {
    public:
     explicit ChreMessageHubCallback(ChreMessageHubManager &manager)
@@ -213,6 +224,12 @@ class ChreMessageHubManager : public NonCopyable {
                               message::EndpointId endpointId) override;
     void onEndpointUnregistered(message::MessageHubId messageHubId,
                                 message::EndpointId endpointId) override;
+    void onRegisterDataFlowSink(
+        message::DataFlowSinkRegistration &&registration) override;
+    void onDataFlowSinkUnregistered(
+        const message::DataFlowSinkUnregistration &unregistration) override;
+    void onDataFlowStopped(const message::DataFlowStopped &stopped) override;
+    void onDataFlowAlert(const message::DataFlowAlert &alert) override;
 
     //! @see pw::Recyclable
     void pw_recycle() override;
@@ -229,13 +246,15 @@ class ChreMessageHubManager : public NonCopyable {
   //! Callback to process message sent to a nanoapp - used by the event loop
   static void onMessageToNanoappCallback(
       SystemCallbackType type,
-      UniquePtr<ChreMessageHubManager::MessageCallbackData> &&data);
+      UniquePtr<ChreMessageHubManager::MessageCallbackData> &&data)
+      CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   //! Callback to process session closed or opened event for a nanoapp - used
   //! by the event loop
   static void onSessionStateChangedCallback(
       SystemCallbackType type,
-      UniquePtr<ChreMessageHubManager::SessionCallbackData> &&data);
+      UniquePtr<ChreMessageHubManager::SessionCallbackData> &&data)
+      CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   //! Callback to process session open complete event - used by the event loop
   static void onSessionOpenCompleteCallback(uint16_t type, void *data,
@@ -268,9 +287,6 @@ class ChreMessageHubManager : public NonCopyable {
     return mAllocator.GetAndRemoveCallbackRecord(ptr);
   }
 
-  //! @return The first MessageHub ID for the given endpoint ID
-  message::MessageHubId findDefaultMessageHubId(message::EndpointId endpointId);
-
   //! @return true if the nanoapp has a service with the given service
   //! descriptor in the legacy service descriptor format.
   bool doesNanoappHaveLegacyService(uint64_t nanoappId, uint64_t serviceId);
@@ -280,16 +296,6 @@ class ChreMessageHubManager : public NonCopyable {
   bool validateServicesLocked(uint64_t nanoappId,
                               const chreMsgServiceInfo *serviceInfos,
                               size_t numServices);
-
-  //! Searches for an endpoint with the given hub ID, endpoint ID, and service
-  //! descriptor. The hubId can be MESSAGE_HUB_ID_ANY to search for the
-  //! endpoint on any hub, the endpointId can be ENDPOINT_ID_ANY to search for
-  //! the endpoint on any hub, or the service descriptor can be non-nullptr to
-  //! search for any endpoint that has the service.
-  //! @return the endpoint if found, std::nullopt otherwise.
-  std::optional<message::Endpoint> searchForEndpoint(
-      message::MessageHubId messageHubId, message::EndpointId endpointId,
-      const char *serviceDescriptor);
 
   //! Removes the ready event request for the given endpoint or service.
   void disableReadyEvents(message::EndpointId fromEndpointId,

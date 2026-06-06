@@ -20,6 +20,7 @@
 #include <general_test/test.h>
 
 #include <cstdint>
+#include <optional>
 
 #include <shared/test_success_marker.h>
 
@@ -75,7 +76,11 @@ class BasicBleTest : public Test {
 
   void handleAdvertisementEvent(const chreBleAdvertisementEvent *event);
 
+  bool isScanStatusChangeExpected(const chreBleScanStatus *status);
+
   void handleTimerEvent();
+
+  std::optional<chreBleScanStatus> mLastScanStatus;
 };
 
 }  // namespace general_test

@@ -17,16 +17,30 @@
 #include "chre/platform/platform_nanoapp.h"
 
 #include "chre/platform/assert.h"
+#include "chre/variant/config.h"
 
 namespace chre {
 
 PlatformNanoapp::~PlatformNanoapp() {}
 
+// This platform does not support dynamic loading.
+bool PlatformNanoapp::isOpen() const {
+  return true;
+}
+
+bool PlatformNanoapp::openNanoapp() {
+  return true;
+}
+
+bool PlatformNanoappBase::initNanoapp() {
+  return true;
+}
+
 bool PlatformNanoapp::start() {
   bool success = false;
 
   if (mAppInfo != nullptr) {
-    success = mAppInfo->entryPoints.start();
+    success = initNanoapp() && mAppInfo->entryPoints.start();
   }
 
   return success;

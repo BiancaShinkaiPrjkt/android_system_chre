@@ -62,6 +62,14 @@ extern "C" {
 #endif
 
 /**
+ * CHPP Transport layer maximum number of unexpected reset-ack packets received,
+ * after which a new reset is attempted.
+ */
+#ifndef CHPP_TRANSPORT_MAX_UNEXPECTED_RESET_ACK
+#define CHPP_TRANSPORT_MAX_UNEXPECTED_RESET_ACK UINT16_C(3)
+#endif
+
+/**
  * CHPP Transport layer reset timeout in ns. The transport layer will attempt
  * another reset if the previous reset is not acked in time.
  */
@@ -300,12 +308,27 @@ CHPP_PACKED_END
 // LINT.ThenChange(../../../chpp/test/packet_util.cpp)
 
 struct ChppRxStatus {
+  //! Time when starting to receive the current packet (i.e. after preamble).
+  uint64_t packetStartTimeNs;
+
+  //! The total number of data received in chppRxDataCb.
+  uint64_t numTotalDataBytes;
+
   //! Current receiving state, as described in ChppRxState.
   enum ChppRxState state;
 
   //! Location counter in bytes within each state. Must always be reinitialized
   //! to 0 when switching states.
   size_t locInState;
+
+  //! Location counter in bytes within the current Rx datagram.
+  size_t locInDatagram;
+
+  //! The timestamp when the transport received any data through chppRxDataCb.
+  uint32_t lastDataTimeMs;
+
+  //! The timestamp when the transport received a good RX packet.
+  uint32_t lastGoodPacketTimeMs;
 
   //! Next expected sequence number (for a payload-bearing packet)
   uint8_t expectedSeq;
@@ -316,40 +339,14 @@ struct ChppRxStatus {
   //! Last received ACK sequence number (i.e. next expected sequence number for
   //! an outgoing payload-bearing packet)
   uint8_t receivedAckSeq;
-
-  //! Time when starting to receive the current packet (i.e. after preamble).
-  uint64_t packetStartTimeNs;
-
-  //! Location counter in bytes within the current Rx datagram.
-  size_t locInDatagram;
-
-  //! The total number of data received in chppRxDataCb.
-  size_t numTotalDataBytes;
-
-  //! The timestamp when the transport received any data through chppRxDataCb.
-  uint32_t lastDataTimeMs;
-
-  //! The timestamp when the transport received a good RX packet.
-  uint32_t lastGoodPacketTimeMs;
 };
 
 struct ChppTxStatus {
-  //! Last sent ACK sequence number (i.e. next expected sequence number for
-  //! an incoming payload-bearing packet)
-  uint8_t sentAckSeq;
-
-  //! Last sent sequence number (irrespective of whether it has been received /
-  //! ACKed or not)
-  uint8_t sentSeq;
-
-  //! Error code, if any, of the next packet the transport layer will send out.
-  uint8_t packetCodeToSend;
+  //! Time when the last packet was sent to the link layer.
+  uint64_t lastTxTimeNs;
 
   //! How many times the last sent sequence number has been (re-)sent.
   size_t txAttempts;
-
-  //! Time when the last packet was sent to the link layer.
-  uint64_t lastTxTimeNs;
 
   //! How many bytes of the front-of-queue datagram has been sent out
   size_t sentLocInDatagram;
@@ -361,6 +358,17 @@ struct ChppTxStatus {
 
   //! How many bytes of the front-of-queue datagram has been acked
   size_t ackedLocInDatagram;
+
+  //! Last sent ACK sequence number (i.e. next expected sequence number for
+  //! an incoming payload-bearing packet)
+  uint8_t sentAckSeq;
+
+  //! Last sent sequence number (irrespective of whether it has been received /
+  //! ACKed or not)
+  uint8_t sentSeq;
+
+  //! Error code, if any, of the next packet the transport layer will send out.
+  uint8_t packetCodeToSend;
 
   //! Whether the link layer is still processing the pending packet
   bool linkBusy;
@@ -411,12 +419,13 @@ struct ChppTransportState {
   struct ChppDatagram transportLoopbackData;   // Transport-layer loopback
                                                // request data, if any
 
-  struct ChppMutex mutex;          // Lock for transport state (i.e. context)
-  struct ChppNotifier notifier;    // Notifier for main thread
-  bool initialized;                // Has been initialized
-  enum ChppResetState resetState;  // Maintains state of a reset
-  uint16_t resetCount;             // (Unsuccessful) reset attempts
-  uint64_t resetTimeNs;            // Time of last reset
+  struct ChppMutex mutex;            // Lock for transport state (i.e. context)
+  struct ChppNotifier notifier;      // Notifier for main thread
+  bool initialized;                  // Has been initialized
+  enum ChppResetState resetState;    // Maintains state of a reset
+  uint16_t resetCount;               // (Unsuccessful) reset attempts
+  uint64_t resetTimeNs;              // Time of last reset
+  uint16_t unexpectedResetAckCount;  // For detecting reset race conditions
 
   struct ChppConditionVariable
       resetCondVar;  // Condvar specifically to wait for resetState

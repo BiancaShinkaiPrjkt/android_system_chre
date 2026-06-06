@@ -20,17 +20,17 @@ package {
 }
 
 cc_binary {
-    name: "chre_aidl_hal_client",
+    name: "contexthub_cli",
     vendor: true,
-    cpp_std: "c++20",
+    symlinks: ["chre_aidl_hal_client"],
     header_libs: [
         "chre_api",
     ],
     srcs: [
-        "chre_aidl_hal_client/*.cc",
+        "contexthub_cli/*.cc",
     ],
     shared_libs: [
-        "android.hardware.contexthub-V4-ndk",
+        "android.hardware.contexthub-V5-ndk",
         "libaconfig_storage_read_api_cc",
         "libbase",
         "libbinder_ndk",
@@ -38,6 +38,7 @@ cc_binary {
         "liblog",
         "libutils",
         "server_configurable_flags",
+        "libdl",
     ],
     static_libs: [
         "chre_client",
@@ -51,4 +52,10 @@ cc_binary {
         "-Werror",
         "-fexceptions",
     ],
+}
+
+// Deprecated: Use contexthub_cli instead.
+phony {
+    name: "chre_aidl_hal_client",
+    required: ["contexthub_cli"],
 }

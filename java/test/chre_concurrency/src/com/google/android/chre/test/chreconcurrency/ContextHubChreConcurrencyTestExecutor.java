@@ -51,9 +51,9 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
 
     private static final int CHRE_SENSOR_TYPE_ACCELEROMETER = 1;
 
-    private static final int NUM_EVENTS_TO_GATHER = 10;
+    private static final int NUM_EVENTS_TO_GATHER = 100;
 
-    private static final long TIMEOUT_IN_NS = 5000000000L;
+    private static final long TIMEOUT_IN_NS = 10000000000L;
 
     /**
      * The multiplier used to allow for jitter in the intervals of the samples. This is
@@ -70,6 +70,14 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
 
     public ContextHubChreConcurrencyTestExecutor(NanoAppBinary nanoapp, NanoAppBinary nanoapp2) {
         super(Arrays.asList(nanoapp, nanoapp2));
+    }
+
+    /**
+     * Constructs an executor for statically linked (preloaded) nanoapps.
+     * Defaults to using the CHRE_API_TEST_NANOAPP_ID and CHRE_API_TEST2_NANOAPP_ID.
+     */
+    public ContextHubChreConcurrencyTestExecutor() {
+        super(Arrays.asList(CHRE_API_TEST_NANOAPP_ID, CHRE_API_TEST2_NANOAPP_ID), true);
     }
 
     /**

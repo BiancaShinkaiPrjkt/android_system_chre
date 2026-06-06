@@ -42,7 +42,7 @@
     appInfo.targetApiVersion = CHRE_API_VERSION;                             \
     appInfo.vendor = "Google"; /* TODO: make this configurable */            \
     appInfo.name = #appName;                                                 \
-    appInfo.isSystemNanoapp = true;                                          \
+    appInfo.isSystemNanoapp = false;                                         \
     appInfo.isTcmNanoapp = false;                                            \
     appInfo.appId = appId_;                                                  \
     appInfo.appVersion = appVersion_;                                        \
@@ -51,6 +51,9 @@
     appInfo.entryPoints.end = nanoappEnd;                                    \
     appInfo.appVersionString = "<undefined>";                                \
     appInfo.appPermissions = appPerms;                                       \
+    appInfo.minChreApiVersion = CHRE_API_VERSION;                            \
+    appInfo.requestedThreadPriority =                                        \
+        NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL;                            \
     if (nanoapp.isNull()) {                                                  \
       FATAL_ERROR("Failed to allocate nanoapp " #appName);                   \
     } else {                                                                 \

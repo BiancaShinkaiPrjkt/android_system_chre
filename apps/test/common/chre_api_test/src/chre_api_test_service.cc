@@ -16,9 +16,12 @@
 
 #include "chre_api_test_manager.h"
 
+#include <chre/gnss.h>
 #include "chre/util/nanoapp/ble.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/nanoapp/string.h"
+#include "chre/util/nanoapp/wifi.h"
+#include "chre/util/unique_ptr.h"
 
 using ::chre::copyString;
 using ::chre::createBleGenericFilter;
@@ -46,6 +49,42 @@ bool ChreApiTestService::validateInputAndCallChreBleGetFilterCapabilities(
     chre_rpc_Capabilities &response) {
   response.capabilities = chreBleGetFilterCapabilities();
   LOGD("ChreBleGetFilterCapabilities: capabilities: %" PRIu32,
+       response.capabilities);
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreWifiGetCapabilities(
+    const google_protobuf_Empty & /* request */,
+    chre_rpc_Capabilities &response) {
+  response.capabilities = chreWifiGetCapabilities();
+  LOGD("ChreWifiGetCapabilities: capabilities: %" PRIu32,
+       response.capabilities);
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreGnssGetCapabilities(
+    const google_protobuf_Empty & /* request */,
+    chre_rpc_Capabilities &response) {
+  response.capabilities = chreGnssGetCapabilities();
+  LOGD("ChreGnssGetCapabilities: capabilities: %" PRIu32,
+       response.capabilities);
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreWifiConfigureScanMonitorAsync(
+    const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
+    chre_rpc_Status &response) {
+  response.status = chreWifiConfigureScanMonitorAsync(request.enable, nullptr);
+  LOGD("ChreWifiConfigureScanMonitorAsync: status: %s",
+       response.status ? "true" : "false");
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreWwanGetCapabilities(
+    const google_protobuf_Empty & /* request */,
+    chre_rpc_Capabilities &response) {
+  response.capabilities = chreWwanGetCapabilities();
+  LOGD("ChreWwanGetCapabilities: capabilities: %" PRIu32,
        response.capabilities);
   return true;
 }
@@ -81,21 +120,102 @@ bool ChreApiTestService::validateInputAndCallChreBleStartScanAsync(
     return false;
   }
 
-  if (request.filter.scanFilters_count == 0 &&
+  if (request.filter.scanFilters_count == 0) {
+    LOGE("ChreBleStartScanAsync: invalid filter.scanFilters_count");
+    return false;
+  }
+
+  auto scanFilters = chre::MakeUniqueArray<chreBleGenericFilter[]>(
+      request.filter.scanFilters_count);
+  if (scanFilters.isNull()) {
+    LOG_OOM();
+    return false;
+  }
+  if (!validateBleScanFilters(request.filter.scanFilters, scanFilters.get(),
+                              request.filter.scanFilters_count)) {
+    return false;
+  }
+
+  struct chreBleScanFilter filter;
+  filter.rssiThreshold = request.filter.rssiThreshold;
+  filter.scanFilterCount = request.filter.scanFilters_count;
+  filter.scanFilters = scanFilters.get();
+
+  auto mode = static_cast<chreBleScanMode>(request.mode);
+  response.status = chreBleStartScanAsync(mode, request.reportDelayMs, &filter);
+
+  LOGD("chreBleStartScanAsync: mode: %s, reportDelayMs: %" PRIu32
+       ", scanFilterCount: %" PRIu16 ", status: %s",
+       mode == CHRE_BLE_SCAN_MODE_BACKGROUND
+           ? "background"
+           : (mode == CHRE_BLE_SCAN_MODE_FOREGROUND ? "foreground"
+                                                    : "aggressive"),
+       request.reportDelayMs, request.filter.scanFilters_count,
+       response.status ? "true" : "false");
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreBleStartScanAsyncV1_9(
+    const chre_rpc_ChreBleStartScanAsyncInputV1_9 &request,
+    chre_rpc_Status &response) {
+  if (request.mode < _chre_rpc_ChreBleScanMode_MIN ||
+      request.mode > _chre_rpc_ChreBleScanMode_MAX ||
+      request.mode == chre_rpc_ChreBleScanMode_INVALID) {
+    LOGE("ChreBleStartScanAsyncV1_9: invalid mode");
+    return false;
+  }
+
+  if (!request.hasFilter) {
+    auto mode = static_cast<chreBleScanMode>(request.mode);
+    response.status = chreBleStartScanAsyncV1_9(mode, request.reportDelayMs,
+                                                nullptr, nullptr);
+
+    LOGD("ChreBleStartScanAsyncV1_9: mode: %s, reportDelayMs: %" PRIu32
+         ", filter: nullptr, status: %s",
+         mode == CHRE_BLE_SCAN_MODE_BACKGROUND
+             ? "background"
+             : (mode == CHRE_BLE_SCAN_MODE_FOREGROUND ? "foreground"
+                                                      : "aggressive"),
+         request.reportDelayMs, response.status ? "true" : "false");
+    return true;
+  }
+
+  if (request.filter.rssiThreshold < std::numeric_limits<int8_t>::min() ||
+      request.filter.rssiThreshold > std::numeric_limits<int8_t>::max()) {
+    LOGE("ChreBleStartScanAsyncV1_9: invalid filter.rssiThreshold");
+    return false;
+  }
+
+  if (request.filter.genericFilters_count == 0 &&
       request.filter.broadcasterAddressFilters_count == 0) {
     LOGE(
-        "ChreBleStartScanAsync: invalid filter.scanFilters_count and "
+        "ChreBleStartScanAsyncV1_9: invalid filter.genericFilters_count and "
         "broadcasterAddressFilter_count");
     return false;
   }
 
-  chreBleGenericFilter genericFilters[request.filter.scanFilters_count];
-  if (!validateBleScanFilters(request.filter.scanFilters, genericFilters,
-                              request.filter.scanFilters_count)) {
+  auto genericFilters = chre::MakeUniqueArray<chreBleGenericFilter[]>(
+      request.filter.genericFilters_count);
+  if (request.filter.genericFilters_count != 0) {
+    if (genericFilters.isNull()) {
+      LOG_OOM();
+      return false;
+    }
+    if (!validateBleScanFilters(request.filter.genericFilters,
+                                genericFilters.get(),
+                                request.filter.genericFilters_count)) {
+      LOGE("BLE scan generic filter validation failed");
+      return false;
+    }
+  }
+  auto broadcasterAddressFilters =
+      chre::MakeUniqueArray<chreBleBroadcasterAddressFilter[]>(
+          request.filter.broadcasterAddressFilters_count);
+  if (request.filter.broadcasterAddressFilters_count != 0 &&
+      broadcasterAddressFilters.isNull()) {
+    LOG_OOM();
     return false;
   }
-  chreBleBroadcasterAddressFilter
-      broadcasterAddressFilters[request.filter.broadcasterAddressFilters_count];
   for (size_t i = 0; i < request.filter.broadcasterAddressFilters_count; i++) {
     memcpy(broadcasterAddressFilters[i].broadcasterAddress,
            request.filter.broadcasterAddressFilters[i].broadcasterAddress.bytes,
@@ -104,26 +224,27 @@ bool ChreApiTestService::validateInputAndCallChreBleStartScanAsync(
 
   struct chreBleScanFilterV1_9 filter;
   filter.rssiThreshold = request.filter.rssiThreshold;
-  filter.genericFilterCount = request.filter.scanFilters_count;
-  filter.genericFilters = genericFilters;
+  filter.genericFilterCount = request.filter.genericFilters_count;
+  filter.genericFilters = genericFilters.get();
   filter.broadcasterAddressFilterCount =
       request.filter.broadcasterAddressFilters_count;
-  filter.broadcasterAddressFilters = broadcasterAddressFilters;
+  filter.broadcasterAddressFilters = broadcasterAddressFilters.get();
 
   auto mode = static_cast<chreBleScanMode>(request.mode);
   response.status =
       chreBleStartScanAsyncV1_9(mode, request.reportDelayMs, &filter, nullptr);
 
-  LOGD("chreBleStartScanAsyncV1_9: mode: %s, reportDelayMs: %" PRIu32
-       ", scanFilterCount: %" PRIu16 ", broadcasterAddressFilterCount: %" PRIu16
-       ", status: %s",
-       mode == CHRE_BLE_SCAN_MODE_BACKGROUND
-           ? "background"
-           : (mode == CHRE_BLE_SCAN_MODE_FOREGROUND ? "foreground"
-                                                    : "aggressive"),
-       request.reportDelayMs, request.filter.scanFilters_count,
-       request.filter.broadcasterAddressFilters_count,
-       response.status ? "true" : "false");
+  LOGD(
+      "ChreBleStartScanAsyncV1_9: mode: %s, reportDelayMs: "
+      "%" PRIu32 ", genericFilterCount: %" PRIu16
+      ", broadcasterAddressFilterCount: %" PRIu16 ", status: %s",
+      mode == CHRE_BLE_SCAN_MODE_BACKGROUND
+          ? "background"
+          : (mode == CHRE_BLE_SCAN_MODE_FOREGROUND ? "foreground"
+                                                   : "aggressive"),
+      request.reportDelayMs, request.filter.genericFilters_count,
+      request.filter.broadcasterAddressFilters_count,
+      response.status ? "true" : "false");
   return true;
 }
 
@@ -131,6 +252,14 @@ bool ChreApiTestService::validateInputAndCallChreBleStopScanAsync(
     const google_protobuf_Empty & /* request */, chre_rpc_Status &response) {
   response.status = chreBleStopScanAsync();
   LOGD("ChreBleStopScanAsync: status: %s", response.status ? "true" : "false");
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreBleStopScanAsyncV1_9(
+    const google_protobuf_Empty & /* request */, chre_rpc_Status &response) {
+  response.status = chreBleStopScanAsyncV1_9(nullptr);
+  LOGD("ChreBleStopScanAsyncV1_9: status: %s",
+       response.status ? "true" : "false");
   return true;
 }
 
@@ -185,6 +314,7 @@ bool ChreApiTestService::validateInputAndCallChreGetSensorInfo(
 
   return true;
 }
+
 bool ChreApiTestService::validateInputAndCallChreBleReadRssiAsync(
     const chre_rpc_ChreBleReadRssiRequest &request, chre_rpc_Status &response) {
   if (request.connectionHandle == 0) {
@@ -354,6 +484,29 @@ bool ChreApiTestService::validateInputAndCallChreGetHostEndpointInfo(
   } else {
     LOGD("ChreGetHostEndpointInfo: status: false");
   }
+  return true;
+}
+
+bool ChreApiTestService::validateInputAndCallChreBleSocketSend(
+    const chre_rpc_ChreBleSocketPacket &request,
+    chre_rpc_ChreBleSocketSendStatus &response) {
+  if (!mSocketTracker.has_value()) {
+    LOGE("Socket has not yet been opened");
+    return false;
+  }
+  if (mSocketTracker->socketInfo.socketId != request.socketId) {
+    LOGE("Expected socketId %" PRIu64 ", got %" PRIu64,
+         mSocketTracker->socketInfo.socketId, request.socketId);
+    return false;
+  }
+  if (mSocketTracker->connected == false) {
+    LOGE("Socket was disconnected");
+    return false;
+  }
+  mSocketSendPacket = request;
+  response.status = chreBleSocketSend(
+      mSocketSendPacket->socketId, mSocketSendPacket->data.bytes,
+      mSocketSendPacket->data.size, [](void *, uint16_t) {});
   return true;
 }
 

@@ -18,6 +18,7 @@
 
 #include <android/binder_to_string.h>
 
+#include "chre/platform/shared/host_protocol_consts.h"
 #include "chre_host/concurrent_fixed_capacity_queue.h"
 #include "chre_host/fbs_message_summary.h"
 #include "chre_host/file_stream.h"
@@ -166,7 +167,12 @@ void TinysysChreConnection::messageHandlerTask(
           /* timeoutMs= */ std::chrono::milliseconds(10000));
       LOGW("SCP restarted! CHRE recover time: %" PRIu64 "ms.",
            ::android::elapsedRealtime() - startTime);
-      chreConnection->mCallback->onChreRestarted();
+      chreConnection->mCallback->onChreReconnected();
+      chreConnection->mBtSocketCallback->onOffloadLinkReconnected();
+    } else if (chreCurrentState == SCP_CHRE_START &&
+               chreNextState == SCP_CHRE_STOP) {
+      LOGI("SCP stopped, notify Socket Offload link disconnected!");
+      chreConnection->mBtSocketCallback->onOffloadLinkDisconnected();
     }
     chreCurrentState = chreNextState;
   }
@@ -232,40 +238,48 @@ void TinysysChreConnection::handleMessageFromChre(
     LOGV("Wakelock is acquired before handling a message.");
   }
 
-  HalClientId hostClientId;
+  HalClientId hostClientId = chre::kHostClientIdUnspecified;
   fbs::ChreMessage messageType = fbs::ChreMessage::NONE;
-  if (!HostProtocolHost::extractHostClientIdAndType(
-          messageBuffer, messageLen, &hostClientId, &messageType)) {
-    LOGW("Failed to extract host client ID from message - sending broadcast");
-    hostClientId = chre::kHostClientIdUnspecified;
-  }
-  LOGV("Received a message (type: %hhu, len: %zu) from CHRE for client %d",
-       messageType, messageLen, hostClientId);
+  bool success = HostProtocolHost::extractHostClientIdAndType(
+      messageBuffer, messageLen, &hostClientId, &messageType);
+  if (!success) {
+    LOGE("Failed to extract host client ID from message - dropping message");
+  } else {
+    LOGV("Received a message (type: %hhu, len: %zu) from CHRE for client %d",
+         messageType, messageLen, hostClientId);
 
-  switch (messageType) {
-    case fbs::ChreMessage::LowPowerMicAccessRequest: {
-      chreConnection->mLpmaHandler.enable(/* enabled= */ true);
-      break;
-    }
-    case fbs::ChreMessage::LowPowerMicAccessRelease: {
-      chreConnection->mLpmaHandler.enable(/* enabled= */ false);
-      break;
-    }
-    case fbs::ChreMessage::PulseResponse: {
-      chreConnection->notifyChreBackOnline();
-      break;
-    }
-    case fbs::ChreMessage::MetricLog:
-    case fbs::ChreMessage::NanConfigurationRequest:
-    case fbs::ChreMessage::TimeSyncRequest:
-    case fbs::ChreMessage::LogMessage: {
-      LOGE("Unsupported message type %hhu received from CHRE.", messageType);
-      break;
-    }
-    default: {
-      chreConnection->mCallback->handleMessageFromChre(messageBuffer,
-                                                       messageLen);
-      break;
+    switch (messageType) {
+      case fbs::ChreMessage::LowPowerMicAccessRequest: {
+        chreConnection->mLpmaHandler.enable(/* enabled= */ true);
+        break;
+      }
+      case fbs::ChreMessage::LowPowerMicAccessRelease: {
+        chreConnection->mLpmaHandler.enable(/* enabled= */ false);
+        break;
+      }
+      case fbs::ChreMessage::PulseResponse: {
+        chreConnection->notifyChreBackOnline();
+        break;
+      }
+      case fbs::ChreMessage::MetricLog:
+      case fbs::ChreMessage::NanConfigurationRequest:
+      case fbs::ChreMessage::TimeSyncRequest:
+      case fbs::ChreMessage::LogMessage: {
+        LOGE("Unsupported message type %hhu received from CHRE.", messageType);
+        break;
+      }
+      case fbs::ChreMessage::BtSocketOpenResponse:
+      case fbs::ChreMessage::BtSocketClose:
+      case fbs::ChreMessage::BtSocketCapabilitiesResponse: {
+        chreConnection->mBtSocketCallback->handleMessageFromOffloadStack(
+            messageBuffer, messageLen);
+        break;
+      }
+      default: {
+        chreConnection->mCallback->handleMessageFromChre(messageBuffer,
+                                                         messageLen);
+        break;
+      }
     }
   }
   if (isWakelockAcquired) {

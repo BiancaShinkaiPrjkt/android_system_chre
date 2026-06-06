@@ -34,7 +34,6 @@ namespace {
 
 using ::chre::TaskManagerSingleton;
 
-const struct chrePalSystemApi *gSystemApi = nullptr;
 const struct chrePalBleCallbacks *gCallbacks = nullptr;
 
 bool gBleEnabled = false;
@@ -71,8 +70,12 @@ void updateScanInterval(chreBleScanMode mode) {
 
 void flush() {
   std::lock_guard<std::mutex> lock(gBatchMutex);
-  for (struct chreBleAdvertisementEvent *batchedEvent : gBatchedAdEvents) {
+  for (chreBleAdvertisementEvent *batchedEvent : gBatchedAdEvents) {
     gCallbacks->advertisingEventCallback(batchedEvent);
+  }
+  if (gCallbacks != nullptr && gCallbacks->notifyScanBatchComplete != nullptr &&
+      !gBatchedAdEvents.empty()) {
+    gCallbacks->notifyScanBatchComplete();
   }
   gBatchedAdEvents.clear();
   gLastAdDataTimestamp = std::chrono::steady_clock::now();
@@ -175,6 +178,7 @@ bool chrePalBleStartScan(chreBleScanMode mode, uint32_t reportDelayMs,
 bool chrePalBleStopScan() {
   stopAllTasks();
   flush();
+  gReportDelayMs.reset();
 
   std::optional<uint32_t> callbackTaskId = TaskManagerSingleton::get()->addTask(
       []() { gCallbacks->scanStatusChangeCallback(false, CHRE_ERROR_NONE); });
@@ -235,7 +239,6 @@ bool chrePalBleApiOpen(const struct chrePalSystemApi *systemApi,
 
   bool success = false;
   if (systemApi != nullptr && callbacks != nullptr) {
-    gSystemApi = systemApi;
     gCallbacks = callbacks;
     success = true;
   }

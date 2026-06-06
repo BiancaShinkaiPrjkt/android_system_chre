@@ -28,6 +28,17 @@ namespace chre {
 
 void DramVoteClient::voteDramAccess(bool enabled) {
   LockGuard<Mutex> lock(mMutex);
+  voteDramAccessLocked(enabled);
+}
+
+void DramVoteClient::voteDramAccess(bool (*condition)(), bool enabled) {
+  LockGuard<Mutex> lock(mMutex);
+  if (condition()) {
+    voteDramAccessLocked(enabled);
+  }
+}
+
+void DramVoteClient::voteDramAccessLocked(bool enabled) {
   mLastDramRequest = enabled;
 
   bool needDram = (enabled || mDramVoteCount > 0);
@@ -37,15 +48,11 @@ void DramVoteClient::voteDramAccess(bool enabled) {
   }
 }
 
-void DramVoteClient::incrementDramVoteCount() {
+void DramVoteClient::incrementDramVoteCount(bool expected) {
   LockGuard<Mutex> lock(mMutex);
 
   if (mDramVoteCount++ == 0) {
     mVoteCountStart = Milliseconds(SystemTime::getMonotonicTime());
-    // TODO(b/181172259): Change back to LOGW once buffered logging path is
-    // refactored.
-    // LOGW("DRAM vote count begins");
-    printf("CHRE: DRAM vote count begins\n");
 
     if (!mLastDramVote) {
       // Do not call voteDramAccess() directly as it will override
@@ -55,6 +62,14 @@ void DramVoteClient::incrementDramVoteCount() {
     }
   } else {
     checkDramDuration();
+  }
+
+  if (!expected && !mUnexpectedDramUsage) {
+    // TODO(b/181172259): Change back to LOGW once buffered logging path is
+    // refactored.
+    printf("CHRE: Unexpected DRAM vote begins\n");
+    // Don't highlight this again until DRAM vote returns to 0.
+    mUnexpectedDramUsage = true;
   }
 }
 
@@ -67,8 +82,11 @@ void DramVoteClient::decrementDramVoteCount() {
     // TODO(b/181172259): Change back to LOGW once buffered logging path is
     // refactored.
     // LOGW("DRAM vote count ends: %" PRIu64 " ms", checkDramDuration());
-    printf("CHRE: DRAM vote count ends: %" PRIu64 " ms\n",
-           checkDramDuration().getMilliseconds());
+    if (mUnexpectedDramUsage) {
+      printf("CHRE: DRAM vote count ends: %" PRIu64 " ms\n",
+             checkDramDuration().getMilliseconds());
+      mUnexpectedDramUsage = false;
+    }
 
     // There's no DRAM activity now, remove CHRE's DRAM access vote.
     if (!mLastDramRequest) {
@@ -90,8 +108,7 @@ Milliseconds DramVoteClient::checkDramDuration() {
   if (duration > kMaxDramDuration) {
     if (EventLoopManagerSingleton::isInitialized() &&
         !EventLoopManagerSingleton::get()
-             ->getEventLoop()
-             .getPowerControlManager()
+             ->getPowerControlManager()
              .hostIsAwake()) {
       // AP is asleep
       FATAL_ERROR("Forced into DRAM for %" PRIu64 " msec",

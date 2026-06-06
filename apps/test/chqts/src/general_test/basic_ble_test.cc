@@ -18,6 +18,8 @@
 #include <shared/macros.h>
 #include <shared/send_message.h>
 
+#include <optional>
+
 #include "chre/util/nanoapp/ble.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/time.h"
@@ -65,6 +67,7 @@ void BasicBleTest::setUp(uint32_t messageSize, const void * /* message */) {
                        &messageSize);
   }
 
+  mLastScanStatus = std::nullopt;
   mSupportsBatching =
       isCapabilitySet(CHRE_BLE_CAPABILITIES_SCAN_RESULT_BATCHING);
   mSupportsFiltering =
@@ -139,6 +142,17 @@ void BasicBleTest::handleAdvertisementEvent(
   }
 }
 
+bool BasicBleTest::isScanStatusChangeExpected(const chreBleScanStatus *status) {
+  const bool isStatusChangeExpected =
+      mLastScanStatus == std::nullopt ||
+      status->enabled != mLastScanStatus->enabled ||
+      status->reportDelayMs != mLastScanStatus->reportDelayMs;
+  if (isStatusChangeExpected) {
+    mLastScanStatus = *status;
+  }
+  return isStatusChangeExpected;
+}
+
 void BasicBleTest::handleTimerEvent() {
   if (mSupportsBatching) {
     if (!chreBleFlushAsync(&gFlushCookie)) {
@@ -186,6 +200,15 @@ void BasicBleTest::handleEvent(uint32_t /* senderInstanceId */,
         unexpectedEvent(eventType);
       }
       break;
+    case CHRE_EVENT_BLE_SCAN_STATUS_CHANGE: {
+      auto *status = static_cast<const chreBleScanStatus *>(eventData);
+      LOGI("BLE status changed: enabled=%s; reportDelayMs=%" PRIu32,
+           status->enabled ? "true" : "false", status->reportDelayMs);
+      if (!isScanStatusChangeExpected(status)) {
+        unexpectedEvent(eventType);
+      }
+      break;
+    }
     case CHRE_EVENT_TIMER:
       handleTimerEvent();
       break;

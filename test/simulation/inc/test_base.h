@@ -24,14 +24,18 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
+#include "chre/platform/assert.h"
 #include "chre/platform/system_time.h"
 #include "chre/platform/system_timer.h"
+#include "chre/util/pigweed/default_pw_allocator.h"
 #include "chre/util/system/message_router.h"
 #include "chre/util/time.h"
 #include "mock_bt_offload.h"
 #include "test_event_queue.h"
+#include "test_util.h"
 
 #include "pw_bluetooth_proxy/proxy_host.h"
+#include "pw_bluetooth_proxy/rfcomm/rfcomm_manager.h"
 
 namespace chre {
 
@@ -50,16 +54,17 @@ namespace chre {
  * A base class for all CHRE simulated tests.
  */
 class TestBase : public testing::Test {
- protected:
+ public:
   TestBase() {
     CHRE_TEST_DEBUG("Constructed %p", this);
   }
-  ~TestBase() {
+  ~TestBase() override {
     CHRE_TEST_DEBUG("Destroying %p", this);
   }
 
-  void SetUp() override;
   void TearDown() override;
+
+  void SetUpBase(pw::span<EventLoop> eventLoops);
 
   /**
    * This method can be overridden in a derived class if desired.
@@ -82,7 +87,7 @@ class TestBase : public testing::Test {
    *
    * @param eventType The event type to wait for.
    */
-  void waitForEvent(uint16_t eventType) {
+  static void waitForEvent(uint16_t eventType) {
     TestEventQueueSingleton::get()->waitForEvent(eventType);
   }
 
@@ -96,7 +101,7 @@ class TestBase : public testing::Test {
    * @param eventData Populated with the data attached to the event.
    */
   template <class T>
-  void waitForEvent(uint16_t eventType, T *eventData) {
+  static void waitForEvent(uint16_t eventType, T *eventData) {
     TestEventQueueSingleton::get()->waitForEvent(eventType, eventData);
   }
 
@@ -106,16 +111,37 @@ class TestBase : public testing::Test {
    * @param id Nanoapp ID
    * @return A pointer to the Nanoapp instance or nullptr if not found.
    */
-  Nanoapp *getNanoappByAppId(uint64_t id) {
-    uint16_t instanceId;
-    EXPECT_TRUE(EventLoopManagerSingleton::get()
-                    ->getEventLoop()
-                    .findNanoappInstanceIdByAppId(id, &instanceId));
-    Nanoapp *nanoapp = EventLoopManagerSingleton::get()
-                           ->getEventLoop()
-                           .findNanoappByInstanceId(instanceId);
+  static Nanoapp *getNanoappByAppId(uint64_t id) {
+    EventLoop *eventLoop =
+        EventLoopManagerSingleton::get()->getEventLoopByAppId(id);
+    CHRE_ASSERT(eventLoop != nullptr);
+    Nanoapp *nanoapp = eventLoop->findNanoappByAppId(id);
     EXPECT_NE(nanoapp, nullptr);
     return nanoapp;
+  }
+
+  virtual EventLoop *getEventLoopForRequestedPriority(
+      int8_t requestedThreadPriority) = 0;
+
+  /**
+   * Prints the event loop information for debugging purposes.
+   */
+  virtual void printEventLoopInfo() = 0;
+
+  uint64_t loadNanoapp(UniquePtr<TestNanoapp> app) {
+    EventLoop *eventLoop =
+        getEventLoopForRequestedPriority(app->requestedThreadPriority());
+    CHRE_ASSERT(eventLoop != nullptr);
+    return loadNanoappOnEventLoop(std::move(app), eventLoop);
+  }
+
+  void unloadNanoapp(uint64_t appId) {
+    int8_t requestedThreadPriority =
+        queryNanoapp(appId)->requestedThreadPriority();
+    EventLoop *eventLoop = getEventLoopForRequestedPriority(
+        queryNanoapp(appId)->requestedThreadPriority());
+    CHRE_ASSERT(eventLoop != nullptr);
+    unloadNanoappOnEventLoop(appId, eventLoop);
   }
 
   class MemberInitLogger {
@@ -128,13 +154,58 @@ class TestBase : public testing::Test {
     }
   };
 
+  DefaultPwAllocator mPwAllocator;
   MemberInitLogger mInitLogger;
   std::thread mChreThread;
   SystemTimer mSystemTimer;
   message::MessageRouter::MessageHub mChreMessageHub;
   MockBtOffload mMockBtOffload;
   std::optional<pw::bluetooth::proxy::ProxyHost> mProxyHost;
+  std::optional<pw::bluetooth::proxy::rfcomm::RfcommManager> mRfcommProxyHost;
 };
+
+/**
+ * A base class for all CHRE simulated tests that require multiple threads.
+ */
+template <size_t kNumEventLoops>
+class MultiThreadTestBaseT : public TestBase {
+ public:
+  // We only support max of 2 threads in the simulation tests for now.
+  // If more support is needed, simply update this value and implement all
+  // necessary methods.
+  static_assert(kNumEventLoops <= 2);
+
+  void printEventLoopInfo() override;
+
+ protected:
+  void SetUp() override;
+  void TearDown() override;
+
+  std::optional<std::array<EventLoop, kNumEventLoops>> mEventLoops;
+  std::array<std::thread, kNumEventLoops> mChreThreads;
+
+  EventLoop *getEventLoop(size_t index) {
+    return &(*mEventLoops)[index];
+  }
+
+  EventLoop *getEventLoopForRequestedPriority(
+      int8_t requestedThreadPriority) override {
+    if (kNumEventLoops > 1 &&
+        requestedThreadPriority ==
+            NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND) {
+      return getEventLoop(1);
+    }
+    return getEventLoop(0);
+  }
+};
+
+/*
+ * A base class for all CHRE simulated tests that only requires a single thread.
+ */
+using SingleThreadTestBase = MultiThreadTestBaseT<1>;
+
+// MultiThreadTestBase defaults to multi-threading with size 2.
+using MultiThreadTestBase = MultiThreadTestBaseT<2>;
 
 }  // namespace chre
 

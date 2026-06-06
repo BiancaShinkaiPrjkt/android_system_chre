@@ -26,6 +26,7 @@
 #include "chre/util/memory_pool.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/system/message_common.h"
+#include "chre/util/system/message_hub_callback_v2.h"
 #include "chre/util/system/message_router.h"
 
 #include "pw_allocator/allocator.h"
@@ -166,6 +167,41 @@ class HostMessageHubManager : public NonCopyable {
     virtual void onSessionClosed(message::MessageHubId hub,
                                  message::SessionId session,
                                  message::Reason reason) = 0;
+
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+    /**
+     * Notifies the HAL that a data flow sink is being registered.
+     *
+     * @param registration The data flow sink registration information.
+     */
+    virtual void onRegisterDataFlowSink(
+        message::DataFlowSinkRegistration &&registration) = 0;
+
+    /**
+     * Notifies the HAL that a data flow sink is being unregistered.
+     *
+     * @param unregistration The data flow sink unregistration information. Only
+     * valid within the scope of this callback.
+     */
+    virtual void onDataFlowSinkUnregistered(
+        const message::DataFlowSinkUnregistration &unregistration) = 0;
+
+    /**
+     * Notifies the HAL that a data flow has stopped.
+     *
+     * @param stopped The data flow stopped information. Only valid within the
+     * scope of this callback.
+     */
+    virtual void onDataFlowStopped(const message::DataFlowStopped &stopped) = 0;
+
+    /**
+     * Notifies the HAL of a data flow alert.
+     *
+     * @param alert The data flow alert information. Only valid within the scope
+     * of this callback.
+     */
+    virtual void onDataFlowAlert(const message::DataFlowAlert &alert) = 0;
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
   };
 
   HostMessageHubManager() = default;
@@ -272,6 +308,48 @@ class HostMessageHubManager : public NonCopyable {
                    uint32_t permissions, bool isReliable = false,
                    uint32_t sequenceNumber = 0);
 
+  /**
+   * Registers a data flow sink.
+   *
+   * @param registration The registration information.
+   * @param messageData The message data associated with the registration, if
+   * any. Only present if a message is sent along with the registration.
+   */
+  void registerDataFlowSink(
+      message::DataFlowSinkRegistration &&registration,
+      std::optional<pw::span<const std::byte>> messageData);
+
+  /**
+   * Unregisters a data flow sink.
+   *
+   * @param unregistration The unregistration information. Required to be valid
+   * only within the scope of this method.
+   */
+  void unregisterDataFlowSink(
+      const message::DataFlowSinkUnregistration &unregistration);
+
+  /**
+   * Reports that a data flow has stopped.
+   *
+   * @param stopped Information about the stopped data flow and the endpoints to
+   * notify. Required to be valid only within the scope of this method.
+   */
+  void reportDataFlowStopped(const message::DataFlowStopped &stopped);
+
+  /**
+   * Reports a data flow alert.
+   *
+   * @param alert Information about the data flow and the endpoints to be
+   * alerted. Required to be valid only within the scope of this method.
+   */
+  void reportDataFlowAlert(const message::DataFlowAlert &alert);
+
+  /**
+   * Checks if a given hub ID corresponds to a host-managed hub.
+   * @return true if the hub ID is found in mHubs.
+   */
+  bool isHostHub(message::MessageHubId id);
+
  private:
   /**
    * Wrapper around EndpointInfo and ServiceInfos which can be allocated from a
@@ -297,28 +375,32 @@ class HostMessageHubManager : public NonCopyable {
    * for inspection by MessageRouter.
    *
    * The public APIs are expected to be called as a result of some host-side
-   * operation with HostMessageHubManager::mHubsLock held.
+   * operation with HostMessageHubManager::mHubsOpLock held.
    */
   class Hub : public NonCopyable,
-              public message::MessageRouter::MessageHubCallback,
+              public message::MessageRouter::MessageHubCallbackV2,
               public pw::Recyclable<Hub> {
    public:
     /**
      * Creates and registers a new hub.
      *
-     * @param manager The manager instance
-     * @param info Details of the host message hub
+     * @param manager The manager instance.
+     * @param info Details of the host message hub.
      * @param endpoints The list of endpoints to initialize the hub with.
-     * Endpoints must have been allocated using mEndpointAllocator.
-     * @return true on successful registration or reactivation
+     *     Endpoints must have been allocated using mEndpointAllocator.
+     * @param isInternal Whether this is an internal hub used to invoke
+     * hub/endpoint lifecycle callbacks. See mInternal documentation for
+     * details.
+     * @return true on successful registration or reactivation.
      */
     static bool createLocked(HostMessageHubManager *manager,
                              const message::MessageHubInfo &info,
-                             pw::IntrusiveList<Endpoint> &endpoints);
+                             pw::IntrusiveList<Endpoint> &endpoints,
+                             bool isInternal);
 
     /** NOTE: Use createLocked() */
     Hub(HostMessageHubManager *manager, const char *name,
-        pw::IntrusiveList<Endpoint> &endpoints);
+        pw::IntrusiveList<Endpoint> &endpoints, bool isInternal);
     Hub(Hub &&) = delete;
     Hub &operator=(Hub &&) = delete;
     virtual ~Hub();
@@ -343,7 +425,7 @@ class HostMessageHubManager : public NonCopyable {
 
     static constexpr size_t kNameMaxLen = 50;
 
-    // Implementation of MessageRouter::MessageHubCallback;
+    // Implementation of MessageRouter::MessageHubCallback
     bool onMessageReceived(pw::UniquePtr<std::byte[]> &&data,
                            uint32_t messageType, uint32_t messagePermissions,
                            const message::Session &session,
@@ -369,6 +451,14 @@ class HostMessageHubManager : public NonCopyable {
                               message::EndpointId endpointId) override;
     void onEndpointUnregistered(message::MessageHubId messageHubId,
                                 message::EndpointId endpointId) override;
+    // Implementation of MessageRouter::MessageHubCallbackV2
+    void onRegisterDataFlowSink(
+        message::DataFlowSinkRegistration &&registration) override;
+    void onDataFlowSinkUnregistered(
+        const message::DataFlowSinkUnregistration &unregistration) override;
+    void onDataFlowStopped(const message::DataFlowStopped &stopped) override;
+    void onDataFlowAlert(const message::DataFlowAlert &alert) override;
+
     void pw_recycle() override;
 
     char kName[kNameMaxLen + 1];
@@ -382,6 +472,11 @@ class HostMessageHubManager : public NonCopyable {
     // Guards mEndpoints. Must be the innermost lock.
     Mutex mEndpointsLock;
     pw::IntrusiveList<Endpoint> mEndpoints;
+
+    // True if this is an internal hub created by HostMessageHubManager. Iff
+    // true, the hub must handle callbacks that are not targeted to a specific
+    // hub (for example, hub/endpoint registration callbacks).
+    bool mIsInternal = false;
   };
 
   /**
@@ -402,25 +497,64 @@ class HostMessageHubManager : public NonCopyable {
 
   /**
    * Clears all hubs registered with MessageRouter. The caller must hold
-   * mHubsLock.
+   * mHubsOpLock.
    */
   void clearHubsLocked();
+
+  /**
+   * @return true if the maximum number of host hubs are registered.
+   */
+  bool hubsAreFull();
+
+  /**
+   * Adds a hub to the list of host-managed hubs.
+   *
+   * @param hub The hub to add.
+   * @return true if the hub was added successfully, false otherwise.
+   */
+  bool addHub(pw::IntrusivePtr<Hub> hub);
+
+  /**
+   * Removes a hub from the list of host-managed hubs.
+   *
+   * @param id The ID of the hub to remove.
+   * @return true if the hub was removed successfully, false otherwise.
+   */
+  bool removeHub(message::MessageHubId id);
+
+  /**
+   * Checks if a given hub ID corresponds to a host-managed hub.
+   * @param id The ID of the hub to retrieve.
+   * @return An intrusive pointer to the hub, or null if not found.
+   */
+  pw::IntrusivePtr<Hub> getHub(message::MessageHubId id);
+
+  // The ID of the internal hub used to generate hub/endpoint registration
+  // callbacks.
+  static constexpr uint64_t kInternalHubId = 0xd4a6fb6b22c4cc90;
 
   HostCallback *mCb = nullptr;
   ChreAllocator mMsgAllocator;
 
   // Endpoint storage and allocator.
   // NOTE: This is only accessed on host-triggered invocations which take
-  // mHubsLock, so additional synchronization is not required.
+  // mHubsOpLock, so additional synchronization is not required.
   MemoryPool<Endpoint, CHRE_MESSAGE_ROUTER_MAX_HOST_ENDPOINTS>
       mEndpointAllocator;
 
-  // Guards mHubs. This lock is only safe to take when coming from an external
-  // path, i.e. on message from the host. MessageRouter accesses Hub instances
-  // directly, i.e. not through mHubs via the registered MessageHubCallback
-  // interface.
+  // Guards all public API operations. This lock is only safe to take when
+  // coming from an external path, i.e. on message from the host.
+  // MessageRouter accesses Hub instances directly, i.e. not through mHubs via
+  // the registered MessageHubCallback interface.
+  Mutex mHubsOpLock;
+
+  // Guards mHubs
   Mutex mHubsLock;
-  pw::Vector<pw::IntrusivePtr<Hub>, CHRE_MESSAGE_ROUTER_MAX_HOST_HUBS> mHubs;
+  // We reserve 1 Hub for internal use.
+  // TODO(b/477985342): Remove this hack once message router can accept
+  // independent lifecycle callback registrations.
+  pw::Vector<pw::IntrusivePtr<Hub>, CHRE_MESSAGE_ROUTER_MAX_HOST_HUBS + 1>
+      mHubs;
 
   // Serializes embedded hub and endpoint state changes being sent to the host
   // with the operations in reset().

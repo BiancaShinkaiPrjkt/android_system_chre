@@ -37,9 +37,24 @@ enum class SocketEvent : uint8_t {
  */
 class PlatformBtSocket : public PlatformBtSocketBase {
  public:
+  /**
+   * Constructs a new Platform Bt Socket object and initializes the socket.
+   * Callers can verify the socket has been initialized successfully by calling
+   * isInitialized().
+   *
+   * @param socketData Socket data for initializing the socket.
+   * @param platformBtSocketResources Platform resources for initializing the
+   *        socket.
+   */
   PlatformBtSocket(const BleL2capCocSocketData &socketData,
                    PlatformBtSocketResources &platformBtSocketResources)
       : PlatformBtSocketBase(socketData, platformBtSocketResources) {}
+
+#ifdef CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
+  PlatformBtSocket(const BtRfcommChannelSocketData &socketData,
+                   PlatformBtSocketResources &platformBtSocketResources)
+      : PlatformBtSocketBase(socketData, platformBtSocketResources) {}
+#endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 
   ~PlatformBtSocket();
 
@@ -48,17 +63,21 @@ class PlatformBtSocket : public PlatformBtSocketBase {
   // Disable copy assignment constructor
   PlatformBtSocket &operator=(const PlatformBtSocket &other) = delete;
 
+  SocketType getSocketType() {
+    return mSocketType;
+  }
+
   void setSocketAccepted(bool accepted) {
     mSocketAccepted = accepted;
   }
 
-  bool getSocketAccepted() {
+  bool getSocketAccepted() const {
     return mSocketAccepted;
   }
 
   uint64_t getId();
 
-  uint16_t getNanoappInstanceId() {
+  uint16_t getNanoappInstanceId() const {
     return mInstanceId;
   }
 
@@ -66,6 +85,20 @@ class PlatformBtSocket : public PlatformBtSocketBase {
     mInstanceId = instanceId;
   }
 
+  uint64_t getNanoappAppId() {
+    return mAppId;
+  }
+
+  void setNanoappAppId(uint64_t appId) {
+    mAppId = appId;
+  }
+
+  /**
+   * Checks whether the socket has been initialized successfully by the
+   * constructor.
+   *
+   * @return true if socket was initialized successfully.
+   */
   bool isInitialized();
 
   /**
@@ -82,6 +115,9 @@ class PlatformBtSocket : public PlatformBtSocketBase {
  private:
   // Nanoapp instance ID.
   uint16_t mInstanceId = 0;
+
+  // Nanoapp ID.
+  uint64_t mAppId = 0;
 
   // Whether the nanoapp accepted the socket.
   bool mSocketAccepted = false;

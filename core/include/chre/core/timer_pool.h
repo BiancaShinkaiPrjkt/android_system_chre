@@ -20,25 +20,21 @@
 #include <cstdint>
 #include "chre_api/chre/re.h"
 
+#include "chre/core/event_loop.h"
+#include "chre/core/multi_threading_api_mutex.h"
 #include "chre/core/nanoapp.h"
+#include "chre/core/timer_handle.h"
 #include "chre/platform/mutex.h"
 #include "chre/platform/system_timer.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/priority_queue.h"
 #include "chre/util/system/system_callback_type.h"
+#include "chre/util/thread_annotations.h"
 
 namespace chre {
 
 // Forward declaration needed to friend TimerPool.
 class TimerTest;
-
-/**
- * The type to use when referring to a timer instance.
- *
- * Note that this mirrors the CHRE API definition of a timer handle, so should
- * not be changed without appropriate consideration.
- */
-typedef uint32_t TimerHandle;
 
 /**
  * Tracks requests from CHRE apps for timed events.
@@ -62,12 +58,7 @@ class TimerPool : public NonCopyable {
    *         not successful.
    */
   TimerHandle setNanoappTimer(const Nanoapp *nanoapp, Nanoseconds duration,
-                              const void *cookie, bool isOneShot) {
-    CHRE_ASSERT(nanoapp != nullptr);
-    return setTimer(nanoapp->getInstanceId(), duration, cookie,
-                    nullptr /* systemCallback */,
-                    SystemCallbackType::FirstCallbackType, isOneShot);
-  }
+                              const void *cookie, bool isOneShot);
 
   /**
    * Requests a timer for a system callback. When the timer expires, the
@@ -83,11 +74,13 @@ class TimerPool : public NonCopyable {
    * @param callbackType The type of this callback.
    * @param data Arbitrary data to pass to the callback. Note that extraData is
    *        always given to the callback as nullptr.
+   * @param eventLoop The event loop to post the timer callback to.
    * @return TimerHandle of the requested timer.
    */
   TimerHandle setSystemTimer(Nanoseconds duration,
                              SystemEventCallbackFunction *callback,
-                             SystemCallbackType callbackType, void *data);
+                             SystemCallbackType callbackType, void *data,
+                             EventLoop *eventLoop);
 
   /**
    * Cancels a timer given a handle.
@@ -127,7 +120,6 @@ class TimerPool : public NonCopyable {
    * Tracks metadata associated with a request for a timed event.
    */
   struct TimerRequest {
-    TimerHandle timerHandle;
     Nanoseconds expirationTime;
     Nanoseconds duration;
 
@@ -139,14 +131,19 @@ class TimerPool : public NonCopyable {
     //! after the timer expires, otherwise nullptr
     SystemEventCallbackFunction *systemCallback;
 
+    //! The pointer to the event loop to post the timer callback to.
+    EventLoop *eventLoop;
+
+    TimerHandle timerHandle;
+
     //! Only relevant if this is a system timer
     SystemCallbackType callbackType;
 
-    //! Whether or not the request is a one shot or should be rescheduled.
-    bool isOneShot;
-
     //! The instance ID from which this request was made
     uint16_t instanceId;
+
+    //! Whether or not the request is a one shot or should be rescheduled.
+    bool isOneShot;
 
     /**
      * Returns whether the current request expires after the passed one.
@@ -159,7 +156,8 @@ class TimerPool : public NonCopyable {
   };
 
   //! The queue of outstanding timer requests.
-  PriorityQueue<TimerRequest, std::greater<TimerRequest>> mTimerRequests;
+  PriorityQueue<TimerRequest, std::greater<TimerRequest>> mTimerRequests
+      CHRE_GUARDED_BY(mMutex);
 
   //! The underlying system timer used to schedule delayed callbacks.
   SystemTimer mSystemTimer;
@@ -201,13 +199,16 @@ class TimerPool : public NonCopyable {
    * @param systemCallback Callback to invoke (only for system-started timers).
    * @param callbackType Identifier to pass to the callback.
    * @param isOneShot false if the timer is expected to auto-reload.
+   * @param eventLoop The pointer to the event loop to post the timer callback
+   * to.
    * @return TimerHandle of the requested timer. Returns CHRE_TIMER_INVALID if
    *         not successful.
    */
   TimerHandle setTimer(uint16_t instanceId, Nanoseconds duration,
                        const void *cookie,
                        SystemEventCallbackFunction *systemCallback,
-                       SystemCallbackType callbackType, bool isOneShot);
+                       SystemCallbackType callbackType, bool isOneShot,
+                       EventLoop *eventLoop);
 
   /**
    * Cancels a timer given a handle.
@@ -230,7 +231,8 @@ class TimerPool : public NonCopyable {
    * @return A pointer to a TimerRequest or nullptr if no match is found.
    */
   TimerRequest *getTimerRequestByTimerHandleLocked(TimerHandle timerHandle,
-                                                   size_t *index = nullptr);
+                                                   size_t *index = nullptr)
+      CHRE_REQUIRES(mMutex);
 
   /**
    * Obtains a unique timer handle to return to an app requesting a timer.
@@ -238,7 +240,7 @@ class TimerPool : public NonCopyable {
    *
    * @return The guaranteed unique timer handle.
    */
-  TimerHandle generateTimerHandleLocked();
+  TimerHandle generateTimerHandleLocked() CHRE_REQUIRES(mMutex);
 
   /**
    * Obtains a unique timer handle by searching through the list of timer
@@ -247,7 +249,7 @@ class TimerPool : public NonCopyable {
    *
    * @return A guaranteed unique timer handle.
    */
-  TimerHandle generateUniqueTimerHandleLocked();
+  TimerHandle generateUniqueTimerHandleLocked() CHRE_REQUIRES(mMutex);
 
   /**
    * Helper function to determine whether a new timer of the specified type
@@ -256,7 +258,7 @@ class TimerPool : public NonCopyable {
    * @param isNanoappTimer true if invoked for a nanoapp timer.
    * @return true if a new timer of the given type is allowed to be allocated.
    */
-  bool isNewTimerAllowedLocked(bool isNanoappTimer) const;
+  bool isNewTimerAllowedLocked(bool isNanoappTimer) const CHRE_REQUIRES(mMutex);
 
   /**
    * Inserts a TimerRequest into the list of active timer requests. The order of
@@ -267,13 +269,14 @@ class TimerPool : public NonCopyable {
    * @param timerRequest The timer request being inserted into the list.
    * @return true if insertion of timer succeeds.
    */
-  bool insertTimerRequestLocked(const TimerRequest &timerRequest);
+  bool insertTimerRequestLocked(const TimerRequest &timerRequest)
+      CHRE_REQUIRES(mMutex);
 
   /**
    * Pops the TimerRequest at the front of the list. mMutex must be acquired
    * prior to calling this function.
    */
-  void popTimerRequestLocked();
+  void popTimerRequestLocked() CHRE_REQUIRES(mMutex);
 
   /**
    * Removes the TimerRequest at the specified index of the list. mMutex must be
@@ -281,7 +284,7 @@ class TimerPool : public NonCopyable {
    *
    * @param index The index of the TimerRequest to remove.
    */
-  void removeTimerRequestLocked(size_t index);
+  void removeTimerRequestLocked(size_t index) CHRE_REQUIRES(mMutex);
 
   /**
    * Sets the underlying system timer to the next timer in the timer list if
@@ -297,15 +300,16 @@ class TimerPool : public NonCopyable {
    *
    * @return true if at least one timer had expired
    */
-  bool handleExpiredTimersAndScheduleNextLocked();
+  bool handleExpiredTimersAndScheduleNextLocked() CHRE_REQUIRES(mMutex);
 
   /**
-   * Reschedules the expired timer if it is not a one-shot timer and removes
-   * the expired timer.
+   * Reschedules the expired timer if it is a periodic timer, otherwise marks
+   * the timer as fired.
    *
    * @param request The timer request.
    */
-  void rescheduleAndRemoveExpiredTimersLocked(const TimerRequest &request);
+  void rescheduleOrMarkTimerFiredLocked(const TimerRequest &request)
+      CHRE_REQUIRES(mMutex);
 
   /**
    * Returns whether the nanoapp holds timers.
@@ -332,7 +336,8 @@ class TimerPool : public NonCopyable {
    * @param extraData The extra data pointer passed to the callback.
    */
   static void handleTimerExpiredCallback(uint16_t type, void *data,
-                                         void *extraData);
+                                         void *extraData)
+      CHRE_REQUIRES(getMultiThreadingApiMutex());
 };
 
 }  // namespace chre

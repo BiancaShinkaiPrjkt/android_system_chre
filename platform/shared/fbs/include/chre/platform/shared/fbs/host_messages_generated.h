@@ -114,6 +114,9 @@ struct PulseResponseBuilder;
 struct LeCocChannelInfo;
 struct LeCocChannelInfoBuilder;
 
+struct RfcommChannelInfo;
+struct RfcommChannelInfoBuilder;
+
 struct BtSocketOpen;
 struct BtSocketOpenBuilder;
 
@@ -137,6 +140,14 @@ struct BtSocketRfcommCapabilitiesBuilder;
 
 struct BtSocketCapabilitiesResponse;
 struct BtSocketCapabilitiesResponseBuilder;
+
+struct SharedDataLibraryVersion;
+
+struct SharedDataSupportVersion;
+struct SharedDataSupportVersionBuilder;
+
+struct SharedDataCapabilities;
+struct SharedDataCapabilitiesBuilder;
 
 struct VendorHubInfo;
 struct VendorHubInfoBuilder;
@@ -191,6 +202,21 @@ struct EndpointSessionMessageBuilder;
 
 struct EndpointSessionMessageDeliveryStatus;
 struct EndpointSessionMessageDeliveryStatusBuilder;
+
+struct DataFlowId;
+struct DataFlowIdBuilder;
+
+struct RegisterDataFlowSink;
+struct RegisterDataFlowSinkBuilder;
+
+struct UnregisterDataFlowSink;
+struct UnregisterDataFlowSinkBuilder;
+
+struct DataFlowStopped;
+struct DataFlowStoppedBuilder;
+
+struct DataFlowAlert;
+struct DataFlowAlertBuilder;
 
 struct HostAddress;
 
@@ -376,29 +402,28 @@ inline const char *EnumNameBtSnoopDirection(BtSnoopDirection e) {
 enum class ChannelInfo : uint8_t {
   NONE = 0,
   LeCocChannelInfo = 1,
+  RfcommChannelInfo = 2,
   MIN = NONE,
-  MAX = LeCocChannelInfo
+  MAX = RfcommChannelInfo
 };
 
-inline const ChannelInfo (&EnumValuesChannelInfo())[2] {
-  static const ChannelInfo values[] = {
-    ChannelInfo::NONE,
-    ChannelInfo::LeCocChannelInfo
-  };
+inline const ChannelInfo (&EnumValuesChannelInfo())[3] {
+  static const ChannelInfo values[] = {ChannelInfo::NONE,
+                                       ChannelInfo::LeCocChannelInfo,
+                                       ChannelInfo::RfcommChannelInfo};
   return values;
 }
 
 inline const char * const *EnumNamesChannelInfo() {
-  static const char * const names[3] = {
-    "NONE",
-    "LeCocChannelInfo",
-    nullptr
-  };
+  static const char *const names[4] = {"NONE", "LeCocChannelInfo",
+                                       "RfcommChannelInfo", nullptr};
   return names;
 }
 
 inline const char *EnumNameChannelInfo(ChannelInfo e) {
-  if (flatbuffers::IsOutRange(e, ChannelInfo::NONE, ChannelInfo::LeCocChannelInfo)) return "";
+  if (flatbuffers::IsOutRange(e, ChannelInfo::NONE,
+                              ChannelInfo::RfcommChannelInfo))
+    return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesChannelInfo()[index];
 }
@@ -409,6 +434,11 @@ template<typename T> struct ChannelInfoTraits {
 
 template<> struct ChannelInfoTraits<chre::fbs::LeCocChannelInfo> {
   static const ChannelInfo enum_value = ChannelInfo::LeCocChannelInfo;
+};
+
+template <>
+struct ChannelInfoTraits<chre::fbs::RfcommChannelInfo> {
+  static const ChannelInfo enum_value = ChannelInfo::RfcommChannelInfo;
 };
 
 bool VerifyChannelInfo(flatbuffers::Verifier &verifier, const void *obj, ChannelInfo type);
@@ -692,129 +722,139 @@ enum class ChreMessage : uint8_t {
   BtSocketCapabilitiesResponse = 49,
   AddServiceToEndpoint = 50,
   EndpointReady = 51,
+  RegisterDataFlowSink = 52,
+  UnregisterDataFlowSink = 53,
+  DataFlowStopped = 54,
+  DataFlowAlert = 55,
   MIN = NONE,
-  MAX = EndpointReady
+  MAX = DataFlowAlert
 };
 
-inline const ChreMessage (&EnumValuesChreMessage())[52] {
+inline const ChreMessage (&EnumValuesChreMessage())[56] {
   static const ChreMessage values[] = {
-    ChreMessage::NONE,
-    ChreMessage::NanoappMessage,
-    ChreMessage::HubInfoRequest,
-    ChreMessage::HubInfoResponse,
-    ChreMessage::NanoappListRequest,
-    ChreMessage::NanoappListResponse,
-    ChreMessage::LoadNanoappRequest,
-    ChreMessage::LoadNanoappResponse,
-    ChreMessage::UnloadNanoappRequest,
-    ChreMessage::UnloadNanoappResponse,
-    ChreMessage::LogMessage,
-    ChreMessage::TimeSyncMessage,
-    ChreMessage::DebugDumpRequest,
-    ChreMessage::DebugDumpData,
-    ChreMessage::DebugDumpResponse,
-    ChreMessage::TimeSyncRequest,
-    ChreMessage::LowPowerMicAccessRequest,
-    ChreMessage::LowPowerMicAccessRelease,
-    ChreMessage::SettingChangeMessage,
-    ChreMessage::LogMessageV2,
-    ChreMessage::SelfTestRequest,
-    ChreMessage::SelfTestResponse,
-    ChreMessage::HostEndpointConnected,
-    ChreMessage::HostEndpointDisconnected,
-    ChreMessage::MetricLog,
-    ChreMessage::BatchedMetricLog,
-    ChreMessage::NanConfigurationRequest,
-    ChreMessage::NanConfigurationUpdate,
-    ChreMessage::DebugConfiguration,
-    ChreMessage::PulseRequest,
-    ChreMessage::PulseResponse,
-    ChreMessage::NanoappTokenDatabaseInfo,
-    ChreMessage::MessageDeliveryStatus,
-    ChreMessage::BtSocketOpen,
-    ChreMessage::BtSocketOpenResponse,
-    ChreMessage::BtSocketClose,
-    ChreMessage::BtSocketCloseResponse,
-    ChreMessage::GetMessageHubsAndEndpointsRequest,
-    ChreMessage::GetMessageHubsAndEndpointsResponse,
-    ChreMessage::RegisterMessageHub,
-    ChreMessage::UnregisterMessageHub,
-    ChreMessage::RegisterEndpoint,
-    ChreMessage::UnregisterEndpoint,
-    ChreMessage::OpenEndpointSessionRequest,
-    ChreMessage::EndpointSessionOpened,
-    ChreMessage::EndpointSessionClosed,
-    ChreMessage::EndpointSessionMessage,
-    ChreMessage::EndpointSessionMessageDeliveryStatus,
-    ChreMessage::BtSocketCapabilitiesRequest,
-    ChreMessage::BtSocketCapabilitiesResponse,
-    ChreMessage::AddServiceToEndpoint,
-    ChreMessage::EndpointReady
-  };
+      ChreMessage::NONE,
+      ChreMessage::NanoappMessage,
+      ChreMessage::HubInfoRequest,
+      ChreMessage::HubInfoResponse,
+      ChreMessage::NanoappListRequest,
+      ChreMessage::NanoappListResponse,
+      ChreMessage::LoadNanoappRequest,
+      ChreMessage::LoadNanoappResponse,
+      ChreMessage::UnloadNanoappRequest,
+      ChreMessage::UnloadNanoappResponse,
+      ChreMessage::LogMessage,
+      ChreMessage::TimeSyncMessage,
+      ChreMessage::DebugDumpRequest,
+      ChreMessage::DebugDumpData,
+      ChreMessage::DebugDumpResponse,
+      ChreMessage::TimeSyncRequest,
+      ChreMessage::LowPowerMicAccessRequest,
+      ChreMessage::LowPowerMicAccessRelease,
+      ChreMessage::SettingChangeMessage,
+      ChreMessage::LogMessageV2,
+      ChreMessage::SelfTestRequest,
+      ChreMessage::SelfTestResponse,
+      ChreMessage::HostEndpointConnected,
+      ChreMessage::HostEndpointDisconnected,
+      ChreMessage::MetricLog,
+      ChreMessage::BatchedMetricLog,
+      ChreMessage::NanConfigurationRequest,
+      ChreMessage::NanConfigurationUpdate,
+      ChreMessage::DebugConfiguration,
+      ChreMessage::PulseRequest,
+      ChreMessage::PulseResponse,
+      ChreMessage::NanoappTokenDatabaseInfo,
+      ChreMessage::MessageDeliveryStatus,
+      ChreMessage::BtSocketOpen,
+      ChreMessage::BtSocketOpenResponse,
+      ChreMessage::BtSocketClose,
+      ChreMessage::BtSocketCloseResponse,
+      ChreMessage::GetMessageHubsAndEndpointsRequest,
+      ChreMessage::GetMessageHubsAndEndpointsResponse,
+      ChreMessage::RegisterMessageHub,
+      ChreMessage::UnregisterMessageHub,
+      ChreMessage::RegisterEndpoint,
+      ChreMessage::UnregisterEndpoint,
+      ChreMessage::OpenEndpointSessionRequest,
+      ChreMessage::EndpointSessionOpened,
+      ChreMessage::EndpointSessionClosed,
+      ChreMessage::EndpointSessionMessage,
+      ChreMessage::EndpointSessionMessageDeliveryStatus,
+      ChreMessage::BtSocketCapabilitiesRequest,
+      ChreMessage::BtSocketCapabilitiesResponse,
+      ChreMessage::AddServiceToEndpoint,
+      ChreMessage::EndpointReady,
+      ChreMessage::RegisterDataFlowSink,
+      ChreMessage::UnregisterDataFlowSink,
+      ChreMessage::DataFlowStopped,
+      ChreMessage::DataFlowAlert};
   return values;
 }
 
 inline const char * const *EnumNamesChreMessage() {
-  static const char * const names[53] = {
-    "NONE",
-    "NanoappMessage",
-    "HubInfoRequest",
-    "HubInfoResponse",
-    "NanoappListRequest",
-    "NanoappListResponse",
-    "LoadNanoappRequest",
-    "LoadNanoappResponse",
-    "UnloadNanoappRequest",
-    "UnloadNanoappResponse",
-    "LogMessage",
-    "TimeSyncMessage",
-    "DebugDumpRequest",
-    "DebugDumpData",
-    "DebugDumpResponse",
-    "TimeSyncRequest",
-    "LowPowerMicAccessRequest",
-    "LowPowerMicAccessRelease",
-    "SettingChangeMessage",
-    "LogMessageV2",
-    "SelfTestRequest",
-    "SelfTestResponse",
-    "HostEndpointConnected",
-    "HostEndpointDisconnected",
-    "MetricLog",
-    "BatchedMetricLog",
-    "NanConfigurationRequest",
-    "NanConfigurationUpdate",
-    "DebugConfiguration",
-    "PulseRequest",
-    "PulseResponse",
-    "NanoappTokenDatabaseInfo",
-    "MessageDeliveryStatus",
-    "BtSocketOpen",
-    "BtSocketOpenResponse",
-    "BtSocketClose",
-    "BtSocketCloseResponse",
-    "GetMessageHubsAndEndpointsRequest",
-    "GetMessageHubsAndEndpointsResponse",
-    "RegisterMessageHub",
-    "UnregisterMessageHub",
-    "RegisterEndpoint",
-    "UnregisterEndpoint",
-    "OpenEndpointSessionRequest",
-    "EndpointSessionOpened",
-    "EndpointSessionClosed",
-    "EndpointSessionMessage",
-    "EndpointSessionMessageDeliveryStatus",
-    "BtSocketCapabilitiesRequest",
-    "BtSocketCapabilitiesResponse",
-    "AddServiceToEndpoint",
-    "EndpointReady",
-    nullptr
-  };
+  static const char *const names[57] = {"NONE",
+                                        "NanoappMessage",
+                                        "HubInfoRequest",
+                                        "HubInfoResponse",
+                                        "NanoappListRequest",
+                                        "NanoappListResponse",
+                                        "LoadNanoappRequest",
+                                        "LoadNanoappResponse",
+                                        "UnloadNanoappRequest",
+                                        "UnloadNanoappResponse",
+                                        "LogMessage",
+                                        "TimeSyncMessage",
+                                        "DebugDumpRequest",
+                                        "DebugDumpData",
+                                        "DebugDumpResponse",
+                                        "TimeSyncRequest",
+                                        "LowPowerMicAccessRequest",
+                                        "LowPowerMicAccessRelease",
+                                        "SettingChangeMessage",
+                                        "LogMessageV2",
+                                        "SelfTestRequest",
+                                        "SelfTestResponse",
+                                        "HostEndpointConnected",
+                                        "HostEndpointDisconnected",
+                                        "MetricLog",
+                                        "BatchedMetricLog",
+                                        "NanConfigurationRequest",
+                                        "NanConfigurationUpdate",
+                                        "DebugConfiguration",
+                                        "PulseRequest",
+                                        "PulseResponse",
+                                        "NanoappTokenDatabaseInfo",
+                                        "MessageDeliveryStatus",
+                                        "BtSocketOpen",
+                                        "BtSocketOpenResponse",
+                                        "BtSocketClose",
+                                        "BtSocketCloseResponse",
+                                        "GetMessageHubsAndEndpointsRequest",
+                                        "GetMessageHubsAndEndpointsResponse",
+                                        "RegisterMessageHub",
+                                        "UnregisterMessageHub",
+                                        "RegisterEndpoint",
+                                        "UnregisterEndpoint",
+                                        "OpenEndpointSessionRequest",
+                                        "EndpointSessionOpened",
+                                        "EndpointSessionClosed",
+                                        "EndpointSessionMessage",
+                                        "EndpointSessionMessageDeliveryStatus",
+                                        "BtSocketCapabilitiesRequest",
+                                        "BtSocketCapabilitiesResponse",
+                                        "AddServiceToEndpoint",
+                                        "EndpointReady",
+                                        "RegisterDataFlowSink",
+                                        "UnregisterDataFlowSink",
+                                        "DataFlowStopped",
+                                        "DataFlowAlert",
+                                        nullptr};
   return names;
 }
 
 inline const char *EnumNameChreMessage(ChreMessage e) {
-  if (flatbuffers::IsOutRange(e, ChreMessage::NONE, ChreMessage::EndpointReady)) return "";
+  if (flatbuffers::IsOutRange(e, ChreMessage::NONE, ChreMessage::DataFlowAlert))
+    return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesChreMessage()[index];
 }
@@ -1027,8 +1067,61 @@ template<> struct ChreMessageTraits<chre::fbs::EndpointReady> {
   static const ChreMessage enum_value = ChreMessage::EndpointReady;
 };
 
+template <>
+struct ChreMessageTraits<chre::fbs::RegisterDataFlowSink> {
+  static const ChreMessage enum_value = ChreMessage::RegisterDataFlowSink;
+};
+
+template <>
+struct ChreMessageTraits<chre::fbs::UnregisterDataFlowSink> {
+  static const ChreMessage enum_value = ChreMessage::UnregisterDataFlowSink;
+};
+
+template <>
+struct ChreMessageTraits<chre::fbs::DataFlowStopped> {
+  static const ChreMessage enum_value = ChreMessage::DataFlowStopped;
+};
+
+template <>
+struct ChreMessageTraits<chre::fbs::DataFlowAlert> {
+  static const ChreMessage enum_value = ChreMessage::DataFlowAlert;
+};
+
 bool VerifyChreMessage(flatbuffers::Verifier &verifier, const void *obj, ChreMessage type);
 bool VerifyChreMessageVector(flatbuffers::Verifier &verifier, const flatbuffers::Vector<flatbuffers::Offset<void>> *values, const flatbuffers::Vector<uint8_t> *types);
+
+/// Represents a version of support for shared data flows.
+FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(2)
+SharedDataLibraryVersion FLATBUFFERS_FINAL_CLASS {
+ private:
+  uint8_t major_;
+  uint8_t minor_;
+  uint16_t patch_;
+
+ public:
+  SharedDataLibraryVersion() {
+    memset(static_cast<void *>(this), 0, sizeof(SharedDataLibraryVersion));
+  }
+  SharedDataLibraryVersion(uint8_t _major, uint8_t _minor, uint16_t _patch)
+      : major_(flatbuffers::EndianScalar(_major)),
+        minor_(flatbuffers::EndianScalar(_minor)),
+        patch_(flatbuffers::EndianScalar(_patch)) {}
+  /// Major version, which denotes compatibility-breaking changes. Different
+  /// struct definitions will be added for major version updates.
+  /// NOTE: This must be greater than 0.
+  uint8_t major() const {
+    return flatbuffers::EndianScalar(major_);
+  }
+  /// Minor version, which denotes backwards-compatible feature additions.
+  uint8_t minor() const {
+    return flatbuffers::EndianScalar(minor_);
+  }
+  /// Patch version, which denotes backwards-compatible minor changes.
+  uint16_t patch() const {
+    return flatbuffers::EndianScalar(patch_);
+  }
+};
+FLATBUFFERS_STRUCT_END(SharedDataLibraryVersion, 4);
 
 FLATBUFFERS_MANUALLY_ALIGNED_STRUCT(2) HostAddress FLATBUFFERS_FINAL_CLASS {
  private:
@@ -3387,6 +3480,126 @@ inline flatbuffers::Offset<LeCocChannelInfo> CreateLeCocChannelInfo(
   return builder_.Finish();
 }
 
+struct RfcommChannelInfo FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
+  typedef RfcommChannelInfoBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_LOCALCID = 4,
+    VT_REMOTECID = 6,
+    VT_LOCALMTU = 8,
+    VT_REMOTEMTU = 10,
+    VT_INITIALRXCREDITS = 12,
+    VT_INITIALTXCREDITS = 14,
+    VT_DLCI = 16,
+    VT_MAXFRAMESIZE = 18,
+    VT_MUXINITIATOR = 20
+  };
+  int32_t localCid() const {
+    return GetField<int32_t>(VT_LOCALCID, 0);
+  }
+  int32_t remoteCid() const {
+    return GetField<int32_t>(VT_REMOTECID, 0);
+  }
+  int32_t localMtu() const {
+    return GetField<int32_t>(VT_LOCALMTU, 0);
+  }
+  int32_t remoteMtu() const {
+    return GetField<int32_t>(VT_REMOTEMTU, 0);
+  }
+  int32_t initialRxCredits() const {
+    return GetField<int32_t>(VT_INITIALRXCREDITS, 0);
+  }
+  int32_t initialTxCredits() const {
+    return GetField<int32_t>(VT_INITIALTXCREDITS, 0);
+  }
+  int32_t dlci() const {
+    return GetField<int32_t>(VT_DLCI, 0);
+  }
+  int32_t maxFrameSize() const {
+    return GetField<int32_t>(VT_MAXFRAMESIZE, 0);
+  }
+  bool muxInitiator() const {
+    return GetField<uint8_t>(VT_MUXINITIATOR, 0) != 0;
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<int32_t>(verifier, VT_LOCALCID) &&
+           VerifyField<int32_t>(verifier, VT_REMOTECID) &&
+           VerifyField<int32_t>(verifier, VT_LOCALMTU) &&
+           VerifyField<int32_t>(verifier, VT_REMOTEMTU) &&
+           VerifyField<int32_t>(verifier, VT_INITIALRXCREDITS) &&
+           VerifyField<int32_t>(verifier, VT_INITIALTXCREDITS) &&
+           VerifyField<int32_t>(verifier, VT_DLCI) &&
+           VerifyField<int32_t>(verifier, VT_MAXFRAMESIZE) &&
+           VerifyField<uint8_t>(verifier, VT_MUXINITIATOR) &&
+           verifier.EndTable();
+  }
+};
+
+struct RfcommChannelInfoBuilder {
+  typedef RfcommChannelInfo Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_localCid(int32_t localCid) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_LOCALCID, localCid, 0);
+  }
+  void add_remoteCid(int32_t remoteCid) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_REMOTECID, remoteCid, 0);
+  }
+  void add_localMtu(int32_t localMtu) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_LOCALMTU, localMtu, 0);
+  }
+  void add_remoteMtu(int32_t remoteMtu) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_REMOTEMTU, remoteMtu, 0);
+  }
+  void add_initialRxCredits(int32_t initialRxCredits) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_INITIALRXCREDITS,
+                             initialRxCredits, 0);
+  }
+  void add_initialTxCredits(int32_t initialTxCredits) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_INITIALTXCREDITS,
+                             initialTxCredits, 0);
+  }
+  void add_dlci(int32_t dlci) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_DLCI, dlci, 0);
+  }
+  void add_maxFrameSize(int32_t maxFrameSize) {
+    fbb_.AddElement<int32_t>(RfcommChannelInfo::VT_MAXFRAMESIZE, maxFrameSize,
+                             0);
+  }
+  void add_muxInitiator(bool muxInitiator) {
+    fbb_.AddElement<uint8_t>(RfcommChannelInfo::VT_MUXINITIATOR,
+                             static_cast<uint8_t>(muxInitiator), 0);
+  }
+  explicit RfcommChannelInfoBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  RfcommChannelInfoBuilder &operator=(const RfcommChannelInfoBuilder &);
+  flatbuffers::Offset<RfcommChannelInfo> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<RfcommChannelInfo>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<RfcommChannelInfo> CreateRfcommChannelInfo(
+    flatbuffers::FlatBufferBuilder &_fbb, int32_t localCid = 0,
+    int32_t remoteCid = 0, int32_t localMtu = 0, int32_t remoteMtu = 0,
+    int32_t initialRxCredits = 0, int32_t initialTxCredits = 0,
+    int32_t dlci = 0, int32_t maxFrameSize = 0, bool muxInitiator = false) {
+  RfcommChannelInfoBuilder builder_(_fbb);
+  builder_.add_maxFrameSize(maxFrameSize);
+  builder_.add_dlci(dlci);
+  builder_.add_initialTxCredits(initialTxCredits);
+  builder_.add_initialRxCredits(initialRxCredits);
+  builder_.add_remoteMtu(remoteMtu);
+  builder_.add_localMtu(localMtu);
+  builder_.add_remoteCid(remoteCid);
+  builder_.add_localCid(localCid);
+  builder_.add_muxInitiator(muxInitiator);
+  return builder_.Finish();
+}
+
 struct BtSocketOpen FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   typedef BtSocketOpenBuilder Builder;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
@@ -3417,6 +3630,12 @@ struct BtSocketOpen FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   const chre::fbs::LeCocChannelInfo *channelInfo_as_LeCocChannelInfo() const {
     return channelInfo_type() == chre::fbs::ChannelInfo::LeCocChannelInfo ? static_cast<const chre::fbs::LeCocChannelInfo *>(channelInfo()) : nullptr;
   }
+  const chre::fbs::RfcommChannelInfo *channelInfo_as_RfcommChannelInfo() const {
+    return channelInfo_type() == chre::fbs::ChannelInfo::RfcommChannelInfo
+               ? static_cast<const chre::fbs::RfcommChannelInfo *>(
+                     channelInfo())
+               : nullptr;
+  }
   int64_t hubId() const {
     return GetField<int64_t>(VT_HUBID, 0);
   }
@@ -3440,6 +3659,12 @@ struct BtSocketOpen FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
 
 template<> inline const chre::fbs::LeCocChannelInfo *BtSocketOpen::channelInfo_as<chre::fbs::LeCocChannelInfo>() const {
   return channelInfo_as_LeCocChannelInfo();
+}
+
+template <>
+inline const chre::fbs::RfcommChannelInfo *
+BtSocketOpen::channelInfo_as<chre::fbs::RfcommChannelInfo>() const {
+  return channelInfo_as_RfcommChannelInfo();
 }
 
 struct BtSocketOpenBuilder {
@@ -3890,6 +4115,119 @@ inline flatbuffers::Offset<BtSocketCapabilitiesResponse> CreateBtSocketCapabilit
   return builder_.Finish();
 }
 
+/// Represents a version of support for shared data flows. The major, minor, and
+/// patch versions are determined by the version of shared memory support
+/// library used by the endpoint (see
+/// /system/chre/data_flow:contexthub_data_flow).
+/// minimumCompatibleMajorVersion is used to determine whether the endpoint uses
+/// any capabilities that require a minimum version of the support library.
+struct SharedDataSupportVersion FLATBUFFERS_FINAL_CLASS
+    : private flatbuffers::Table {
+  typedef SharedDataSupportVersionBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_VERSION = 4,
+    VT_MINIMUMCOMPATIBLEMAJORVERSION = 6
+  };
+  /// This endpoint's version of the shared data flow implementation.
+  const chre::fbs::SharedDataLibraryVersion *version() const {
+    return GetStruct<const chre::fbs::SharedDataLibraryVersion *>(VT_VERSION);
+  }
+  /// Minimum major version the endpoint can interact with.
+  uint8_t minimumCompatibleMajorVersion() const {
+    return GetField<uint8_t>(VT_MINIMUMCOMPATIBLEMAJORVERSION, 0);
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<chre::fbs::SharedDataLibraryVersion>(verifier,
+                                                            VT_VERSION) &&
+           VerifyField<uint8_t>(verifier, VT_MINIMUMCOMPATIBLEMAJORVERSION) &&
+           verifier.EndTable();
+  }
+};
+
+struct SharedDataSupportVersionBuilder {
+  typedef SharedDataSupportVersion Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_version(const chre::fbs::SharedDataLibraryVersion *version) {
+    fbb_.AddStruct(SharedDataSupportVersion::VT_VERSION, version);
+  }
+  void add_minimumCompatibleMajorVersion(
+      uint8_t minimumCompatibleMajorVersion) {
+    fbb_.AddElement<uint8_t>(
+        SharedDataSupportVersion::VT_MINIMUMCOMPATIBLEMAJORVERSION,
+        minimumCompatibleMajorVersion, 0);
+  }
+  explicit SharedDataSupportVersionBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  SharedDataSupportVersionBuilder &operator=(
+      const SharedDataSupportVersionBuilder &);
+  flatbuffers::Offset<SharedDataSupportVersion> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<SharedDataSupportVersion>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<SharedDataSupportVersion>
+CreateSharedDataSupportVersion(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    const chre::fbs::SharedDataLibraryVersion *version = 0,
+    uint8_t minimumCompatibleMajorVersion = 0) {
+  SharedDataSupportVersionBuilder builder_(_fbb);
+  builder_.add_version(version);
+  builder_.add_minimumCompatibleMajorVersion(minimumCompatibleMajorVersion);
+  return builder_.Finish();
+}
+
+/// Describes the level of support for shared data flows with offload endpoints.
+struct SharedDataCapabilities FLATBUFFERS_FINAL_CLASS
+    : private flatbuffers::Table {
+  typedef SharedDataCapabilitiesBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_DATAFLOWSSUPPORTED = 4
+  };
+  /// Whether shared data flows to/from offload endpoints are supported.
+  bool dataFlowsSupported() const {
+    return GetField<uint8_t>(VT_DATAFLOWSSUPPORTED, 0) != 0;
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<uint8_t>(verifier, VT_DATAFLOWSSUPPORTED) &&
+           verifier.EndTable();
+  }
+};
+
+struct SharedDataCapabilitiesBuilder {
+  typedef SharedDataCapabilities Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_dataFlowsSupported(bool dataFlowsSupported) {
+    fbb_.AddElement<uint8_t>(SharedDataCapabilities::VT_DATAFLOWSSUPPORTED,
+                             static_cast<uint8_t>(dataFlowsSupported), 0);
+  }
+  explicit SharedDataCapabilitiesBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  SharedDataCapabilitiesBuilder &operator=(
+      const SharedDataCapabilitiesBuilder &);
+  flatbuffers::Offset<SharedDataCapabilities> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<SharedDataCapabilities>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<SharedDataCapabilities> CreateSharedDataCapabilities(
+    flatbuffers::FlatBufferBuilder &_fbb, bool dataFlowsSupported = false) {
+  SharedDataCapabilitiesBuilder builder_(_fbb);
+  builder_.add_dataFlowsSupported(dataFlowsSupported);
+  return builder_.Finish();
+}
+
 struct VendorHubInfo FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   typedef VendorHubInfoBuilder Builder;
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
@@ -3978,7 +4316,8 @@ struct MessageHub FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
     VT_ID = 4,
     VT_DETAILS_TYPE = 6,
-    VT_DETAILS = 8
+    VT_DETAILS = 8,
+    VT_SHAREDDATACAPABILITIES = 10
   };
   /// The hub id. -1 is reserved and 0 is invalid. 0x416e64726f696400 represents
   /// the ContextHub service.
@@ -3999,12 +4338,19 @@ struct MessageHub FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   const chre::fbs::VendorHubInfo *details_as_VendorHubInfo() const {
     return details_type() == chre::fbs::MessageHubDetails::VendorHubInfo ? static_cast<const chre::fbs::VendorHubInfo *>(details()) : nullptr;
   }
+  /// Shared data capabilities of the hub.
+  const chre::fbs::SharedDataCapabilities *sharedDataCapabilities() const {
+    return GetPointer<const chre::fbs::SharedDataCapabilities *>(
+        VT_SHAREDDATACAPABILITIES);
+  }
   bool Verify(flatbuffers::Verifier &verifier) const {
     return VerifyTableStart(verifier) &&
            VerifyField<int64_t>(verifier, VT_ID) &&
            VerifyField<uint8_t>(verifier, VT_DETAILS_TYPE) &&
            VerifyOffset(verifier, VT_DETAILS) &&
            VerifyMessageHubDetails(verifier, details(), details_type()) &&
+           VerifyOffset(verifier, VT_SHAREDDATACAPABILITIES) &&
+           verifier.VerifyTable(sharedDataCapabilities()) &&
            verifier.EndTable();
   }
 };
@@ -4030,6 +4376,12 @@ struct MessageHubBuilder {
   void add_details(flatbuffers::Offset<void> details) {
     fbb_.AddOffset(MessageHub::VT_DETAILS, details);
   }
+  void add_sharedDataCapabilities(
+      flatbuffers::Offset<chre::fbs::SharedDataCapabilities>
+          sharedDataCapabilities) {
+    fbb_.AddOffset(MessageHub::VT_SHAREDDATACAPABILITIES,
+                   sharedDataCapabilities);
+  }
   explicit MessageHubBuilder(flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -4043,12 +4395,15 @@ struct MessageHubBuilder {
 };
 
 inline flatbuffers::Offset<MessageHub> CreateMessageHub(
-    flatbuffers::FlatBufferBuilder &_fbb,
-    int64_t id = 0,
-    chre::fbs::MessageHubDetails details_type = chre::fbs::MessageHubDetails::NONE,
-    flatbuffers::Offset<void> details = 0) {
+    flatbuffers::FlatBufferBuilder &_fbb, int64_t id = 0,
+    chre::fbs::MessageHubDetails details_type =
+        chre::fbs::MessageHubDetails::NONE,
+    flatbuffers::Offset<void> details = 0,
+    flatbuffers::Offset<chre::fbs::SharedDataCapabilities>
+        sharedDataCapabilities = 0) {
   MessageHubBuilder builder_(_fbb);
   builder_.add_id(id);
+  builder_.add_sharedDataCapabilities(sharedDataCapabilities);
   builder_.add_details(details);
   builder_.add_details_type(details_type);
   return builder_.Finish();
@@ -4294,7 +4649,9 @@ struct EndpointInfo FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
     VT_NAME = 8,
     VT_VERSION = 10,
     VT_REQUIRED_PERMISSIONS = 12,
-    VT_SERVICES = 14
+    VT_SERVICES = 14,
+    VT_TAG = 16,
+    VT_SHAREDDATASUPPORTVERSION = 18
   };
   const chre::fbs::EndpointId *id() const {
     return GetPointer<const chre::fbs::EndpointId *>(VT_ID);
@@ -4302,7 +4659,7 @@ struct EndpointInfo FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   chre::fbs::EndpointType type() const {
     return static_cast<chre::fbs::EndpointType>(GetField<uint8_t>(VT_TYPE, 0));
   }
-  /// Endpoing name. Nominally a UTF-8 string, but note that we're not using
+  /// Endpoint name. Nominally a UTF-8 string, but note that we're not using
   /// the built-in "string" data type from FlatBuffers here, because the
   /// generated C++ uses std::string which is not well-supported in CHRE.
   const flatbuffers::Vector<int8_t> *name() const {
@@ -4318,18 +4675,29 @@ struct EndpointInfo FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   const flatbuffers::Vector<flatbuffers::Offset<chre::fbs::Service>> *services() const {
     return GetPointer<const flatbuffers::Vector<flatbuffers::Offset<chre::fbs::Service>> *>(VT_SERVICES);
   }
+  /// The tag associated with this endpoint.
+  const flatbuffers::Vector<int8_t> *tag() const {
+    return GetPointer<const flatbuffers::Vector<int8_t> *>(VT_TAG);
+  }
+  /// The latest version of the shared data flow implementation this endpoint
+  /// supports.
+  const chre::fbs::SharedDataSupportVersion *sharedDataSupportVersion() const {
+    return GetPointer<const chre::fbs::SharedDataSupportVersion *>(
+        VT_SHAREDDATASUPPORTVERSION);
+  }
   bool Verify(flatbuffers::Verifier &verifier) const {
-    return VerifyTableStart(verifier) &&
-           VerifyOffset(verifier, VT_ID) &&
+    return VerifyTableStart(verifier) && VerifyOffset(verifier, VT_ID) &&
            verifier.VerifyTable(id()) &&
            VerifyField<uint8_t>(verifier, VT_TYPE) &&
-           VerifyOffset(verifier, VT_NAME) &&
-           verifier.VerifyVector(name()) &&
+           VerifyOffset(verifier, VT_NAME) && verifier.VerifyVector(name()) &&
            VerifyField<uint32_t>(verifier, VT_VERSION) &&
            VerifyField<uint32_t>(verifier, VT_REQUIRED_PERMISSIONS) &&
            VerifyOffset(verifier, VT_SERVICES) &&
            verifier.VerifyVector(services()) &&
            verifier.VerifyVectorOfTables(services()) &&
+           VerifyOffset(verifier, VT_TAG) && verifier.VerifyVector(tag()) &&
+           VerifyOffset(verifier, VT_SHAREDDATASUPPORTVERSION) &&
+           verifier.VerifyTable(sharedDataSupportVersion()) &&
            verifier.EndTable();
   }
 };
@@ -4356,6 +4724,15 @@ struct EndpointInfoBuilder {
   void add_services(flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<chre::fbs::Service>>> services) {
     fbb_.AddOffset(EndpointInfo::VT_SERVICES, services);
   }
+  void add_tag(flatbuffers::Offset<flatbuffers::Vector<int8_t>> tag) {
+    fbb_.AddOffset(EndpointInfo::VT_TAG, tag);
+  }
+  void add_sharedDataSupportVersion(
+      flatbuffers::Offset<chre::fbs::SharedDataSupportVersion>
+          sharedDataSupportVersion) {
+    fbb_.AddOffset(EndpointInfo::VT_SHAREDDATASUPPORTVERSION,
+                   sharedDataSupportVersion);
+  }
   explicit EndpointInfoBuilder(flatbuffers::FlatBufferBuilder &_fbb)
         : fbb_(_fbb) {
     start_ = fbb_.StartTable();
@@ -4373,10 +4750,16 @@ inline flatbuffers::Offset<EndpointInfo> CreateEndpointInfo(
     flatbuffers::Offset<chre::fbs::EndpointId> id = 0,
     chre::fbs::EndpointType type = chre::fbs::EndpointType::INVALID,
     flatbuffers::Offset<flatbuffers::Vector<int8_t>> name = 0,
-    uint32_t version = 0,
-    uint32_t required_permissions = 0,
-    flatbuffers::Offset<flatbuffers::Vector<flatbuffers::Offset<chre::fbs::Service>>> services = 0) {
+    uint32_t version = 0, uint32_t required_permissions = 0,
+    flatbuffers::Offset<
+        flatbuffers::Vector<flatbuffers::Offset<chre::fbs::Service>>>
+        services = 0,
+    flatbuffers::Offset<flatbuffers::Vector<int8_t>> tag = 0,
+    flatbuffers::Offset<chre::fbs::SharedDataSupportVersion>
+        sharedDataSupportVersion = 0) {
   EndpointInfoBuilder builder_(_fbb);
+  builder_.add_sharedDataSupportVersion(sharedDataSupportVersion);
+  builder_.add_tag(tag);
   builder_.add_services(services);
   builder_.add_required_permissions(required_permissions);
   builder_.add_version(version);
@@ -4390,20 +4773,19 @@ inline flatbuffers::Offset<EndpointInfo> CreateEndpointInfoDirect(
     flatbuffers::FlatBufferBuilder &_fbb,
     flatbuffers::Offset<chre::fbs::EndpointId> id = 0,
     chre::fbs::EndpointType type = chre::fbs::EndpointType::INVALID,
-    const std::vector<int8_t> *name = nullptr,
-    uint32_t version = 0,
+    const std::vector<int8_t> *name = nullptr, uint32_t version = 0,
     uint32_t required_permissions = 0,
-    const std::vector<flatbuffers::Offset<chre::fbs::Service>> *services = nullptr) {
+    const std::vector<flatbuffers::Offset<chre::fbs::Service>> *services =
+        nullptr,
+    const std::vector<int8_t> *tag = nullptr,
+    flatbuffers::Offset<chre::fbs::SharedDataSupportVersion>
+        sharedDataSupportVersion = 0) {
   auto name__ = name ? _fbb.CreateVector<int8_t>(*name) : 0;
   auto services__ = services ? _fbb.CreateVector<flatbuffers::Offset<chre::fbs::Service>>(*services) : 0;
-  return chre::fbs::CreateEndpointInfo(
-      _fbb,
-      id,
-      type,
-      name__,
-      version,
-      required_permissions,
-      services__);
+  auto tag__ = tag ? _fbb.CreateVector<int8_t>(*tag) : 0;
+  return chre::fbs::CreateEndpointInfo(_fbb, id, type, name__, version,
+                                       required_permissions, services__, tag__,
+                                       sharedDataSupportVersion);
 }
 
 struct RegisterEndpoint FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
@@ -5104,6 +5486,413 @@ inline flatbuffers::Offset<EndpointSessionMessageDeliveryStatus> CreateEndpointS
   return builder_.Finish();
 }
 
+struct DataFlowId FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
+  typedef DataFlowIdBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_HUBID = 4,
+    VT_ID = 6
+  };
+  /// Id of the hub the data flow source endpoint is on
+  int64_t hubId() const {
+    return GetField<int64_t>(VT_HUBID, 0);
+  }
+  /// Id of the data flow scoped to hubId
+  int32_t id() const {
+    return GetField<int32_t>(VT_ID, 0);
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyField<int64_t>(verifier, VT_HUBID) &&
+           VerifyField<int32_t>(verifier, VT_ID) && verifier.EndTable();
+  }
+};
+
+struct DataFlowIdBuilder {
+  typedef DataFlowId Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_hubId(int64_t hubId) {
+    fbb_.AddElement<int64_t>(DataFlowId::VT_HUBID, hubId, 0);
+  }
+  void add_id(int32_t id) {
+    fbb_.AddElement<int32_t>(DataFlowId::VT_ID, id, 0);
+  }
+  explicit DataFlowIdBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  DataFlowIdBuilder &operator=(const DataFlowIdBuilder &);
+  flatbuffers::Offset<DataFlowId> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<DataFlowId>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<DataFlowId> CreateDataFlowId(
+    flatbuffers::FlatBufferBuilder &_fbb, int64_t hubId = 0, int32_t id = 0) {
+  DataFlowIdBuilder builder_(_fbb);
+  builder_.add_hubId(hubId);
+  builder_.add_id(id);
+  return builder_.Finish();
+}
+
+struct RegisterDataFlowSink FLATBUFFERS_FINAL_CLASS
+    : private flatbuffers::Table {
+  typedef RegisterDataFlowSinkBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_DATAFLOWID = 4,
+    VT_SOURCEID = 6,
+    VT_SINKID = 8,
+    VT_PRIMARYREGIONID = 10,
+    VT_METADATAOFFSET = 12,
+    VT_SINKMETADATAREGIONID = 14,
+    VT_SINKMETADATAOFFSET = 16,
+    VT_MSG = 18
+  };
+  /// Id of the data flow
+  const chre::fbs::DataFlowId *dataFlowId() const {
+    return GetPointer<const chre::fbs::DataFlowId *>(VT_DATAFLOWID);
+  }
+  /// Id of the data flow source endpoint
+  const chre::fbs::EndpointId *sourceId() const {
+    return GetPointer<const chre::fbs::EndpointId *>(VT_SOURCEID);
+  }
+  /// Id of the endpoint being registered as a sink
+  const chre::fbs::EndpointId *sinkId() const {
+    return GetPointer<const chre::fbs::EndpointId *>(VT_SINKID);
+  }
+  /// Id of the primary region (contains the main metadata, data storage, and
+  /// possibly sink metadata)
+  int32_t primaryRegionId() const {
+    return GetField<int32_t>(VT_PRIMARYREGIONID, 0);
+  }
+  /// Offset of the metadata in the primary region
+  uint32_t metadataOffset() const {
+    return GetField<uint32_t>(VT_METADATAOFFSET, 0);
+  }
+  /// Optional id of the region containing the metadata of the new sink. Should
+  /// be set to -1 if the sink metadata is in the primary region.
+  int32_t sinkMetadataRegionId() const {
+    return GetField<int32_t>(VT_SINKMETADATAREGIONID, 0);
+  }
+  /// Offset of the sink metadata in either the primary or sink-specific region
+  /// depending on whether sinkMetadataRegionId is provided
+  uint32_t sinkMetadataOffset() const {
+    return GetField<uint32_t>(VT_SINKMETADATAOFFSET, 0);
+  }
+  /// Optional message used to pass this registration over an existing
+  /// session
+  const chre::fbs::EndpointSessionMessage *msg() const {
+    return GetPointer<const chre::fbs::EndpointSessionMessage *>(VT_MSG);
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_DATAFLOWID) &&
+           verifier.VerifyTable(dataFlowId()) &&
+           VerifyOffset(verifier, VT_SOURCEID) &&
+           verifier.VerifyTable(sourceId()) &&
+           VerifyOffset(verifier, VT_SINKID) &&
+           verifier.VerifyTable(sinkId()) &&
+           VerifyField<int32_t>(verifier, VT_PRIMARYREGIONID) &&
+           VerifyField<uint32_t>(verifier, VT_METADATAOFFSET) &&
+           VerifyField<int32_t>(verifier, VT_SINKMETADATAREGIONID) &&
+           VerifyField<uint32_t>(verifier, VT_SINKMETADATAOFFSET) &&
+           VerifyOffset(verifier, VT_MSG) && verifier.VerifyTable(msg()) &&
+           verifier.EndTable();
+  }
+};
+
+struct RegisterDataFlowSinkBuilder {
+  typedef RegisterDataFlowSink Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_dataFlowId(flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId) {
+    fbb_.AddOffset(RegisterDataFlowSink::VT_DATAFLOWID, dataFlowId);
+  }
+  void add_sourceId(flatbuffers::Offset<chre::fbs::EndpointId> sourceId) {
+    fbb_.AddOffset(RegisterDataFlowSink::VT_SOURCEID, sourceId);
+  }
+  void add_sinkId(flatbuffers::Offset<chre::fbs::EndpointId> sinkId) {
+    fbb_.AddOffset(RegisterDataFlowSink::VT_SINKID, sinkId);
+  }
+  void add_primaryRegionId(int32_t primaryRegionId) {
+    fbb_.AddElement<int32_t>(RegisterDataFlowSink::VT_PRIMARYREGIONID,
+                             primaryRegionId, 0);
+  }
+  void add_metadataOffset(uint32_t metadataOffset) {
+    fbb_.AddElement<uint32_t>(RegisterDataFlowSink::VT_METADATAOFFSET,
+                              metadataOffset, 0);
+  }
+  void add_sinkMetadataRegionId(int32_t sinkMetadataRegionId) {
+    fbb_.AddElement<int32_t>(RegisterDataFlowSink::VT_SINKMETADATAREGIONID,
+                             sinkMetadataRegionId, 0);
+  }
+  void add_sinkMetadataOffset(uint32_t sinkMetadataOffset) {
+    fbb_.AddElement<uint32_t>(RegisterDataFlowSink::VT_SINKMETADATAOFFSET,
+                              sinkMetadataOffset, 0);
+  }
+  void add_msg(flatbuffers::Offset<chre::fbs::EndpointSessionMessage> msg) {
+    fbb_.AddOffset(RegisterDataFlowSink::VT_MSG, msg);
+  }
+  explicit RegisterDataFlowSinkBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  RegisterDataFlowSinkBuilder &operator=(const RegisterDataFlowSinkBuilder &);
+  flatbuffers::Offset<RegisterDataFlowSink> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<RegisterDataFlowSink>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<RegisterDataFlowSink> CreateRegisterDataFlowSink(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId = 0,
+    flatbuffers::Offset<chre::fbs::EndpointId> sourceId = 0,
+    flatbuffers::Offset<chre::fbs::EndpointId> sinkId = 0,
+    int32_t primaryRegionId = 0, uint32_t metadataOffset = 0,
+    int32_t sinkMetadataRegionId = 0, uint32_t sinkMetadataOffset = 0,
+    flatbuffers::Offset<chre::fbs::EndpointSessionMessage> msg = 0) {
+  RegisterDataFlowSinkBuilder builder_(_fbb);
+  builder_.add_msg(msg);
+  builder_.add_sinkMetadataOffset(sinkMetadataOffset);
+  builder_.add_sinkMetadataRegionId(sinkMetadataRegionId);
+  builder_.add_metadataOffset(metadataOffset);
+  builder_.add_primaryRegionId(primaryRegionId);
+  builder_.add_sinkId(sinkId);
+  builder_.add_sourceId(sourceId);
+  builder_.add_dataFlowId(dataFlowId);
+  return builder_.Finish();
+}
+
+struct UnregisterDataFlowSink FLATBUFFERS_FINAL_CLASS
+    : private flatbuffers::Table {
+  typedef UnregisterDataFlowSinkBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_DATAFLOWID = 4,
+    VT_ENDPOINTID = 6
+  };
+  /// Id of the data flow
+  const chre::fbs::DataFlowId *dataFlowId() const {
+    return GetPointer<const chre::fbs::DataFlowId *>(VT_DATAFLOWID);
+  }
+  /// Id of the endpoint being removed from the flow
+  const chre::fbs::EndpointId *endpointId() const {
+    return GetPointer<const chre::fbs::EndpointId *>(VT_ENDPOINTID);
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_DATAFLOWID) &&
+           verifier.VerifyTable(dataFlowId()) &&
+           VerifyOffset(verifier, VT_ENDPOINTID) &&
+           verifier.VerifyTable(endpointId()) && verifier.EndTable();
+  }
+};
+
+struct UnregisterDataFlowSinkBuilder {
+  typedef UnregisterDataFlowSink Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_dataFlowId(flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId) {
+    fbb_.AddOffset(UnregisterDataFlowSink::VT_DATAFLOWID, dataFlowId);
+  }
+  void add_endpointId(flatbuffers::Offset<chre::fbs::EndpointId> endpointId) {
+    fbb_.AddOffset(UnregisterDataFlowSink::VT_ENDPOINTID, endpointId);
+  }
+  explicit UnregisterDataFlowSinkBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  UnregisterDataFlowSinkBuilder &operator=(
+      const UnregisterDataFlowSinkBuilder &);
+  flatbuffers::Offset<UnregisterDataFlowSink> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<UnregisterDataFlowSink>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<UnregisterDataFlowSink> CreateUnregisterDataFlowSink(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId = 0,
+    flatbuffers::Offset<chre::fbs::EndpointId> endpointId = 0) {
+  UnregisterDataFlowSinkBuilder builder_(_fbb);
+  builder_.add_endpointId(endpointId);
+  builder_.add_dataFlowId(dataFlowId);
+  return builder_.Finish();
+}
+
+struct DataFlowStopped FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
+  typedef DataFlowStoppedBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_DATAFLOWID = 4,
+    VT_DESTINATIONIDS = 6
+  };
+  /// Id of the data flow that stopped
+  const chre::fbs::DataFlowId *dataFlowId() const {
+    return GetPointer<const chre::fbs::DataFlowId *>(VT_DATAFLOWID);
+  }
+  /// Optional id(s) of the endpoints to notify. This is not necessary when
+  /// sending this message to the HAL as it can look up the relevant endpoints
+  const flatbuffers::Vector<flatbuffers::Offset<chre::fbs::EndpointId>> *
+  destinationIds() const {
+    return GetPointer<const flatbuffers::Vector<
+        flatbuffers::Offset<chre::fbs::EndpointId>> *>(VT_DESTINATIONIDS);
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_DATAFLOWID) &&
+           verifier.VerifyTable(dataFlowId()) &&
+           VerifyOffset(verifier, VT_DESTINATIONIDS) &&
+           verifier.VerifyVector(destinationIds()) &&
+           verifier.VerifyVectorOfTables(destinationIds()) &&
+           verifier.EndTable();
+  }
+};
+
+struct DataFlowStoppedBuilder {
+  typedef DataFlowStopped Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_dataFlowId(flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId) {
+    fbb_.AddOffset(DataFlowStopped::VT_DATAFLOWID, dataFlowId);
+  }
+  void add_destinationIds(
+      flatbuffers::Offset<
+          flatbuffers::Vector<flatbuffers::Offset<chre::fbs::EndpointId>>>
+          destinationIds) {
+    fbb_.AddOffset(DataFlowStopped::VT_DESTINATIONIDS, destinationIds);
+  }
+  explicit DataFlowStoppedBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  DataFlowStoppedBuilder &operator=(const DataFlowStoppedBuilder &);
+  flatbuffers::Offset<DataFlowStopped> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<DataFlowStopped>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<DataFlowStopped> CreateDataFlowStopped(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId = 0,
+    flatbuffers::Offset<
+        flatbuffers::Vector<flatbuffers::Offset<chre::fbs::EndpointId>>>
+        destinationIds = 0) {
+  DataFlowStoppedBuilder builder_(_fbb);
+  builder_.add_destinationIds(destinationIds);
+  builder_.add_dataFlowId(dataFlowId);
+  return builder_.Finish();
+}
+
+inline flatbuffers::Offset<DataFlowStopped> CreateDataFlowStoppedDirect(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId = 0,
+    const std::vector<flatbuffers::Offset<chre::fbs::EndpointId>>
+        *destinationIds = nullptr) {
+  auto destinationIds__ =
+      destinationIds
+          ? _fbb.CreateVector<flatbuffers::Offset<chre::fbs::EndpointId>>(
+                *destinationIds)
+          : 0;
+  return chre::fbs::CreateDataFlowStopped(_fbb, dataFlowId, destinationIds__);
+}
+
+struct DataFlowAlert FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
+  typedef DataFlowAlertBuilder Builder;
+  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
+    VT_DATAFLOWID = 4,
+    VT_RECEIVERIDS = 6,
+    VT_WAKING = 8
+  };
+  /// Id of the data flow the alert is associated with
+  const chre::fbs::DataFlowId *dataFlowId() const {
+    return GetPointer<const chre::fbs::DataFlowId *>(VT_DATAFLOWID);
+  }
+  /// Id(s) of the receiving endpoint(s)
+  const flatbuffers::Vector<flatbuffers::Offset<chre::fbs::EndpointId>> *
+  receiverIds() const {
+    return GetPointer<const flatbuffers::Vector<
+        flatbuffers::Offset<chre::fbs::EndpointId>> *>(VT_RECEIVERIDS);
+  }
+  /// Whether the alert should be sent in a way that wakes up the destination
+  /// core, takes wakelocks, etc.
+  bool waking() const {
+    return GetField<uint8_t>(VT_WAKING, 0) != 0;
+  }
+  bool Verify(flatbuffers::Verifier &verifier) const {
+    return VerifyTableStart(verifier) &&
+           VerifyOffset(verifier, VT_DATAFLOWID) &&
+           verifier.VerifyTable(dataFlowId()) &&
+           VerifyOffset(verifier, VT_RECEIVERIDS) &&
+           verifier.VerifyVector(receiverIds()) &&
+           verifier.VerifyVectorOfTables(receiverIds()) &&
+           VerifyField<uint8_t>(verifier, VT_WAKING) && verifier.EndTable();
+  }
+};
+
+struct DataFlowAlertBuilder {
+  typedef DataFlowAlert Table;
+  flatbuffers::FlatBufferBuilder &fbb_;
+  flatbuffers::uoffset_t start_;
+  void add_dataFlowId(flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId) {
+    fbb_.AddOffset(DataFlowAlert::VT_DATAFLOWID, dataFlowId);
+  }
+  void add_receiverIds(
+      flatbuffers::Offset<
+          flatbuffers::Vector<flatbuffers::Offset<chre::fbs::EndpointId>>>
+          receiverIds) {
+    fbb_.AddOffset(DataFlowAlert::VT_RECEIVERIDS, receiverIds);
+  }
+  void add_waking(bool waking) {
+    fbb_.AddElement<uint8_t>(DataFlowAlert::VT_WAKING,
+                             static_cast<uint8_t>(waking), 0);
+  }
+  explicit DataFlowAlertBuilder(flatbuffers::FlatBufferBuilder &_fbb)
+      : fbb_(_fbb) {
+    start_ = fbb_.StartTable();
+  }
+  DataFlowAlertBuilder &operator=(const DataFlowAlertBuilder &);
+  flatbuffers::Offset<DataFlowAlert> Finish() {
+    const auto end = fbb_.EndTable(start_);
+    auto o = flatbuffers::Offset<DataFlowAlert>(end);
+    return o;
+  }
+};
+
+inline flatbuffers::Offset<DataFlowAlert> CreateDataFlowAlert(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId = 0,
+    flatbuffers::Offset<
+        flatbuffers::Vector<flatbuffers::Offset<chre::fbs::EndpointId>>>
+        receiverIds = 0,
+    bool waking = false) {
+  DataFlowAlertBuilder builder_(_fbb);
+  builder_.add_receiverIds(receiverIds);
+  builder_.add_dataFlowId(dataFlowId);
+  builder_.add_waking(waking);
+  return builder_.Finish();
+}
+
+inline flatbuffers::Offset<DataFlowAlert> CreateDataFlowAlertDirect(
+    flatbuffers::FlatBufferBuilder &_fbb,
+    flatbuffers::Offset<chre::fbs::DataFlowId> dataFlowId = 0,
+    const std::vector<flatbuffers::Offset<chre::fbs::EndpointId>> *receiverIds =
+        nullptr,
+    bool waking = false) {
+  auto receiverIds__ =
+      receiverIds
+          ? _fbb.CreateVector<flatbuffers::Offset<chre::fbs::EndpointId>>(
+                *receiverIds)
+          : 0;
+  return chre::fbs::CreateDataFlowAlert(_fbb, dataFlowId, receiverIds__,
+                                        waking);
+}
+
 /// The top-level container that encapsulates all possible messages. Note that
 /// per FlatBuffers requirements, we can't use a union as the top-level
 /// structure (root type), so we must wrap it in a table.
@@ -5273,6 +6062,29 @@ struct MessageContainer FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   }
   const chre::fbs::EndpointReady *message_as_EndpointReady() const {
     return message_type() == chre::fbs::ChreMessage::EndpointReady ? static_cast<const chre::fbs::EndpointReady *>(message()) : nullptr;
+  }
+  const chre::fbs::RegisterDataFlowSink *message_as_RegisterDataFlowSink()
+      const {
+    return message_type() == chre::fbs::ChreMessage::RegisterDataFlowSink
+               ? static_cast<const chre::fbs::RegisterDataFlowSink *>(message())
+               : nullptr;
+  }
+  const chre::fbs::UnregisterDataFlowSink *message_as_UnregisterDataFlowSink()
+      const {
+    return message_type() == chre::fbs::ChreMessage::UnregisterDataFlowSink
+               ? static_cast<const chre::fbs::UnregisterDataFlowSink *>(
+                     message())
+               : nullptr;
+  }
+  const chre::fbs::DataFlowStopped *message_as_DataFlowStopped() const {
+    return message_type() == chre::fbs::ChreMessage::DataFlowStopped
+               ? static_cast<const chre::fbs::DataFlowStopped *>(message())
+               : nullptr;
+  }
+  const chre::fbs::DataFlowAlert *message_as_DataFlowAlert() const {
+    return message_type() == chre::fbs::ChreMessage::DataFlowAlert
+               ? static_cast<const chre::fbs::DataFlowAlert *>(message())
+               : nullptr;
   }
   /// The originating or destination client ID on the host side, used to direct
   /// responses only to the client that sent the request. Although initially
@@ -5497,6 +6309,30 @@ template<> inline const chre::fbs::EndpointReady *MessageContainer::message_as<c
   return message_as_EndpointReady();
 }
 
+template <>
+inline const chre::fbs::RegisterDataFlowSink *
+MessageContainer::message_as<chre::fbs::RegisterDataFlowSink>() const {
+  return message_as_RegisterDataFlowSink();
+}
+
+template <>
+inline const chre::fbs::UnregisterDataFlowSink *
+MessageContainer::message_as<chre::fbs::UnregisterDataFlowSink>() const {
+  return message_as_UnregisterDataFlowSink();
+}
+
+template <>
+inline const chre::fbs::DataFlowStopped *
+MessageContainer::message_as<chre::fbs::DataFlowStopped>() const {
+  return message_as_DataFlowStopped();
+}
+
+template <>
+inline const chre::fbs::DataFlowAlert *
+MessageContainer::message_as<chre::fbs::DataFlowAlert>() const {
+  return message_as_DataFlowAlert();
+}
+
 struct MessageContainerBuilder {
   typedef MessageContainer Table;
   flatbuffers::FlatBufferBuilder &fbb_;
@@ -5543,6 +6379,10 @@ inline bool VerifyChannelInfo(flatbuffers::Verifier &verifier, const void *obj, 
     }
     case ChannelInfo::LeCocChannelInfo: {
       auto ptr = reinterpret_cast<const chre::fbs::LeCocChannelInfo *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case ChannelInfo::RfcommChannelInfo: {
+      auto ptr = reinterpret_cast<const chre::fbs::RfcommChannelInfo *>(obj);
       return verifier.VerifyTable(ptr);
     }
     default: return true;
@@ -5797,6 +6637,23 @@ inline bool VerifyChreMessage(flatbuffers::Verifier &verifier, const void *obj, 
     }
     case ChreMessage::EndpointReady: {
       auto ptr = reinterpret_cast<const chre::fbs::EndpointReady *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case ChreMessage::RegisterDataFlowSink: {
+      auto ptr = reinterpret_cast<const chre::fbs::RegisterDataFlowSink *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case ChreMessage::UnregisterDataFlowSink: {
+      auto ptr =
+          reinterpret_cast<const chre::fbs::UnregisterDataFlowSink *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case ChreMessage::DataFlowStopped: {
+      auto ptr = reinterpret_cast<const chre::fbs::DataFlowStopped *>(obj);
+      return verifier.VerifyTable(ptr);
+    }
+    case ChreMessage::DataFlowAlert: {
+      auto ptr = reinterpret_cast<const chre::fbs::DataFlowAlert *>(obj);
       return verifier.VerifyTable(ptr);
     }
     default: return true;

@@ -15,6 +15,7 @@
  */
 #include "hal_client_manager.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 
@@ -462,6 +463,12 @@ bool HalClientManager::mutateEndpointIdFromHostIfNeeded(
   return true;
 }
 
+bool HalClientManager::isSystemServer(pid_t pid) {
+  const std::lock_guard<std::mutex> lock(mLock);
+  const Client *client = getClientByProcessId(pid);
+  return client != nullptr && client->uuid == kSystemServerUuid;
+}
+
 HostEndpointId HalClientManager::convertToOriginalEndpointId(
     const HostEndpointId &endpointId) {
   if (endpointId & kVendorEndpointIdBitMask) {
@@ -480,12 +487,11 @@ HalClientManager::HalClientManager(
   // Parses the file to construct a mapping from process names to client ids.
   Json::Value mappings;
   if (!getClientMappingsFromFile(mClientMappingFilePath, mappings)) {
-    // TODO(b/247124878): When the device was firstly booted up the file doesn't
-    //   exist which is expected. Consider to create a default file to avoid
-    //   confusions.
+    // The client ID mapping file does not exist on the first boot, which is
+    // expected. See b/247124878 for context.
     LOGW("Unable to find and read %s.", mClientMappingFilePath.c_str());
   } else {
-    for (int i = 0; i < mappings.size(); i++) {
+    for (Json::ArrayIndex i = 0; i < mappings.size(); i++) {
       Json::Value mapping = mappings[i];
       if (!mapping.isMember(kJsonClientId) || !mapping.isMember(kJsonUuid) ||
           !mapping.isMember(kJsonName)) {
@@ -529,6 +535,18 @@ HalClientManager::getNanoappInfoFromPendingLoadTransaction(
   }
   return std::make_optional<PendingLoadNanoappInfo>(
       mPendingLoadTransaction->getNanoappInfo());
+}
+
+std::optional<HalClientManager::PendingTransaction>
+HalClientManager::getPendingLoadTransaction() {
+  const std::lock_guard<std::mutex> lock(mLock);
+  return mPendingLoadTransaction;
+}
+
+std::optional<HalClientManager::PendingTransaction>
+HalClientManager::getPendingUnloadTransaction() {
+  const std::lock_guard<std::mutex> lock(mLock);
+  return mPendingUnloadTransaction;
 }
 
 void HalClientManager::resetPendingLoadTransaction() {

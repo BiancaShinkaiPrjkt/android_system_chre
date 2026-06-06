@@ -323,7 +323,25 @@ public class ContextHubTestConstants {
          * This message type should be used only for tests under the ContextHubServiceTestBase
          * framework.
          */
-        SERVICE_MESSAGE(0x0406);
+        SERVICE_MESSAGE(0x0406),
+
+        /**
+         * Explicit command to query a cached test result from a nanoapp.
+         *
+         * Used primarily for static nanoapps that perform their workload during
+         * boot and cache the result for the Host to query later. The nanoapp
+         * must respond to this message with a definitive test result:
+         * SUCCESS, FAILURE, or SKIPPED.
+         */
+        QUERY_RESULT(0x0407),
+
+        /**
+         * Explicit command to tear down a statically loaded test nanoapp.
+         *
+         * Sent by the Host during deinit() so the static nanoapp can reset
+         * its internal state for consecutive parameterized test runs.
+         */
+        TEST_TEARDOWN(0x8000);
 
         private final int mValue;
         MessageType(int value) {

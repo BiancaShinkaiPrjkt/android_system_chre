@@ -69,11 +69,28 @@ constexpr uint32_t kNanoappPermissions = 0
 #endif  // CHRE_TEST_NANOAPP_PERMS
     ;
 
+#ifndef NANOAPP_REQUESTED_THREAD_PRIORITY
+#define NANOAPP_REQUESTED_THREAD_PRIORITY \
+  NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL
+#endif  // CHRE_NSL_NANOAPP_REQUESTED_THREAD_PRIORITY
+
 #if defined(CHRE_SLPI_UIMG_ENABLED) || defined(CHRE_TCM_ENABLED)
 constexpr int kIsTcmNanoapp = 1;
 #else
 constexpr int kIsTcmNanoapp = 0;
 #endif  // CHRE_SLPI_UIMG_ENABLED
+
+//! The minimum CHRE API version required by the nanoapp.
+//! Back compatible features prior to this version are stripped out.
+//! The nanoapp loading will fail if this version is higher than the CHRE system
+//! version.
+#ifndef NANOAPP_MIN_CHRE_API_VERSION
+#define NANOAPP_MIN_CHRE_API_VERSION UINT32_C(0)
+#endif
+
+#define CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(version) \
+  (CHRE_FIRST_SUPPORTED_API_VERSION < (version) &&      \
+   NANOAPP_MIN_CHRE_API_VERSION < (version))
 
 #if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && defined(CHRE_NANOAPP_USES_GNSS)
 // Return a v1.3+ GnssLocationEvent for the nanoapp when running on a v1.2-
@@ -114,7 +131,7 @@ void nanoappHandleEventCompat(uint32_t senderInstanceId, uint16_t eventType,
 #if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && \
     defined(CHRE_NANOAPP_USES_BLE) &&            \
     defined(CHRE_FIRST_SUPPORTED_API_VERSION) && \
-    CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+    CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 void reverseServiceDataUuid(struct chreBleGenericFilter *filter) {
   if (filter->type != CHRE_BLE_AD_TYPE_SERVICE_DATA_WITH_UUID_16_LE ||
       filter->len == 0) {
@@ -146,7 +163,7 @@ bool serviceDataFilterEndianSwapRequired(
 #endif  // !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) &&
         // defined(CHRE_NANOAPP_USES_BLE) &&
         // defined(CHRE_FIRST_SUPPORTED_API_VERSION) &&
-        // CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+        // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
 }  // anonymous namespace
 
@@ -187,6 +204,9 @@ extern "C" DLL_EXPORT const struct chreNslNanoappInfo _chreNslDsoNanoappInfo = {
     },
     /* appVersionString */ _chreNanoappUnstableId,
     /* appPermissions */ kNanoappPermissions,
+    /* minChreApiVersion */ NANOAPP_MIN_CHRE_API_VERSION,
+    /* requestedThreadPriority */
+    NANOAPP_REQUESTED_THREAD_PRIORITY,
 };
 
 const struct chreNslNanoappInfo *getChreNslDsoNanoappInfo() {
@@ -215,14 +235,23 @@ const struct chreNslNanoappInfo *getChreNslDsoNanoappInfo() {
 
 namespace {
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+// Populate chreMsgEndpointInfo for CHRE API pre v1.12.
+void populateChreMsgEndpointInfoPre112(struct chreMsgEndpointInfo *info) {
+  info->tag[0] = '\0';
+  info->isNameValid = (info->name[0] != '\0');
+  info->isTagValid = 0;
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 // Populate chreNanoappInfo for CHRE API pre v1.8.
 void populateChreNanoappInfoPre18(struct chreNanoappInfo *info) {
   info->rpcServiceCount = 0;
   info->rpcServices = nullptr;
   memset(&info->reserved, 0, sizeof(info->reserved));
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
 }  // namespace
 
@@ -245,15 +274,15 @@ void populateChreNanoappInfoPre18(struct chreNanoappInfo *info) {
 
 #ifdef CHRE_NANOAPP_USES_AUDIO
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 bool chreAudioGetSource(uint32_t handle, struct chreAudioSource *audioSource) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreAudioGetSource);
   return (fptr != nullptr) ? fptr(handle, audioSource) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 bool chreAudioConfigureSource(uint32_t handle, bool enable,
                               uint64_t bufferDuration,
@@ -263,47 +292,47 @@ bool chreAudioConfigureSource(uint32_t handle, bool enable,
              ? fptr(handle, enable, bufferDuration, deliveryInterval)
              : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 bool chreAudioGetStatus(uint32_t handle, struct chreAudioSourceStatus *status) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreAudioGetStatus);
   return (fptr != nullptr) ? fptr(handle, status) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
 #endif /* CHRE_NANOAPP_USES_AUDIO */
 
 #ifdef CHRE_NANOAPP_USES_BLE
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 uint32_t chreBleGetCapabilities() {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleGetCapabilities);
   return (fptr != nullptr) ? fptr() : CHRE_BLE_CAPABILITIES_NONE;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 uint32_t chreBleGetFilterCapabilities() {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleGetFilterCapabilities);
   return (fptr != nullptr) ? fptr() : CHRE_BLE_FILTER_CAPABILITIES_NONE;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_7
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_7)
 WEAK_SYMBOL
 bool chreBleFlushAsync(const void *cookie) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleFlushAsync);
   return (fptr != nullptr) ? fptr(cookie) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_7 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_7)
 
 // NOTE: The backward compatibility provided by this stub is only needed below
 // CHRE v1.8 so we check the first API version for the platform against v1.8.
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 WEAK_SYMBOL
 bool chreBleStartScanAsync(chreBleScanMode mode, uint32_t reportDelayMs,
                            const struct chreBleScanFilter *filter) {
@@ -332,9 +361,9 @@ bool chreBleStartScanAsync(chreBleScanMode mode, uint32_t reportDelayMs,
   chreHeapFree(const_cast<chreBleGenericFilter *>(convertedFilter.scanFilters));
   return success;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_9
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_9)
 WEAK_SYMBOL
 bool chreBleStartScanAsyncV1_9(chreBleScanMode mode, uint32_t reportDelayMs,
                                const struct chreBleScanFilterV1_9 *filter,
@@ -348,17 +377,17 @@ bool chreBleStartScanAsyncV1_9(chreBleScanMode mode, uint32_t reportDelayMs,
   }
   return fptr(mode, reportDelayMs, filter, cookie);
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_9 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_9)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chreBleStopScanAsync() {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleStopScanAsync);
   return (fptr != nullptr) ? fptr() : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_9
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_9)
 WEAK_SYMBOL
 bool chreBleStopScanAsyncV1_9(const void *cookie) {
   if (chreGetApiVersion() < CHRE_API_VERSION_1_9) {
@@ -370,25 +399,25 @@ bool chreBleStopScanAsyncV1_9(const void *cookie) {
   }
   return fptr(cookie);
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_9 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_9)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 WEAK_SYMBOL
 bool chreBleReadRssiAsync(uint16_t connectionHandle, const void *cookie) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleReadRssiAsync);
   return (fptr != nullptr) ? fptr(connectionHandle, cookie) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 WEAK_SYMBOL
 bool chreBleGetScanStatus(struct chreBleScanStatus *status) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleGetScanStatus);
   return (fptr != nullptr) ? fptr(status) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_11
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_11)
 WEAK_SYMBOL
 bool chreBleSocketAccept(uint64_t socketId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleSocketAccept);
@@ -400,13 +429,13 @@ int32_t chreBleSocketSend(uint64_t socketId, const void *data, uint16_t length,
                           chreBleSocketPacketFreeFunction *freeCallback) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreBleSocketSend);
   return (fptr != nullptr) ? fptr(socketId, data, length, freeCallback)
-                           : CHRE_ERROR_NOT_SUPPORTED;
+                           : static_cast<uint32_t>(CHRE_ERROR_NOT_SUPPORTED);
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_11 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_11)
 
 #endif /* CHRE_NANOAPP_USES_BLE */
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 void chreConfigureHostSleepStateEvents(bool enable) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreConfigureHostSleepStateEvents);
@@ -414,27 +443,27 @@ void chreConfigureHostSleepStateEvents(bool enable) {
     fptr(enable);
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 bool chreIsHostAwake(void) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreIsHostAwake);
   return (fptr != nullptr) ? fptr() : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
 #ifdef CHRE_NANOAPP_USES_GNSS
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 bool chreGnssConfigurePassiveLocationListener(bool enable) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreGnssConfigurePassiveLocationListener);
   return (fptr != nullptr) ? fptr(enable) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_11
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_11)
 WEAK_SYMBOL
 bool chreGnssLocationSessionStartAsyncV1_11(uint32_t minIntervalMs,
                                             uint32_t minTimeToNextFixMs,
@@ -466,7 +495,7 @@ bool chreGnssMeasurementSessionStartAsyncV1_11(uint32_t minIntervalMs,
   }
   return false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_11 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_11)
 
 #endif /* CHRE_NANOAPP_USES_GNSS */
 
@@ -474,7 +503,7 @@ bool chreGnssMeasurementSessionStartAsyncV1_11(uint32_t minIntervalMs,
 
 // NOTE: The backward compatibility provided by this stub is only needed below
 // CHRE v1.5 so we check the first API version for the platform against v1.5.
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 WEAK_SYMBOL
 bool chreWifiRequestScanAsync(const struct chreWifiScanParams *params,
                               const void *cookie) {
@@ -491,46 +520,46 @@ bool chreWifiRequestScanAsync(const struct chreWifiScanParams *params,
     return fptr(params, cookie);
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 WEAK_SYMBOL
 bool chreWifiRequestRangingAsync(const struct chreWifiRangingParams *params,
                                  const void *cookie) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreWifiRequestRangingAsync);
   return (fptr != nullptr) ? fptr(params, cookie) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_2 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_2)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chreWifiNanRequestRangingAsync(
     const struct chreWifiNanRangingParams *params, const void *cookie) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreWifiNanRequestRangingAsync);
   return (fptr != nullptr) ? fptr(params, cookie) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chreWifiNanSubscribe(struct chreWifiNanSubscribeConfig *config,
                           const void *cookie) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreWifiNanSubscribe);
   return (fptr != nullptr) ? fptr(config, cookie) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chreWifiNanSubscribeCancel(uint32_t subscriptionID) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreWifiNanSubscribeCancel);
   return (fptr != nullptr) ? fptr(subscriptionID) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
 #endif /* CHRE_NANOAPP_USES_WIFI */
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 WEAK_SYMBOL
 bool chreSensorFind(uint8_t sensorType, uint8_t sensorIndex, uint32_t *handle) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorFind);
@@ -542,34 +571,53 @@ bool chreSensorFind(uint8_t sensorType, uint8_t sensorIndex, uint32_t *handle) {
     return false;
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_3
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 WEAK_SYMBOL
 bool chreSensorConfigureBiasEvents(uint32_t sensorHandle, bool enable) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorConfigureBiasEvents);
   return (fptr != nullptr) ? fptr(sensorHandle, enable) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_3 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_3
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 WEAK_SYMBOL
 bool chreSensorGetThreeAxisBias(uint32_t sensorHandle,
                                 struct chreSensorThreeAxisData *bias) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorGetThreeAxisBias);
   return (fptr != nullptr) ? fptr(sensorHandle, bias) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_3 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_3
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 WEAK_SYMBOL
 bool chreSensorFlushAsync(uint32_t sensorHandle, const void *cookie) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorFlushAsync);
   return (fptr != nullptr) ? fptr(sensorHandle, cookie) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_3 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_4
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+WEAK_SYMBOL
+bool chreSensorConfigureAsync(uint32_t sensorHandle,
+                              enum chreSensorConfigureMode mode,
+                              uint64_t interval, uint64_t latency,
+                              const void *cookie) {
+  // TODO(b/515104406): Use chreSendEvent to perform fallback.
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorConfigureAsync);
+  return (fptr != nullptr) ? fptr(sensorHandle, mode, interval, latency, cookie)
+                           : false;
+}
+
+WEAK_SYMBOL
+uint32_t chreSensorGetCapabilities() {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorGetCapabilities);
+  return (fptr != nullptr) ? fptr() : CHRE_SENSOR_CAPABILITIES_NONE;
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 WEAK_SYMBOL
 void chreConfigureDebugDumpEvent(bool enable) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreConfigureDebugDumpEvent);
@@ -577,9 +625,9 @@ void chreConfigureDebugDumpEvent(bool enable) {
     fptr(enable);
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_4 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_4
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 WEAK_SYMBOL
 void chreDebugDumpLog(const char *formatStr, ...) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(platform_chreDebugDumpVaLog);
@@ -590,9 +638,9 @@ void chreDebugDumpLog(const char *formatStr, ...) {
     va_end(args);
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_4 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 WEAK_SYMBOL
 bool chreSendMessageWithPermissions(void *message, size_t messageSize,
                                     uint32_t messageType, uint16_t hostEndpoint,
@@ -607,9 +655,9 @@ bool chreSendMessageWithPermissions(void *message, size_t messageSize,
                                          hostEndpoint, freeCallback);
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_10
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_10)
 WEAK_SYMBOL
 bool chreSendReliableMessageAsync(void *message, size_t messageSize,
                                   uint32_t messageType, uint16_t hostEndpoint,
@@ -624,16 +672,22 @@ bool chreSendReliableMessageAsync(void *message, size_t messageSize,
     return false;
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_10 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_10)
 
 // Begin endpoint messaging APIs
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_11
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_11)
 WEAK_SYMBOL
 bool chreMsgGetEndpointInfo(uint64_t hubId, uint64_t endpointId,
                             struct chreMsgEndpointInfo *info) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreMsgGetEndpointInfo);
-  return fptr != nullptr ? fptr(hubId, endpointId, info) : false;
+  bool success = (fptr != nullptr) ? fptr(hubId, endpointId, info) : false;
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+  if (success && chreGetApiVersion() < CHRE_API_VERSION_1_12) {
+    populateChreMsgEndpointInfoPre112(info);
+  }
+#endif
+  return success;
 }
 
 WEAK_SYMBOL
@@ -687,11 +741,192 @@ bool chreMsgSend(void *message, size_t messageSize, uint32_t messageType,
                                 messagePermissions, freeCallback)
                          : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_11 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_11)
 
 // End endpoint messaging APIs
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5
+// Begin data flow APIs
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+WEAK_SYMBOL
+uint32_t chreDataFlowCreateAsync(
+    uint32_t sinkDomains, uint64_t minAverageWriteIntervalNs,
+    uint32_t maxAverageWriteBandwidthBytesPerSecond, uint32_t sinkPermissions,
+    uint32_t elementSize, uint32_t alignment, uint32_t minElementCount,
+    uint32_t maxElementCount, const char *name, uint32_t *dataFlowId) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowCreateAsync);
+  return fptr != nullptr
+             ? fptr(sinkDomains, minAverageWriteIntervalNs,
+                    maxAverageWriteBandwidthBytesPerSecond, sinkPermissions,
+                    elementSize, alignment, minElementCount, maxElementCount,
+                    name, dataFlowId)
+             : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowDestroy(uint32_t dataFlowId) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowDestroy);
+  return fptr != nullptr ? fptr(dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceAddSinkAsync(
+    uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
+    const struct chreDataFlowSinkPolicy *sinkPolicy) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceAddSinkAsync);
+  return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
+    uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
+    const struct chreDataFlowSinkPolicy *sinkPolicy, void *message,
+    size_t messageSize, uint32_t messageType, uint16_t sessionId,
+    uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceAddSinkOverSessionAsync);
+  return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy,
+                                message, messageSize, messageType, sessionId,
+                                messagePermissions, freeCallback)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceConfigureSink(
+    uint64_t hubId, uint64_t endpointId, uint32_t dataFlowId,
+    const struct chreDataFlowSinkPolicy *sinkPolicy) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceConfigureSink);
+  return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceReserve(uint32_t dataFlowId, uint32_t numBytes,
+                                   void **data, uint32_t *reservedBytes) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceReserve);
+  return fptr != nullptr ? fptr(dataFlowId, numBytes, data, reservedBytes)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceCommit);
+  return fptr != nullptr ? fptr(dataFlowId, numBytes)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
+                                uint32_t numBytes, bool allOrNothing,
+                                uint32_t *numberOfBytesPushed) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourcePush);
+  return fptr != nullptr ? fptr(dataFlowId, data, numBytes, allOrNothing,
+                                numberOfBytesPushed)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
+                                                      uint32_t size) {
+  auto *fptr =
+      CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceTruncateCurVariableElement);
+  return fptr != nullptr ? fptr(dataFlowId, size)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId, bool includeReserved,
+                                   uint32_t *size) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetSize);
+  return fptr != nullptr ? fptr(dataFlowId, includeReserved, size)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceGetCapacity(uint32_t dataFlowId,
+                                       uint32_t *capacity) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetCapacity);
+  return fptr != nullptr ? fptr(dataFlowId, capacity)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkEnable(uint64_t hubId, uint32_t dataFlowId) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkEnable);
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkDisable(uint64_t hubId, uint32_t dataFlowId) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkDisable);
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetState);
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkPeek(uint64_t hubId, uint32_t dataFlowId,
+                              uint32_t numRequestedBytes, const void **data,
+                              uint32_t *numBytes) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkPeek);
+  return fptr != nullptr
+             ? fptr(hubId, dataFlowId, numRequestedBytes, data, numBytes)
+             : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
+                                 uint32_t numBytes) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkRelease);
+  return fptr != nullptr ? fptr(hubId, dataFlowId, numBytes)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkPop(uint64_t hubId, uint32_t dataFlowId, void *data,
+                             uint32_t *numBytes) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkPop);
+  return fptr != nullptr ? fptr(hubId, dataFlowId, data, numBytes)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkSeek(uint64_t hubId, uint32_t dataFlowId,
+                              uint32_t offset) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkSeek);
+  return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
+                                   uint32_t *offset) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetOffset);
+  return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId,
+                                                    uint32_t dataFlowId,
+                                                    uint32_t *size) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetHeadVariableElementSize);
+  return fptr != nullptr ? fptr(hubId, dataFlowId, size)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
+
+// End data flow APIs
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 WEAK_SYMBOL
 int8_t chreUserSettingGetState(uint8_t setting) {
   int8_t settingState = CHRE_USER_SETTING_STATE_UNKNOWN;
@@ -701,9 +936,9 @@ int8_t chreUserSettingGetState(uint8_t setting) {
   }
   return settingState;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 WEAK_SYMBOL
 void chreUserSettingConfigureEvents(uint8_t setting, bool enable) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreUserSettingConfigureEvents);
@@ -711,38 +946,38 @@ void chreUserSettingConfigureEvents(uint8_t setting, bool enable) {
     fptr(setting, enable);
   }
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_5 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_5)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chreConfigureHostEndpointNotifications(uint16_t hostEndpointId,
                                             bool enable) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreConfigureHostEndpointNotifications);
   return (fptr != nullptr) ? fptr(hostEndpointId, enable) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chrePublishRpcServices(struct chreNanoappRpcService *services,
                             size_t numServices) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chrePublishRpcServices);
   return (fptr != nullptr) ? fptr(services, numServices) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 WEAK_SYMBOL
 bool chreGetHostEndpointInfo(uint16_t hostEndpointId,
                              struct chreHostEndpointInfo *info) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreGetHostEndpointInfo);
   return (fptr != nullptr) ? fptr(hostEndpointId, info) : false;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_6 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_6)
 
 // NOTE: The backward compatibility provided by this stub is only needed below
 // CHRE v1.8 so we check the first API version for the platform against v1.8.
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 bool chreGetNanoappInfoByAppId(uint64_t appId, struct chreNanoappInfo *info) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreGetNanoappInfoByAppId);
   bool success = (fptr != nullptr) ? fptr(appId, info) : false;
@@ -751,11 +986,11 @@ bool chreGetNanoappInfoByAppId(uint64_t appId, struct chreNanoappInfo *info) {
   }
   return success;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
 // NOTE: The backward compatibility provided by this stub is only needed below
 // CHRE v1.8 so we check the first API version for the platform against v1.8.
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 bool chreGetNanoappInfoByInstanceId(uint32_t instanceId,
                                     struct chreNanoappInfo *info) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreGetNanoappInfoByInstanceId);
@@ -765,22 +1000,22 @@ bool chreGetNanoappInfoByInstanceId(uint32_t instanceId,
   }
   return success;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_8 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_8)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_10
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_10)
 WEAK_SYMBOL
 uint32_t chreGetCapabilities() {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreGetCapabilities);
   return (fptr != nullptr) ? fptr() : CHRE_CAPABILITIES_NONE;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_10 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_10)
 
-#if CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_10
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_10)
 WEAK_SYMBOL
 uint32_t chreGetMessageToHostMaxSize() {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreGetMessageToHostMaxSize);
   return (fptr != nullptr) ? fptr() : CHRE_MESSAGE_TO_HOST_MAX_SIZE;
 }
-#endif /* CHRE_FIRST_SUPPORTED_API_VERSION < CHRE_API_VERSION_1_10 */
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_10)
 
 #endif  // !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT)

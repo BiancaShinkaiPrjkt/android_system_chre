@@ -221,7 +221,7 @@ void SendMessageToHostTest::prepTestMemory() {
   for (size_t i = 0; i < 2; i++) {
     size_t messageSize = i == 0 ? chreGetMessageToHostMaxSize() + 1
                                 : chreGetMessageToHostMaxSize();
-    sLargeMessageData[i] = chreHeapAlloc(messageSize);
+    sLargeMessageData[i] = chreHeapAlloc(static_cast<uint32_t>(messageSize));
     if (sLargeMessageData[i] == nullptr) {
       EXPECT_FAIL_RETURN("Insufficient heap memory for test");
     }
@@ -266,6 +266,12 @@ bool SendMessageToHostTest::sendMessageToHost(
 
 SendMessageToHostTest::SendMessageToHostTest() : Test(CHRE_API_VERSION_1_10) {}
 
+SendMessageToHostTest::~SendMessageToHostTest() {
+  // Reset to default true as enabled by
+  // system/chre/apps/test/chqts/src/general_test/app.cc
+  gUseNycMessageHack = true;
+}
+
 void SendMessageToHostTest::setUp(uint32_t messageSize,
                                   const void * /* message */) {
   // TODO(b/32114261): We need this hackery so we can get the raw bytes
@@ -275,6 +281,7 @@ void SendMessageToHostTest::setUp(uint32_t messageSize,
   gUseNycMessageHack = false;
 
   sInMethod = true;
+  sFinishedBitmask = 0;
   if (messageSize != 0) {
     EXPECT_FAIL_RETURN(
         "SendMessageToHost message expects 0 additional bytes, got ",
