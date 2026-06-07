@@ -49,11 +49,7 @@ extern "C" {
  * @param mapIntoTcm Indicates whether the elfBinary should be mapped into
  *     tightly coupled memory.
  */
-#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
 void *dlopenbuf(void *elfBinary, size_t elfLen, bool mapIntoTcm);
-#else
-void *dlopenbuf(void *elfBinary, bool mapIntoTcm);
-#endif
 
 /**
  * Returns a (function) pointer to the symbol named by the input argument.

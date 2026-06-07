@@ -422,12 +422,8 @@ void NanoappLoader::MemoryMapping::wipeCache() const {
   wipeSystemCaches(reinterpret_cast<uintptr_t>(mAddr), mMemorySpan);
 }
 
-#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
 NanoappLoader *NanoappLoader::create(void *elfInput, size_t elfLen,
                                      bool mapIntoTcm) {
-#else
-NanoappLoader *NanoappLoader::create(void *elfInput, bool mapIntoTcm) {
-#endif
   if (elfInput == nullptr) {
     LOGE("Elf header must not be null");
     return nullptr;
@@ -439,11 +435,7 @@ NanoappLoader *NanoappLoader::create(void *elfInput, bool mapIntoTcm) {
     LOG_OOM();
     return nullptr;
   }
-#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
   new (loader) NanoappLoader(elfInput, elfLen, mapIntoTcm);
-#else
-  new (loader) NanoappLoader(elfInput, mapIntoTcm);
-#endif
 
   if (loader->open()) {
     return loader;
