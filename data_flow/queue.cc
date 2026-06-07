@@ -1418,13 +1418,14 @@ ConsumerBase::ConsumerBase(const Region &region, Queue &queue,
                            MemoryAccess *memAccess)
     : mRegion(region),
       mRemoteNotifyFn(std::move(remoteNotifyFn)),
-      kBlockLayout{baseBlockLayout.size() + queue.blockCapacityBytes,
-                   baseBlockLayout.alignment()},
       mQueue(&queue),
       mDesc(&desc),
       mMemAccess(memAccess),
       kBlockCapacity(queue.blockCapacityBytes),
-      kDataOffset(dataOffset) {}
+      kDataOffset(dataOffset) {
+  kBlockLayout = pw::allocator::Layout(baseBlockLayout.size() + kBlockCapacity,
+                                       baseBlockLayout.alignment());
+}
 
 pw::Result<BlockHeader *> ConsumerBase::blockFromOffset(const char *methodName,
                                                         const char *fieldName,
@@ -1443,6 +1444,13 @@ pw::Status ConsumerBase::initialize(
         "queue "
         "or vice versa");
     return pw::Status::FailedPrecondition();
+  }
+  if (kBlockCapacity == 0 ||
+      kBlockCapacity > mRegion.size - sizeof(VariableDataBlockHeader)) {
+    PW_LOG_ERROR("ConsumerBase::initialize: Invalid block capacity %" PRIu32
+                 " for region size %" PRIu32,
+                 kBlockCapacity, mRegion.size);
+    return pw::Status::InvalidArgument();
   }
   auto consumerFlags = ::chre::AtomicUint32Ref(mDesc->sinkFlags).load();
   mCurrentFlags = ::chre::AtomicUint32Ref(mDesc->sourceFlags).load();

@@ -1222,7 +1222,8 @@ inline constexpr pw::Result<ObjType *> fromOffset(
   if (offset == kOffsetInvalid && allowNull) {
     return nullptr;
   }
-  if (offset != kOffsetInvalid && offset <= region.size - layout.size()) {
+  if (offset != kOffsetInvalid && layout.size() <= region.size &&
+      offset <= region.size - layout.size()) {
     // All objects that would be accessed this way are allocated with fixed
     // alignment, however we should still check against bad values at runtime.
     if (auto addr = region.base + offset; !(addr & (layout.alignment() - 1))) {
