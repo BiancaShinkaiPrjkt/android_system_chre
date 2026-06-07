@@ -205,11 +205,7 @@ bool PlatformNanoapp::openNanoapp() {
     if (mDsoHandle != nullptr) {
       LOGE("Trying to reopen an existing buffer");
     } else {
-#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
       mDsoHandle = dlopenbuf(mAppBinary, mAppBinaryLen, false /* mapIntoTcm */);
-#else
-      mDsoHandle = dlopenbuf(mAppBinary, false /* mapIntoTcm */);
-#endif
       success = verifyNanoappInfo();
     }
   }
