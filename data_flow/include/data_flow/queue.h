@@ -294,6 +294,8 @@ class ConsumerManager {
   internal::ProducerBase *mProducer;
 };
 
+template <typename ProducerType>
+class ProducerPeerBase;
 template <typename ElementType>
 class ProducerPeer;
 
@@ -500,7 +502,8 @@ class Producer : protected internal::ProducerBase {
   }
 
  protected:
-  friend class ::android::contexthub::data_flow::ProducerPeer<ElementType>;
+  friend class ProducerPeerBase<Producer<ElementType>>;
+  friend class ProducerPeer<ElementType>;
 
   Producer(const AllocatorRegion &region, internal::Queue &queue,
            size_t blockCapacity, size_t maxBlockCount, size_t minBlockCount,
@@ -821,6 +824,7 @@ class VariableDataProducer : protected internal::ProducerBase {
   using Base::size;
 
  protected:
+  friend class ProducerPeerBase<VariableDataProducer>;
   friend class VarDataProducerPeer;
 
   VariableDataProducer(const AllocatorRegion &region, internal::Queue &queue,
@@ -842,8 +846,9 @@ class VariableDataProducer : protected internal::ProducerBase {
    *
    * Clears the first element index in the new block.
    */
-  pw::Status enterNextBlock(internal::BlockHeader *&block, uint32_t *correction,
-                            uint32_t &index, bool doOneTimeTransitionOps,
+  pw::Status enterNextBlock(internal::ShadowBlockNode *&block,
+                            uint32_t *correction, uint32_t &index,
+                            bool doOneTimeTransitionOps,
                             const uint32_t *writeIndex) override;
 
   internal::InitBlockFn getInitBlockFn() override {

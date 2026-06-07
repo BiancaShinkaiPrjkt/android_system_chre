@@ -38,25 +38,63 @@
 
 namespace android::contexthub::data_flow {
 
-template <typename ElementType>
-class ProducerPeer {
+template <typename ProducerType>
+class ProducerPeerBase {
  public:
-  explicit ProducerPeer(Producer<ElementType> &producer)
-      : mProducer(producer) {}
+  explicit ProducerPeerBase(ProducerType &producer) : mProducer(producer) {}
 
-  template <typename Fn, typename... Args>
-  void forAllConsumers(uint16_t excludeMask, const Fn &fn, Args... args) {
-    mProducer.forAllConsumers(excludeMask, fn, args...);
+  internal::ShadowBlockNode *currBlock() const {
+    return mProducer.mCurrBlock;
+  }
+  internal::ShadowBlockNode *tailBlock() const {
+    return mProducer.mTailBlock;
+  }
+  internal::ShadowBlockNode *noSkipBlock() const {
+    return mProducer.mNoSkipBlock;
+  }
+  uint32_t localWriteIndex() const {
+    return mProducer.mWriteIndex;
+  }
+  uint32_t localIndexCorrection() const {
+    return mProducer.mIndexCorrection;
+  }
+  size_t blockCount() const {
+    return mProducer.mBlockCount;
   }
 
- private:
-  Producer<ElementType> &mProducer;
-};
+  bool verifyShadowIntegrity() const {
+    auto *head = mProducer.mCurrBlock;
+    if (!head) {
+      return false;
+    }
+    size_t traversedCount = 0;
+    auto *curr = head;
+    do {
+      traversedCount++;
+      auto expectedOffset =
+          internal::toOffset(mProducer.mRegion.base, curr->next->blockHeader);
+      auto actualOffset =
+          ::chre::AtomicUint32Ref(curr->blockHeader->nextBlockOffsetBytes)
+              .load();
+      if (expectedOffset != actualOffset) {
+        PW_LOG_ERROR(
+            "verifyShadowIntegrity: Link discrepancy! Traversed: %zu, Expected "
+            "SM offset: %u, Actual SM offset: %u",
+            traversedCount, expectedOffset, actualOffset);
+        return false;
+      }
+      curr = curr->next;
+    } while (curr != head && traversedCount <= mProducer.mBlockCount);
 
-class VarDataProducerPeer {
- public:
-  explicit VarDataProducerPeer(VariableDataProducer &producer)
-      : mProducer(producer) {}
+    if (traversedCount != mProducer.mBlockCount) {
+      PW_LOG_ERROR(
+          "verifyShadowIntegrity: Count discrepancy! Traversed: %zu, Expected "
+          "count: %zu",
+          traversedCount, mProducer.mBlockCount);
+      return false;
+    }
+    return true;
+  }
 
   pw::Result<uint32_t> writeIndex() const {
     PW_TRY_ASSIGN(
@@ -70,8 +108,26 @@ class VarDataProducerPeer {
     return ::chre::AtomicUint32Ref(desc->writeIndex).load();
   }
 
- private:
-  VariableDataProducer &mProducer;
+  template <typename Fn, typename... Args>
+  void forAllConsumers(uint16_t excludeMask, const Fn &fn, Args... args) {
+    this->mProducer.forAllConsumers(excludeMask, fn, args...);
+  }
+
+ protected:
+  ProducerType &mProducer;
+};
+
+template <typename ElementType>
+class ProducerPeer : public ProducerPeerBase<Producer<ElementType>> {
+ public:
+  explicit ProducerPeer(Producer<ElementType> &producer)
+      : ProducerPeerBase<Producer<ElementType>>(producer) {}
+};
+
+class VarDataProducerPeer : public ProducerPeerBase<VariableDataProducer> {
+ public:
+  explicit VarDataProducerPeer(VariableDataProducer &producer)
+      : ProducerPeerBase<VariableDataProducer>(producer) {}
 };
 
 class VarDataConsumerPeer {
@@ -2433,6 +2489,116 @@ TEST_F(QueueTest, ConsumerPeekNullptrTest) {
 
   // Restore for cleanup.
   headBlockPtr->nextBlockOffsetBytes = origNextBlockOffset;
+}
+
+TEST_F(QueueTest, ShadowListIntegrityNormalOperation) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  EXPECT_NE(peer.currBlock(), nullptr);
+  EXPECT_NE(peer.tailBlock(), nullptr);
+  EXPECT_EQ(peer.blockCount(), 3);
+  EXPECT_TRUE(peer.verifyShadowIntegrity());
+
+  EXPECT_EQ(peer.localWriteIndex(), 0);
+  EXPECT_EQ(peer.localIndexCorrection(), 0);
+
+  std::vector<int> data(10, 42);
+  EXPECT_RESULT_EQ(mProducer->push(data), 10);
+  EXPECT_TRUE(peer.verifyShadowIntegrity());
+  EXPECT_EQ(peer.localWriteIndex(), 10 * sizeof(int));
+
+  mProducer->setMinBlockCountTarget(5);
+  EXPECT_EQ(peer.blockCount(), 5);
+  EXPECT_TRUE(peer.verifyShadowIntegrity());
+
+  std::vector<int> largeData(kBlockCapacity * 2, 99);
+  EXPECT_RESULT_EQ(mProducer->push(largeData), kBlockCapacity * 2);
+  EXPECT_TRUE(peer.verifyShadowIntegrity());
+
+  EXPECT_EQ(mProducer->setMaxBlockCountTarget(3), pw::OkStatus());
+  std::vector<int> moreData(kBlockCapacity, 7);
+  EXPECT_RESULT_EQ(mProducer->push(moreData), kBlockCapacity);
+  EXPECT_TRUE(peer.verifyShadowIntegrity());
+}
+
+TEST_F(QueueTest, VerificationFailureNextBlockCorruption) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  uint8_t *rawBase = reinterpret_cast<uint8_t *>(base());
+  auto *currentShadow = peer.currBlock();
+  ASSERT_NE(currentShadow, nullptr);
+
+  // static_assert(offsetof(DataFlowBlockHeader, nextBlockOffsetBytes) == 24);
+  uint8_t *nextBlockOffsetPtr =
+      reinterpret_cast<uint8_t *>(currentShadow->blockHeader) + 24;
+
+  uint32_t corruptedOffset = 0xdeadbeef;
+  std::memcpy(nextBlockOffsetPtr, &corruptedOffset, sizeof(corruptedOffset));
+
+  std::vector<int> pushData(kBlockCapacity + 1, 123);
+  auto result = mProducer->push(pushData);
+  EXPECT_EQ(result.status(), pw::Status::Internal());
+  EXPECT_EQ(mProducer->size(), 0);
+}
+
+TEST_F(QueueTest, VerificationFailureWriteIndexCorruption) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  auto *tailBlock = peer.tailBlock()->blockHeader;
+  auto *desc = &tailBlock->sourceMetadata;
+
+  std::vector<int> initialData(5, 7);
+  EXPECT_RESULT_EQ(mProducer->push(initialData), 5);
+  EXPECT_EQ(peer.localWriteIndex(), 5 * sizeof(int));
+
+  // static_assert(offsetof(DataFlowSourceMetadata, writeIndex) == 0);
+  uint8_t *smWriteIndexPtr = reinterpret_cast<uint8_t *>(desc);
+
+  int32_t currentSmWriteIndex = 0;
+  std::memcpy(&currentSmWriteIndex, smWriteIndexPtr,
+              sizeof(currentSmWriteIndex));
+  EXPECT_EQ(currentSmWriteIndex, 5 * sizeof(int));
+
+  int32_t tamperedIndex = 9999;
+  std::memcpy(smWriteIndexPtr, &tamperedIndex, sizeof(tamperedIndex));
+
+  std::vector<int> nextPush(2, 8);
+  auto result = mProducer->push(nextPush);
+  EXPECT_EQ(result.status(), pw::Status::Internal());
+}
+
+TEST_F(QueueTest, VerificationFailureQueueMetadataPointerCorruption) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  uint8_t *queueAddr =
+      reinterpret_cast<uint8_t *>(base() + mProducer->getQueueOffset());
+  // static_assert(offsetof(DataFlowMetadata, sourceMetadataOffsetBytes) == 4);
+  uint8_t *smMetadataOffsetPtr = queueAddr + 4;
+
+  // Push kBlockCapacity - 1 elements to fill the block almost to its boundary,
+  // leaving exactly 1 element remaining in the current block.
+  std::vector<int> fillBlock(kBlockCapacity - 1, 11);
+  EXPECT_RESULT_EQ(mProducer->push(fillBlock), kBlockCapacity - 1);
+
+  uint32_t currentOffset = 0;
+  std::memcpy(&currentOffset, smMetadataOffsetPtr, sizeof(currentOffset));
+  auto expectedOffset = internal::toOffset(
+      base(), &peer.tailBlock()->blockHeader->sourceMetadata);
+  EXPECT_EQ(currentOffset, expectedOffset);
+
+  uint32_t corruptedOffset = 0xabcdef01;
+  std::memcpy(smMetadataOffsetPtr, &corruptedOffset, sizeof(corruptedOffset));
+
+  // Push 2 elements. Since only 1 element remains in the current block,
+  // this will trigger a transition to the next block and hit the verification
+  // checkpoint.
+  std::vector<int> transitionPush(2, 22);
+  auto result = mProducer->push(transitionPush);
+  EXPECT_EQ(result.status(), pw::Status::Internal());
 }
 
 TEST_F(QueueTest, ConcurrencyStressTest) {
