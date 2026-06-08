@@ -161,6 +161,12 @@ void initFixedSizeDataBlock(uintptr_t shmemBase, BlockHeader &block,
 void initVariableDataBlock(uintptr_t shmemBase, BlockHeader &block,
                            uint32_t blockCapacity);
 
+/** Node in the shadow block list. */
+struct ShadowBlockNode {
+  BlockHeader *blockHeader;  // The actual block header in shared memory.
+  ShadowBlockNode *next;     // The shadow for the next block.
+};
+
 /** Base class for item tracked in the consumer list for a queue. */
 struct ConsumerListNode
     : public pw::containers::future::IntrusiveList<ConsumerListNode>::Item {};
@@ -244,6 +250,9 @@ class ProducerBase {
         mDesc = other.mDesc;
         mCurrBlock = other.mCurrBlock;
         mNoSkipBlock = other.mNoSkipBlock;
+        mTailBlock = other.mTailBlock;
+        mWriteIndex = other.mWriteIndex;
+        mIndexCorrection = other.mIndexCorrection;
         mMinBlockCountTarget = other.mMinBlockCountTarget;
         mMaxBlockCountTarget = other.mMaxBlockCountTarget;
         mBlockCount = other.mBlockCount;
@@ -570,7 +579,7 @@ class ProducerBase {
    * written in the previous block header to enable a following consumer to
    * follow the skip index.
    */
-  pw::Status advanceBlockIndexWithData(BlockHeader *&block, uint32_t &index,
+  pw::Status advanceBlockIndexWithData(ShadowBlockNode *&block, uint32_t &index,
                                        uint32_t *correction, uint32_t count,
                                        std::optional<pw::ConstByteSpan> data,
                                        bool doOneTimeTransitionOps,
@@ -589,8 +598,8 @@ class ProducerBase {
    * written in the previous block header to enable a following consumer to
    * follow the skip index.
    */
-  virtual pw::Status enterNextBlock(BlockHeader *&block, uint32_t *correction,
-                                    uint32_t &index,
+  virtual pw::Status enterNextBlock(ShadowBlockNode *&block,
+                                    uint32_t *correction, uint32_t &index,
                                     bool doOneTimeTransitionOps,
                                     const uint32_t *writeIndex);
 
@@ -628,7 +637,7 @@ class ProducerBase {
    * @param writeIndex The new write index value.
    * @param correction The new index correction value.
    */
-  pw::Status updateWriteIndex(BlockHeader *tailBlock, uint32_t writeIndex,
+  pw::Status updateWriteIndex(ShadowBlockNode *tailBlock, uint32_t writeIndex,
                               uint32_t correction);
 
   /**
@@ -763,14 +772,16 @@ class ProducerBase {
   /** Returns the block index given the current write index. */
   uint32_t getTailBlockIndex() const;
 
-  /** Get a pointer to the current tail block. */
-  pw::Result<BlockHeader *> getTailBlock(const char *methodName) {
-    return blockFromOffset(methodName, "tailBlock",
-                           mDesc->tailBlockOffsetBytes);
-  }
-
   /** Advances the epoch counter by one. */
   void incrementEpoch(bool start);
+
+  /** Returns the next block pointer, stopping the producer on error. */
+  pw::Result<ShadowBlockNode *> getNextBlock(ShadowBlockNode &block,
+                                             const char *method);
+
+  /** Verifies a field in shared memory against local state. */
+  pw::Status verifyField(uint32_t expected, uint32_t actual, const char *method,
+                         const char *field);
 
   // Members fixed on construction.
   AllocatorRegion mRegion;
@@ -788,12 +799,19 @@ class ProducerBase {
   uint32_t kOpportunisticBlockUnlinkingSlack;
 
   ProducerDesc *mDesc;
-  BlockHeader *mCurrBlock;
+  ShadowBlockNode *mTailBlock;  // The block containing the write index.
+  // The block in which the producer is currently reserving. This may be the
+  // same as mTailBlock.
+  ShadowBlockNode *mCurrBlock;
   // Set to a block after which other blocks were de-allocated and cleared after
   // returning to and then leaving the same block. Skipping from this block
   // could overwrite what was the new next block in such a way that a slow
   // consumer could not possibly follow the correct path.
-  BlockHeader *mNoSkipBlock = nullptr;
+  ShadowBlockNode *mNoSkipBlock = nullptr;
+  // Shadows mDesc->writeIndex to protect against memory corruption
+  uint32_t mWriteIndex = 0;
+  // Shadows mDesc->indexCorrection to protect against memory corruption
+  uint32_t mIndexCorrection = 0;
   size_t mMinBlockCountTarget;
   size_t mMaxBlockCountTarget;
   size_t mBlockCount;
