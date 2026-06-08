@@ -5,8 +5,9 @@ TARGET_NAME = aosp_cm52_chsys
 ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
 
   ifneq ($(IS_NANOAPP_BUILD),)
+    # Disable tokenized logging for nanoapps for now
     # Disable -fno-threadsafe-statics option
-    COMMON_CFLAGS := $(filter-out -fno-threadsafe-statics, $(COMMON_CFLAGS))
+    COMMON_CFLAGS := $(filter-out -DCHRE_NANOAPP_TOKENIZED_LOGGING_ENABLED -fno-threadsafe-statics, $(COMMON_CFLAGS))
   endif
 
   CORTEXM_ARCH := m52
