@@ -92,7 +92,7 @@ follows:
 - ``variant/``: Code/configuration that is specific to a particular device (more
   detail on variants can be found below). For example, multiple generations of a
   given chip may use the same platform code, but the code may be configured on a
-  per-device basis in the build via ``variant.mk``.
+  per-device basis in the build via ``variant.mk`` or ``chre/variant/config.h``.
 
 Code related to CHRE also exists in other parts of the Android tree, including:
 
