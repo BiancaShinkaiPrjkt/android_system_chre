@@ -127,7 +127,7 @@ extern "C" {
  * of mistakes.
  */
 #define chppPreambleByte(loc) \
-  ((CHPP_PREAMBLE_DATA >> (8 * (CHPP_PREAMBLE_LEN_BYTES - (loc)-1))) & 0xff)
+  ((CHPP_PREAMBLE_DATA >> (8 * (CHPP_PREAMBLE_LEN_BYTES - (loc) - 1))) & 0xff)
 #define CHPP_PREAMBLE_BYTE_FIRST chppPreambleByte(0)
 #define CHPP_PREAMBLE_BYTE_SECOND chppPreambleByte(1)
 
@@ -158,8 +158,8 @@ extern "C" {
 #define CHPP_TRANSPORT_ERROR_MASK LEAST_SIGNIFICANT_NIBBLE
 #define CHPP_TRANSPORT_GET_ERROR(value) \
   ((enum ChppTransportErrorCode)(       \
-      (value)&CHPP_TRANSPORT_ERROR_MASK))  // TODO: Consider checking if this
-                                           // maps into a valid enum
+      (value) & CHPP_TRANSPORT_ERROR_MASK))  // TODO: Consider checking if this
+                                             // maps into a valid enum
 enum ChppTransportErrorCode {
   //! No error reported (either ACK or implicit NACK)
   CHPP_TRANSPORT_ERROR_NONE = 0,
@@ -187,12 +187,12 @@ enum ChppTransportErrorCode {
  * Packet attributes in ChppTransportHeader (Most significant nibble (MSN) of
  * int8_t packetCode).
  */
-#define CHPP_TRANSPORT_ATTR_VALUE(value) (((value)&0x0f) << 4)
+#define CHPP_TRANSPORT_ATTR_VALUE(value) (((value) & 0x0f) << 4)
 #define CHPP_TRANSPORT_ATTR_MASK MOST_SIGNIFICANT_NIBBLE
 #define CHPP_TRANSPORT_GET_ATTR(value)   \
   ((enum ChppTransportPacketAttributes)( \
-      (value)&CHPP_TRANSPORT_ATTR_MASK))  // TODO: Consider checking if this
-                                          // maps into a valid enum
+      (value) & CHPP_TRANSPORT_ATTR_MASK))  // TODO: Consider checking if this
+                                            // maps into a valid enum
 
 enum ChppTransportPacketAttributes {
   //! None
@@ -416,8 +416,8 @@ struct ChppTransportState {
   void *linkContext;      // Pointer to the link layer state
   const struct ChppLinkApi *linkApi;  // Link API
 
-  struct ChppDatagram transportLoopbackData;   // Transport-layer loopback
-                                               // request data, if any
+  struct ChppDatagram transportLoopbackData;  // Transport-layer loopback
+                                              // request data, if any
 
   struct ChppMutex mutex;            // Lock for transport state (i.e. context)
   struct ChppNotifier notifier;      // Notifier for main thread
