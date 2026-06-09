@@ -41,6 +41,7 @@
 #include "chre/platform/fatal_error.h"
 #include "chre/platform/memory_manager.h"
 #include "chre/platform/mutex.h"
+#include "chre/platform/system_time.h"
 #include "chre/util/always_false.h"
 #include "chre/util/fixed_size_vector.h"
 #include "chre/util/lock_guard.h"
@@ -109,7 +110,8 @@ class EventLoopManager : public NonCopyable {
                    HostMessageHubManager *hostMessageHubManager,
                    SharedDataRegionManager *sharedDataRegionManager,
                    DataFlowManager *dataFlowManager)
-      : mEventLoops(checkEventLoops(eventLoops)),
+      : mInitTimeNs(SystemTime::getMonotonicTime().toRawNanoseconds()),
+        mEventLoops(checkEventLoops(eventLoops)),
         mBleSocketManager(bleSocketManager),
         mGnssManager(gnssManager),
         mWifiRequestManager(wifiRequestManager),
@@ -640,6 +642,14 @@ class EventLoopManager : public NonCopyable {
   }
 
   /**
+   * @return The initial time at which this EventLoopManager was constructed, in
+   * nanoseconds.
+   */
+  uint64_t getInitTimeNs() const {
+    return mInitTimeNs;
+  }
+
+  /**
    * Performs second-stage initialization of things that are not necessarily
    * required at construction time but need to be completed prior to executing
    * any nanoapps.
@@ -787,6 +797,9 @@ Same as chreBleGetFilterCapabilities, but must be called with the global API
 #endif  // CHRE_MULTI_THREADING_ENABLED
     return eventLoops;
   }
+
+  //! The initial timestamp in nanoseconds when this object was constructed.
+  const uint64_t mInitTimeNs;
 
   //! The global timer pool used schedule timed events.
   //! Note: the TimerPool must be initialized first to allow any other members

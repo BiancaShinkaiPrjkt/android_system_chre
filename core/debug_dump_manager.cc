@@ -72,6 +72,8 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
                    ", estimatedHostTimeOffset=%" PRId64 "\n",
                    SystemTime::getMonotonicTime().toRawNanoseconds(),
                    SystemTime::getEstimatedHostTimeOffset());
+  mDebugDump.print("CHRE init time: ts=%" PRIu64 "\n",
+                   eventLoopManager->getInitTimeNs());
   eventLoopManager->getMemoryManager().logStateToBuffer(mDebugDump);
 
   EventLoop *eventLoop = &eventLoopManager->getEventLoop();
