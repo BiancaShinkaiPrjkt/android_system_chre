@@ -326,9 +326,24 @@ CHRE_DEPRECATED_EPILOGUE
 
 bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
                                              const ProgramHeader *last,
-                                             bool isInTcm, uint8_t *binary) {
+                                             bool isInTcm, uint8_t *binary,
+                                             size_t binaryLen) {
   ElfAddr alignment = first->p_align;
+
+  // Prevent overflow on total span calculation
+  if (last->p_memsz > ~static_cast<ElfAddr>(0) - last->p_vaddr) {
+    LOGE("PT_LOAD segment addresses overflow");
+    return false;
+  }
+
   mStartingVa = roundDownToAlign(first->p_vaddr, alignment);
+
+  // Prevent underflow when subtracting mStartingVa
+  if (last->p_vaddr + last->p_memsz < mStartingVa) {
+    LOGE("PT_LOAD segment addresses underflow");
+    return false;
+  }
+
   mMemorySpan = last->p_vaddr + last->p_memsz - mStartingVa;
   mIsInTcm = isInTcm;
 
@@ -347,6 +362,28 @@ bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
   // Map the segments.
   for (const ProgramHeader *ph = first; ph <= last; ++ph) {
     if (ph->p_type == PT_LOAD) {
+      if (ph->p_vaddr < mStartingVa) {
+        LOGE("PT_LOAD segment p_vaddr (%zu) < mStartingVa (%zu)",
+             static_cast<size_t>(ph->p_vaddr),
+             static_cast<size_t>(mStartingVa));
+        return false;
+      }
+
+      size_t offset = ph->p_vaddr - mStartingVa;
+      if (offset > mMemorySpan || ph->p_memsz > mMemorySpan - offset) {
+        LOGE("PT_LOAD segment memsz out of bounds");
+        return false;
+      }
+
+      if (ph->p_offset > binaryLen || ph->p_filesz > binaryLen - ph->p_offset) {
+        LOGE("PT_LOAD segment filesz out of bounds");
+        return false;
+      }
+
+      if (ph->p_filesz > ph->p_memsz) {
+        LOGE("PT_LOAD filesz > memsz");
+        return false;
+      }
       ElfAddr startPage = getPhyAddrOf(ph->p_vaddr);
       mSegments.emplace_back(/* pAddr= */ startPage, /* memSize= */ ph->p_memsz,
                              /* permission= */ ph->p_flags);
@@ -385,7 +422,12 @@ void NanoappLoader::MemoryMapping::wipeCache() const {
   wipeSystemCaches(reinterpret_cast<uintptr_t>(mAddr), mMemorySpan);
 }
 
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+NanoappLoader *NanoappLoader::create(void *elfInput, size_t elfLen,
+                                     bool mapIntoTcm) {
+#else
 NanoappLoader *NanoappLoader::create(void *elfInput, bool mapIntoTcm) {
+#endif
   if (elfInput == nullptr) {
     LOGE("Elf header must not be null");
     return nullptr;
@@ -397,7 +439,11 @@ NanoappLoader *NanoappLoader::create(void *elfInput, bool mapIntoTcm) {
     LOG_OOM();
     return nullptr;
   }
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+  new (loader) NanoappLoader(elfInput, elfLen, mapIntoTcm);
+#else
   new (loader) NanoappLoader(elfInput, mapIntoTcm);
+#endif
 
   if (loader->open()) {
     return loader;
@@ -513,6 +559,16 @@ bool NanoappLoader::callInitArray() {
   for (size_t i = 0; i < mNumSectionHeaders; ++i) {
     const char *name = getSectionHeaderName(mSectionHeadersPtr[i].sh_name);
     if (strncmp(name, kInitArrayName, strlen(kInitArrayName)) == 0) {
+      if (mSectionHeadersPtr[i].sh_size > 0 &&
+          (!mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr) ||
+           mSectionHeadersPtr[i].sh_size >
+               ~static_cast<ElfAddr>(0) - mSectionHeadersPtr[i].sh_addr ||
+           !mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr +
+                               mSectionHeadersPtr[i].sh_size - 1))) {
+        LOGE("init_array is out of bounds");
+        success = false;
+        break;
+      }
       LOGV("Parsing %zu init functions",
            static_cast<size_t>(mSectionHeadersPtr[i].sh_size) /
                sizeof(uintptr_t));
@@ -552,6 +608,10 @@ void NanoappLoader::freeAllocatedData() {
 }
 
 bool NanoappLoader::verifyElfHeader() {
+  if (mBinaryLen < sizeof(ElfHeader)) {
+    LOGE("Binary is too small to contain an ELF header");
+    return false;
+  }
   ElfHeader *elfHeader = getElfHeader();
   if (elfHeader != nullptr && (elfHeader->e_ident[EI_MAG0] == ELFMAG0) &&
       (elfHeader->e_ident[EI_MAG1] == ELFMAG1) &&
@@ -582,7 +642,7 @@ bool NanoappLoader::verifyProgramHeaders() {
 }
 
 const char *NanoappLoader::getSectionHeaderName(size_t headerOffset) {
-  if (headerOffset == 0) {
+  if (headerOffset == 0 || headerOffset >= mSectionNamesSize) {
     return "";
   }
 
@@ -616,12 +676,25 @@ bool NanoappLoader::verifyDynamicTables() {
     LOGE("Failed to find table %s", kDynstrTableName);
     return false;
   }
+  if (dynamicStringTablePtr->sh_offset > mBinaryLen ||
+      dynamicStringTablePtr->sh_size >
+          mBinaryLen - dynamicStringTablePtr->sh_offset) {
+    LOGE("Dynamic string table is out of bounds");
+    return false;
+  }
   mDynamicStringTablePtr =
       reinterpret_cast<char *>(mBinary + dynamicStringTablePtr->sh_offset);
+  mDynamicStringTableSize = dynamicStringTablePtr->sh_size;
 
   SectionHeader *dynamicSymbolTablePtr = getSectionHeader(kDynsymTableName);
   if (dynamicSymbolTablePtr == nullptr) {
     LOGE("Failed to find table %s", kDynsymTableName);
+    return false;
+  }
+  if (dynamicSymbolTablePtr->sh_offset > mBinaryLen ||
+      dynamicSymbolTablePtr->sh_size >
+          mBinaryLen - dynamicSymbolTablePtr->sh_offset) {
+    LOGE("Dynamic symbol table is out of bounds");
     return false;
   }
   mDynamicSymbolTablePtr = (mBinary + dynamicSymbolTablePtr->sh_offset);
@@ -637,14 +710,27 @@ bool NanoappLoader::copyAndVerifyHeaders() {
     return false;
   }
 
+  ElfHeader *elfHeader = getElfHeader();
+
   // Verify Program Headers
+  if (elfHeader->e_phoff > mBinaryLen ||
+      (elfHeader->e_phnum * sizeof(ProgramHeader)) >
+          mBinaryLen - elfHeader->e_phoff) {
+    LOGE("Program headers are out of bounds");
+    return false;
+  }
   if (!verifyProgramHeaders()) {
     LOGE("Program headers are invalid");
     return false;
   }
 
   // Load Section Headers
-  ElfHeader *elfHeader = getElfHeader();
+  if (elfHeader->e_shoff > mBinaryLen ||
+      (elfHeader->e_shnum * sizeof(SectionHeader)) >
+          mBinaryLen - elfHeader->e_shoff) {
+    LOGE("Section headers are out of bounds");
+    return false;
+  }
   size_t sectionHeaderSizeBytes = sizeof(SectionHeader) * elfHeader->e_shnum;
   mSectionHeadersPtr =
       static_cast<SectionHeader *>(memoryAllocDram(sectionHeaderSizeBytes));
@@ -659,6 +745,12 @@ bool NanoappLoader::copyAndVerifyHeaders() {
   // Load section header names
   SectionHeader &stringSection = mSectionHeadersPtr[elfHeader->e_shstrndx];
   size_t sectionSize = stringSection.sh_size;
+  if (stringSection.sh_offset > mBinaryLen ||
+      sectionSize > mBinaryLen - stringSection.sh_offset) {
+    LOGE("Section string table is out of bounds");
+    return false;
+  }
+  mSectionNamesSize = sectionSize;
   mSectionNamesPtr = static_cast<char *>(memoryAllocDram(sectionSize));
   if (mSectionNamesPtr == nullptr) {
     LOG_OOM();
@@ -708,7 +800,7 @@ bool NanoappLoader::createMappings() {
   // Get the last load segment
   while (last > first && last->p_type != PT_LOAD) --last;
 
-  return mMapping.construct(first, last, mIsTcmBinary, mBinary);
+  return mMapping.construct(first, last, mIsTcmBinary, mBinary, mBinaryLen);
 }
 
 NanoappLoader::ElfSym *NanoappLoader::getDynamicSymbol(
@@ -724,7 +816,8 @@ NanoappLoader::ElfSym *NanoappLoader::getDynamicSymbol(
 }
 
 const char *NanoappLoader::getDataName(const ElfSym *symbol) {
-  if (mDynamicStringTablePtr == nullptr || symbol == nullptr) {
+  if (mDynamicStringTablePtr == nullptr || symbol == nullptr ||
+      symbol->st_name >= mDynamicStringTableSize) {
     return nullptr;
   }
   return &mDynamicStringTablePtr[symbol->st_name];
@@ -785,8 +878,20 @@ NanoappLoader::ProgramHeader *NanoappLoader::getFirstRoSegHeader() {
 NanoappLoader::ElfWord NanoappLoader::getDynEntry(DynamicHeader *dyn,
                                                   int field) {
   ElfWord rv = 0;
+  if (dyn == nullptr) {
+    return rv;
+  }
 
-  while (dyn->d_tag != DT_NULL) {
+  size_t dynCount = 0;
+  ProgramHeader *programHeaders = getProgramHeaderArray();
+  for (size_t i = 0; i < getProgramHeaderArraySize(); ++i) {
+    if (programHeaders[i].p_type == PT_DYNAMIC) {
+      dynCount = programHeaders[i].p_filesz / sizeof(DynamicHeader);
+      break;
+    }
+  }
+
+  for (size_t i = 0; i < dynCount && dyn->d_tag != DT_NULL; ++i) {
     if (dyn->d_tag == field) {
       rv = dyn->d_un.d_val;
       break;
@@ -827,6 +932,15 @@ void NanoappLoader::callTerminatorArray() {
   for (size_t i = 0; i < mNumSectionHeaders; ++i) {
     const char *name = getSectionHeaderName(mSectionHeadersPtr[i].sh_name);
     if (strncmp(name, kFiniArrayName, strlen(kFiniArrayName)) == 0) {
+      if (mSectionHeadersPtr[i].sh_size > 0 &&
+          (!mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr) ||
+           mSectionHeadersPtr[i].sh_size >
+               ~static_cast<ElfAddr>(0) - mSectionHeadersPtr[i].sh_addr ||
+           !mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr +
+                               mSectionHeadersPtr[i].sh_size - 1))) {
+        LOGE("fini_array is out of bounds");
+        break;
+      }
       LOGV("Parsing %zu fini_array functions",
            static_cast<size_t>(mSectionHeadersPtr[i].sh_size));
       auto finiArray = mMapping.getPhyAddrOf(mSectionHeadersPtr[i].sh_addr);

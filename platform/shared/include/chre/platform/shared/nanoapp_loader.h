@@ -23,6 +23,7 @@
 #include "chre/platform/shared/memory.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/optional.h"
+#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -112,7 +113,11 @@ class NanoappLoader {
    * @return Class instance on successful load and verification,
    *     nullptr otherwise.
    */
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+  static NanoappLoader *create(void *elfInput, size_t elfLen, bool mapIntoTcm);
+#else
   static NanoappLoader *create(void *elfInput, bool mapIntoTcm);
+#endif
 
   /**
    * Closes and destroys the NanoappLoader instance.
@@ -259,7 +264,7 @@ class NanoappLoader {
      * @return True on success, false otherwise.
      */
     bool construct(const ProgramHeader *first, const ProgramHeader *last,
-                   bool isInTcm, uint8_t *binary);
+                   bool isInTcm, uint8_t *binary, size_t binaryLen);
 
     /** Wipes the system caches for the mapped memory. */
     void wipeCache() const;
@@ -282,10 +287,19 @@ class NanoappLoader {
     bool mIsInTcm = false;
   };
 
-  explicit NanoappLoader(void *elfInput, bool mapIntoTcm) {
+#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
+  explicit NanoappLoader(void *elfInput, size_t elfLen, bool mapIntoTcm) {
     mBinary = static_cast<uint8_t *>(elfInput);
+    mBinaryLen = elfLen;
     mIsTcmBinary = mapIntoTcm;
   }
+#else
+  explicit NanoappLoader(void *elfInput, bool mapIntoTcm) {
+    mBinary = static_cast<uint8_t *>(elfInput);
+    mBinaryLen = static_cast<size_t>(-1);
+    mIsTcmBinary = mapIntoTcm;
+  }
+#endif
 
   /**
    * Opens the ELF binary. This maps the binary into memory, resolves symbols,
@@ -314,8 +328,14 @@ class NanoappLoader {
   /** Pointer to the table of all the section names. */
   char *mSectionNamesPtr = nullptr;
 
+  /** Size of the section names table. */
+  size_t mSectionNamesSize = 0;
+
   /** Pointer to the table of dynamic symbol names for defined symbols. */
   char *mDynamicStringTablePtr = nullptr;
+
+  /** Size of the dynamic string table. */
+  size_t mDynamicStringTableSize = 0;
 
   /** Pointer to the table of dynamic symbol information for defined symbols. */
   uint8_t *mDynamicSymbolTablePtr = nullptr;
@@ -332,6 +352,9 @@ class NanoappLoader {
   /** The ELF that is being mapped into the system which will be invalid after
    * open returns. */
   uint8_t *mBinary = nullptr;
+
+  /** The length of the ELF binary */
+  size_t mBinaryLen = 0;
 
   /** Loadable segments that are mapped into the memory. */
   MemoryMapping mMapping;
@@ -513,7 +536,7 @@ class NanoappLoader {
    * @param field The field to be searched for.
    * @return The value found at the entry. 0 if the entry isn't found.
    */
-  static ElfWord getDynEntry(DynamicHeader *dyn, int field);
+  ElfWord getDynEntry(DynamicHeader *dyn, int field);
 
   /**
    * Handle relocation for entries in the specified table.
