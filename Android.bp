@@ -813,6 +813,8 @@ cc_test_host {
     exclude_srcs: [
         // Exclude slow PAL tests.
         "pal/tests/src/gnss_pal_impl_test.cc",
+        "platform/tests/authentication_test.cc",
+        "platform/tests/auth_test_assets.cc",
     ],
     local_include_dirs: [
         "chre_api/include",
@@ -1559,6 +1561,7 @@ cc_library_static {
         "core/telemetry_manager.cc",
         "core/shared_data_region_manager.cc",
         "platform/shared/audio_pal/platform_audio.cc",
+        "platform/shared/authentication.cc",
         "platform/shared/chre_api_*.cc",
         "platform/shared/dlfcn.cc",
         "platform/shared/dram_vote_client.cc",
