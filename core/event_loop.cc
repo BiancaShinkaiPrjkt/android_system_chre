@@ -595,22 +595,43 @@ void EventLoop::loadStaticNanoapps(
   }
 }
 
+bool EventLoop::isInstanceIdInUse(uint16_t pureInstanceId) const {
+  ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
+  for (const UniquePtr<Nanoapp> &app : mNanoapps) {
+    EventLoopManager::NanoappInstanceId fullId;
+    fullId.instanceIdAndEventLoopIndex = app->getInstanceId();
+    if (fullId.getInstanceId() == pureInstanceId) {
+      return true;
+    }
+  }
+  return false;
+}
+
 uint16_t EventLoop::getNextNanoappInstanceId() {
   constexpr uint16_t kMaxInstanceId =
       EventLoopManager::NanoappInstanceId::kMaxPureInstanceId;
 
-  // Get the next available instance ID and mask off the upper 12 bit.
-  uint16_t instanceId =
-      static_cast<uint16_t>(mNextInstanceId++ & kMaxInstanceId);
+  uint16_t candidateId = static_cast<uint16_t>(mNextInstanceId);
+  bool found = false;
 
-  // 4096 instance IDs should be enough for normal use cases. If we need to
-  // support wraparound for stress testing load/unload, then we can set a flag
-  // when wraparound occurs and use EventLoop::findNanoappByInstanceId to ensure
-  // we avoid conflicts
-  if (instanceId == kMaxInstanceId || instanceId == kSystemInstanceId) {
+  for (size_t i = 0; i < kMaxInstanceId; ++i) {
+    candidateId = static_cast<uint16_t>((candidateId + 1) & kMaxInstanceId);
+    if (candidateId == kMaxInstanceId || candidateId == kSystemInstanceId) {
+      candidateId = 1;
+    }
+
+    if (!isInstanceIdInUse(candidateId)) {
+      found = true;
+      break;
+    }
+  }
+
+  if (!found) {
     FATAL_ERROR("Exhausted instance IDs!");
   }
-  return instanceId;
+
+  mNextInstanceId = candidateId;
+  return candidateId;
 }
 
 uint16_t EventLoop::getEventLatencyMs(const Event *event) const {
