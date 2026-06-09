@@ -61,6 +61,19 @@
 #define CHRE_MULTI_THREADING_ENABLED 0
 #endif  // CHRE_MULTI_THREADING_ENABLED
 
+// The maximum number of EventLoops that can be enabled.
+// This is used to allocate bits in the NanoappInstanceId.
+//
+// By default, this is 16 if CHRE_MULTI_THREADING_ENABLED is enabled,
+// and 1 if disabled.
+#ifndef CHRE_MAX_EVENT_LOOPS
+#if CHRE_MULTI_THREADING_ENABLED
+#define CHRE_MAX_EVENT_LOOPS 16
+#else
+#define CHRE_MAX_EVENT_LOOPS 1
+#endif
+#endif  // CHRE_MAX_EVENT_LOOPS
+
 // Temporary flag to disable AtomicUint32Ref until all platforms implement it
 #ifndef CHRE_ATOMIC_UINT32_REF_ENABLED
 #define CHRE_ATOMIC_UINT32_REF_ENABLED 0

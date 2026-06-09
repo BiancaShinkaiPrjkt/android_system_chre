@@ -37,6 +37,7 @@
 #include "chre/core/wakeup_stats_manager.h"
 #include "chre/core/wifi_request_manager.h"
 #include "chre/core/wwan_request_manager.h"
+#include "chre/platform/assert.h"
 #include "chre/platform/atomic.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/platform/memory_manager.h"
@@ -60,6 +61,21 @@ namespace chre {
 template <typename T>
 using TypedSystemEventCallbackFunction = void(SystemCallbackType type,
                                               UniquePtr<T> &&data);
+
+/**
+ * Returns the smallest number of bits needed to represent the given value.
+ *
+ * @param x The value to calculate the bit width for.
+ * @return The bit width of x.
+ */
+inline constexpr size_t bit_width(size_t x) {
+  size_t width = 0;
+  while (x > 0) {
+    width++;
+    x >>= 1;
+  }
+  return width;
+}
 
 // These Manager classes are forward declared because not every platform will
 // support their implementation. If a platform does support their
@@ -120,6 +136,8 @@ class EventLoopManager : public NonCopyable {
         mHostMessageHubManager(hostMessageHubManager),
         mSharedDataRegionManager(sharedDataRegionManager),
         mDataFlowManager(dataFlowManager) {
+    CHRE_ASSERT(mEventLoops.size() <=
+                NanoappInstanceId::kMaxEventLoopIndex + 1);
 #ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
     CHRE_ASSERT(mBleSocketManager != nullptr);
 #endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
@@ -669,21 +687,43 @@ class EventLoopManager : public NonCopyable {
    * associated with in a multi-threaded CHRE environment.
    */
   struct NanoappInstanceId {
-    //! The number of bits allocated for the nanoapp's instance ID.
-    static constexpr size_t kInstanceIdBits = 12;
-    //! The number of bits allocated for the EventLoop index.
-    static constexpr size_t kEventLoopIndexBits = 4;
-
-    union {
-      struct {
-        uint16_t instanceId : kInstanceIdBits;
-        uint16_t eventLoopIndex : kEventLoopIndexBits;
-      };
-      uint16_t instanceIdAndEventLoopIndex;
-    };
-    static constexpr uint16_t kMaxPureInstanceId = (1 << kInstanceIdBits) - 1;
+    static constexpr size_t kEventLoopIndexBits =
+        chre::bit_width(static_cast<unsigned int>(CHRE_MAX_EVENT_LOOPS - 1));
+    static constexpr size_t kInstanceIdBits = 16 - kEventLoopIndexBits;
+    static constexpr uint16_t kMaxPureInstanceId =
+        (kInstanceIdBits == 16) ? 0xFFFF : (1 << kInstanceIdBits) - 1;
     static constexpr uint16_t kMaxEventLoopIndex =
-        (1 << kEventLoopIndexBits) - 1;
+        (kEventLoopIndexBits == 0) ? 0 : (1 << kEventLoopIndexBits) - 1;
+
+    uint16_t instanceIdAndEventLoopIndex;
+
+    uint16_t getInstanceId() const {
+      return instanceIdAndEventLoopIndex & kMaxPureInstanceId;
+    }
+
+    void setInstanceId(uint16_t id) {
+      CHRE_ASSERT(id <= kMaxPureInstanceId);
+      instanceIdAndEventLoopIndex = static_cast<uint16_t>(
+          (instanceIdAndEventLoopIndex & ~kMaxPureInstanceId) |
+          (id & kMaxPureInstanceId));
+    }
+
+    uint16_t getEventLoopIndex() const {
+      if constexpr (kEventLoopIndexBits == 0) {
+        return 0;
+      } else {
+        return instanceIdAndEventLoopIndex >> kInstanceIdBits;
+      }
+    }
+
+    void setEventLoopIndex(uint16_t index) {
+      CHRE_ASSERT(index <= kMaxEventLoopIndex);
+      if constexpr (kEventLoopIndexBits > 0) {
+        instanceIdAndEventLoopIndex = static_cast<uint16_t>(
+            (instanceIdAndEventLoopIndex & kMaxPureInstanceId) |
+            (index << kInstanceIdBits));
+      }
+    }
   };
 
   /**
