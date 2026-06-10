@@ -92,7 +92,14 @@ constexpr int kIsTcmNanoapp = 0;
   (CHRE_FIRST_SUPPORTED_API_VERSION < (version) &&      \
    NANOAPP_MIN_CHRE_API_VERSION < (version))
 
-#if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && defined(CHRE_NANOAPP_USES_GNSS)
+#if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && \
+    (defined(CHRE_NANOAPP_USES_GNSS) ||          \
+     CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13))
+#define CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
+#endif
+
+#ifdef CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
+#ifdef CHRE_NANOAPP_USES_GNSS
 // Return a v1.3+ GnssLocationEvent for the nanoapp when running on a v1.2-
 // platform.
 chreGnssLocationEvent translateLegacyGnssLocation(
@@ -114,19 +121,42 @@ chreGnssLocationEvent translateLegacyGnssLocation(
                       CHRE_GPS_LOCATION_HAS_BEARING_ACCURACY);
   return newEvent;
 }
+#endif  // CHRE_NANOAPP_USES_GNSS
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+constexpr uint16_t kEventInternalSensorConfigureCompleteFallback =
+    CHRE_EVENT_INTERNAL_EXTENDED_FIRST_EVENT + 0x0DFF;
+
+void chreNslFreeConfigureCompleteFallbackEvent(uint16_t /*eventType*/,
+                                               void *eventData) {
+  chreHeapFree(eventData);
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
 
 void nanoappHandleEventCompat(uint32_t senderInstanceId, uint16_t eventType,
                               const void *eventData) {
+#ifdef CHRE_NANOAPP_USES_GNSS
   if (eventType == CHRE_EVENT_GNSS_LOCATION &&
       chreGetApiVersion() < CHRE_API_VERSION_1_3) {
     chreGnssLocationEvent event = translateLegacyGnssLocation(
         *static_cast<const chreGnssLocationEvent *>(eventData));
     nanoappHandleEvent(senderInstanceId, eventType, &event);
-  } else {
-    nanoappHandleEvent(senderInstanceId, eventType, eventData);
+    return;
   }
+#endif  // CHRE_NANOAPP_USES_GNSS
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+  if (eventType == kEventInternalSensorConfigureCompleteFallback &&
+      senderInstanceId == chreGetInstanceId()) {
+    nanoappHandleEvent(CHRE_INSTANCE_ID, CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE,
+                       eventData);
+    return;
+  }
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+
+  nanoappHandleEvent(senderInstanceId, eventType, eventData);
 }
-#endif
+#endif  // CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
 
 #if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && \
     defined(CHRE_NANOAPP_USES_BLE) &&            \
@@ -195,7 +225,7 @@ extern "C" DLL_EXPORT const struct chreNslNanoappInfo _chreNslDsoNanoappInfo = {
     /* entryPoints */
     {
         /* start */ nanoappStart,
-#if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && defined(CHRE_NANOAPP_USES_GNSS)
+#ifdef CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
         /* handleEvent */ nanoappHandleEventCompat,
 #else
         /* handleEvent */ nanoappHandleEvent,
@@ -604,10 +634,33 @@ bool chreSensorConfigureAsync(uint32_t sensorHandle,
                               enum chreSensorConfigureMode mode,
                               uint64_t interval, uint64_t latency,
                               const void *cookie) {
-  // TODO(b/515104406): Use chreSendEvent to perform fallback.
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorConfigureAsync);
+#if defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT)
   return (fptr != nullptr) ? fptr(sensorHandle, mode, interval, latency, cookie)
                            : false;
+#else
+  if (fptr != nullptr && (chreSensorGetCapabilities() &
+                          CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC) != 0) {
+    return fptr(sensorHandle, mode, interval, latency, cookie);
+  }
+
+  auto *event = static_cast<chreSensorConfigureCompleteEvent *>(
+      chreHeapAlloc(sizeof(chreSensorConfigureCompleteEvent)));
+  if (event == nullptr) {
+    return false;
+  }
+
+  bool success = chreSensorConfigure(sensorHandle, mode, interval, latency);
+  event->sensorHandle = sensorHandle;
+  event->cookie = cookie;
+  event->errorCode = success ? CHRE_ERROR_NONE : CHRE_ERROR;
+  if (!chreSendEvent(kEventInternalSensorConfigureCompleteFallback, event,
+                     chreNslFreeConfigureCompleteFallbackEvent,
+                     chreGetInstanceId())) {
+    chreAbort(CHRE_ERROR);
+  }
+  return true;
+#endif  // CHRE_NANOAPP_DISABLE_BACKCOMPAT
 }
 
 WEAK_SYMBOL

@@ -16,6 +16,23 @@
 
 #pragma once
 
+/**
+ * @file
+ * This file serves as a configuration header that can be used independently
+ * of the build system.
+ *
+ * Feature flags defined in this config generally require a default value.
+ * This pattern can also be used to cleanly add new features to CHRE without
+ * breaking other target platforms. For example, a new flag can be introduced
+ * as default-disabled (set to 0), and then default-enabled (set to 1) or
+ * removed once all platforms implement or transition to the feature. Flags
+ * are configured for each platform through the "chre/target_variant/config.h"
+ * file.
+ *
+ * Any code using a flag defined here must include "chre/variant/config.h"
+ * (e.g. `#if CHRE_FOO_ENABLED` for boolean flags).
+ */
+
 // TODO: b/376532038 - Refactor the platform layer to provide static nanoapps
 // instead of having it conditionally come out of core/static_nanoapps.cc to
 // ensure the build graph can properly represent chre.core.

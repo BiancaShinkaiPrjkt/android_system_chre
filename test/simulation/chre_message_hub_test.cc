@@ -62,6 +62,8 @@ CREATE_CHRE_TEST_EVENT(TEST_SUBSCRIBE_TO_READY_EVENT_ALREADY_EXISTS, 14);
 CREATE_CHRE_TEST_EVENT(TEST_UNSUBSCRIBE_FROM_READY_EVENT, 15);
 CREATE_CHRE_TEST_EVENT(TEST_SUBSCRIBE_TO_SERVICE_READY_EVENT, 16);
 CREATE_CHRE_TEST_EVENT(TEST_UNSUBSCRIBE_FROM_SERVICE_READY_EVENT, 17);
+CREATE_CHRE_TEST_EVENT(TEST_SEND_MESSAGE_CLOSED_SESSION, 18);
+CREATE_CHRE_TEST_EVENT(TEST_DUMMY_FLUSH, 19);
 
 constexpr size_t kNumEndpoints = 3;
 constexpr size_t kMessageSize = 5;
@@ -1992,6 +1994,181 @@ TEST_F(ChreMessageHubTest, NanoappLoadAndUnloadAreRegisteredAndUnregistered) {
                                               ->getChreMessageHubManager()
                                               .kChreMessageHubId,
                                           appId));
+}
+/**
+ * Test nanoapp that coordinates with the main test thread to trigger a race
+ * condition where chreMsgSend is called on a session that has just been closed.
+ */
+class ChreMsgDoubleFreeRaceTestApp : public TestNanoapp {
+ public:
+  inline static std::atomic<uint32_t> sFreeCallbackCount{0};
+
+  explicit ChreMsgDoubleFreeRaceTestApp(std::mutex &raceMutex,
+                                        std::condition_variable &raceCondVar,
+                                        bool &raceReady, bool &raceCompleted,
+                                        uint16_t &sessionIdOut,
+                                        TestNanoappInfo info = {})
+      : TestNanoapp(info),
+        mRaceMutex(raceMutex),
+        mRaceCondVar(raceCondVar),
+        mRaceReady(raceReady),
+        mRaceCompleted(raceCompleted),
+        mSessionIdOut(sessionIdOut) {}
+
+  void handleEvent(uint32_t, uint16_t eventType,
+                   const void *eventData) override {
+    switch (eventType) {
+      case CHRE_EVENT_MSG_SESSION_OPENED: {
+        auto *event = static_cast<const chreMsgSessionInfo *>(eventData);
+        mSessionId = event->sessionId;
+        mSessionIdOut = event->sessionId;
+        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_MSG_SESSION_OPENED, mSessionId);
+        break;
+      }
+      case CHRE_EVENT_MSG_SESSION_CLOSED: {
+        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_MSG_SESSION_CLOSED);
+        break;
+      }
+      case CHRE_EVENT_TEST_EVENT: {
+        auto event = static_cast<const TestEvent *>(eventData);
+        switch (event->type) {
+          case TEST_OPEN_SESSION: {
+            EXPECT_TRUE(chreMsgSessionOpenAsync(2 /* toMessageHubId */,
+                                                kEndpointInfos[2].id,
+                                                /* serviceDescriptor= */ nullptr));
+            break;
+          }
+          case TEST_SEND_MESSAGE_CLOSED_SESSION: {
+            // 1. Signal the GTest thread that we are ready to race
+            {
+              std::lock_guard<std::mutex> lock(mRaceMutex);
+              mRaceReady = true;
+              mRaceCondVar.notify_all();
+            }
+
+            // 2. Wait for the GTest thread to close the session
+            {
+              std::unique_lock<std::mutex> lock(mRaceMutex);
+              mRaceCondVar.wait(lock, [this]() { return mRaceCompleted; });
+            }
+
+            // 3. Reset the free callback counter
+            sFreeCallbackCount = 0;
+
+            // 4. Now send the message. It should fail (returns false) because
+            // session is closed in table.
+            static const uint8_t kMessage[5] = {1, 2, 3, 4, 5};
+            bool result = chreMsgSend(
+                const_cast<uint8_t *>(kMessage), sizeof(kMessage),
+                /* messageType= */ 1, mSessionId, CHRE_MESSAGE_PERMISSION_NONE,
+                /* freeCallback= */ [](void * /*message*/, size_t length) {
+                  EXPECT_EQ(length, 5);
+                  sFreeCallbackCount++;
+                });
+            EXPECT_FALSE(result);
+
+            TestEventQueueSingleton::get()->pushEvent(TEST_SEND_MESSAGE_CLOSED_SESSION);
+            break;
+          }
+          case TEST_DUMMY_FLUSH: {
+            TestEventQueueSingleton::get()->pushEvent(TEST_DUMMY_FLUSH);
+            break;
+          }
+        }
+        break;
+      }
+    }
+  }
+
+ private:
+  std::mutex &mRaceMutex;
+  std::condition_variable &mRaceCondVar;
+  bool &mRaceReady;
+  bool &mRaceCompleted;
+  uint16_t &mSessionIdOut;
+  uint16_t mSessionId = UINT16_MAX;
+};
+
+/**
+ * Test that calling chreMsgSend on a session that is closed during a race
+ * condition fails gracefully and invokes the free callback exactly once
+ * (preventing double free). Previously, when chreMsgSend failed after creating
+ * the pw::UniquePtr for the message, it would invoke the free callback twice,
+ * once synchronously upon failure and once when the pw::UniquePtr went out of
+ * scope.
+ *
+ * Scenario:
+ * 1. Nanoapp opens a session to a mock message hub.
+ * 2. Nanoapp prepares to send a message but pauses (races) before calling
+ * chreMsgSend.
+ * 3. The peer (mock message hub) closes the session synchronously.
+ * 4. Nanoapp resumes and calls chreMsgSend.
+ * 5. chreMsgSend must fail (return false) and trigger the free callback exactly
+ * once.
+ */
+TEST_F(ChreMessageHubTest, SendMessageOnClosedSessionDoesNotDoubleFree) {
+  std::mutex raceMutex;
+  std::condition_variable raceCondVar;
+  bool raceReady = false;
+  bool raceCompleted = false;
+  uint16_t sessionId = UINT16_MAX;
+
+  // 1. Load the test nanoapp
+  uint64_t appId = loadNanoapp(MakeUnique<ChreMsgDoubleFreeRaceTestApp>(
+      raceMutex, raceCondVar, raceReady, raceCompleted, sessionId,
+      TestNanoappInfo{.name = "TEST_DOUBLE_FREE_RACE", .id = 0x5566}));
+
+  // 2. Register a mock generic message hub so we can open sessions to it
+  pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
+      pw::MakeRefCounted<MessageHubCallbackStoreData>(/* message= */ nullptr,
+                                                      /* session= */ nullptr);
+  MessageHubInfo messageHubInfo = {.id = 2 /* kOtherMessageHubId */,
+                                   .name = "MOCK_HUB"};
+  std::optional<MessageRouter::MessageHub> messageHub =
+      MessageRouterSingleton::get()->registerMessageHub(messageHubInfo,
+                                                        callback);
+  ASSERT_TRUE(messageHub.has_value());
+  callback->setMessageHub(&(*messageHub));
+
+  // 3. Trigger the nanoapp to open the session and wait for open complete
+  sendEventToNanoapp(appId, TEST_OPEN_SESSION);
+  uint16_t openedSessionId;
+  waitForEvent(CHRE_EVENT_MSG_SESSION_OPENED, &openedSessionId);
+  ASSERT_NE(openedSessionId, UINT16_MAX);
+  ASSERT_EQ(openedSessionId, sessionId);
+
+  // 4. Queue the test event to force the nanoapp to send a message
+  sendEventToNanoapp(appId, TEST_SEND_MESSAGE_CLOSED_SESSION);
+
+  // 5. Wait for the nanoapp to reach the race point
+  {
+    std::unique_lock<std::mutex> lock(raceMutex);
+    raceCondVar.wait(lock, [&]() { return raceReady; });
+  }
+
+  // 6. NOW close the session from the peer side (Synchronously removes it from
+  // the table).
+  messageHub->closeSession(openedSessionId);
+
+  // 7. Signal the CHRE thread to resume and call chreMsgSend
+  {
+    std::lock_guard<std::mutex> lock(raceMutex);
+    raceCompleted = true;
+    raceCondVar.notify_all();
+  }
+
+  // 8. Wait for the test event handler to complete
+  waitForEvent(TEST_SEND_MESSAGE_CLOSED_SESSION);
+
+  // 9. Wait for the asynchronous close event to be processed by the nanoapp
+  waitForEvent(CHRE_EVENT_MSG_SESSION_CLOSED);
+
+  // 10. Flush the event loop queue using a dummy event
+  sendEventToNanoapp(appId, TEST_DUMMY_FLUSH);
+  waitForEvent(TEST_DUMMY_FLUSH);
+
+  // 11. Assert the free callback was called EXACTLY ONCE
+  EXPECT_EQ(ChreMsgDoubleFreeRaceTestApp::sFreeCallbackCount.load(), 1);
 }
 
 }  // namespace
