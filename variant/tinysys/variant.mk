@@ -64,6 +64,9 @@ COMMON_CFLAGS += -DCHREX_SYMBOL_EXTENSIONS
 
 COMMON_CFLAGS += -Ivariant/tinysys/include
 
+# Enable atomic uint32_t reference
+COMMON_CFLAGS += -DCHRE_ATOMIC_UINT32_REF_ENABLED=1
+
 # CHRE event count #############################################################
 
 TINYSYS_CFLAGS += -DCHRE_EVENT_PER_BLOCK=32
@@ -81,6 +84,8 @@ CHRE_WWAN_SUPPORT_ENABLED = true
 CHRE_BLE_SUPPORT_ENABLED = true
 CHRE_TOKENIZED_LOGGING_ENABLED = true
 CHRE_NANOAPP_TOKENIZED_LOGGING_SUPPORT_ENABLED = true
+CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED = true
+CHRE_DATA_FLOW_SUPPORT_ENABLED = true
 # Common Source Files ##########################################################
 
 COMMON_SRCS += $(VARIANT_PREFIX)/tinysys/static_nanoapps.cc
