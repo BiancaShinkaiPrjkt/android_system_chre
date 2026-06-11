@@ -731,9 +731,18 @@ static enum ChppAppErrorCode chppMsgOnMessageReceivedNotification(
 
   struct ChppMsgDataParameters *parameters =
       (struct ChppMsgDataParameters *)buf;
+  size_t maxData = len - offsetof(struct ChppMsgDataParameters, data);
+  if (parameters->size > maxData) {
+    CHPP_LOGE("msg size %" PRIu32 " > payload %" PRIuSIZE, parameters->size,
+              maxData);
+    return CHPP_APP_ERROR_INVALID_ARG;
+  }
   static ChrePalPwAllocator allocator(gSystemApi);
   pw::UniquePtr<std::byte[]> messageData =
       allocator.MakeUnique<std::byte[]>(parameters->size);
+  if (messageData == nullptr) {
+    return CHPP_APP_ERROR_OOM;
+  }
   memcpy(messageData.get(), parameters->data, parameters->size);
 
   gCallbacks->onMessageReceived(std::move(messageData), parameters->messageType,
