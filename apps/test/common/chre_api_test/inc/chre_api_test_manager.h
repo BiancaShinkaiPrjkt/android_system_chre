@@ -72,6 +72,13 @@ class ChreApiTestService final
       chre_rpc_Status &response);
 
   /**
+   * Triggers an active WiFi scan.
+   */
+  pw::Status ChreWifiRequestScanAsync(
+      const chre_rpc_ChreWifiRequestScanAsyncInput &request,
+      chre_rpc_Status &response);
+
+  /**
    * Returns the WWAN capabilities.
    */
   pw::Status ChreWwanGetCapabilities(const google_protobuf_Empty &request,
@@ -320,6 +327,10 @@ class ChreApiTestService final
       const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
       chre_rpc_Status &response);
 
+  bool validateInputAndCallChreWifiRequestScanAsync(
+      const chre_rpc_ChreWifiRequestScanAsyncInput &request,
+      chre_rpc_Status &response);
+
   bool validateInputAndCallChreWwanGetCapabilities(
       const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
 
@@ -540,6 +551,11 @@ class ChreApiTestService final
   uint32_t mEventTypeCount;
   uint32_t mEventExpectedCount;
   uint32_t mEventSentCount;
+
+  /**
+   * Buffer to hold the WiFi frequency list for asynchronous scan requests.
+   */
+  uint32_t mWifiFrequencyListBuffer[CHRE_WIFI_FREQUENCY_LIST_MAX_LEN];
 
   /**
    * General events message.

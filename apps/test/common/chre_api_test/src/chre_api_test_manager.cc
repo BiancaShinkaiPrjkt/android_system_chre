@@ -163,6 +163,15 @@ pw::Status ChreApiTestService::ChreWifiConfigureScanMonitorAsync(
              : pw::Status::InvalidArgument();
 }
 
+pw::Status ChreApiTestService::ChreWifiRequestScanAsync(
+    const chre_rpc_ChreWifiRequestScanAsyncInput &request,
+    chre_rpc_Status &response) {
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  return validateInputAndCallChreWifiRequestScanAsync(request, response)
+             ? pw::OkStatus()
+             : pw::Status::InvalidArgument();
+}
+
 pw::Status ChreApiTestService::ChreWwanGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
   mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
@@ -608,6 +617,8 @@ chre_rpc_ChreWifiScanEvent &ChreApiTestService::initChreWifiScanEventMessage(
 
 bool ChreApiTestService::handleChreWifiScanEvent(
     const chreWifiScanEvent *event) {
+  LOGI("Handle chreWifiScanEvent result %" PRIu8 "/%" PRIu8, event->resultCount,
+       event->resultTotal);
   uint32_t totalResults = event->resultCount;
   uint32_t resultsRemaining = totalResults;
   uint32_t resultIdx = 0;

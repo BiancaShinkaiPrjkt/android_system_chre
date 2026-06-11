@@ -47,7 +47,7 @@ void nanoappEnd(void) {
 #include "chre/util/nanoapp/app_id.h"
 #include "chre/util/system/napp_permissions.h"
 
-CHRE_STATIC_NANOAPP_INIT(ChreApiTest1, 0x476f6f675400000d, 0x00010000,
+CHRE_STATIC_NANOAPP_INIT(ChreApiTest1, 0x476f6f675400000d, 0x00020000,
                          chre::NanoappPermissions::CHRE_PERMS_ALL);
 
 #endif  // CHRE_NANOAPP_INTERNAL
