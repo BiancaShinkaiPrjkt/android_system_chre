@@ -385,6 +385,11 @@ GOOGLETEST_CFLAGS += -Iplatform/linux/public_power_control_manager
 GOOGLETEST_CFLAGS += -Iplatform/linux/public_system_timer
 GOOGLETEST_CFLAGS += -Iplatform/slpi/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/pw_trace/include
+GOOGLETEST_CFLAGS += -I$(ANDROID_BUILD_TOP)/external/mbedtls/include
+GOOGLETEST_CFLAGS += -Iplatform/shared/mbedtls
+GOOGLETEST_CFLAGS += -DCHRE_TEST_SIGNED_NAPP_ENABLED
+GOOGLETEST_CFLAGS += -Iutil/tests/include
+
 
 # GoogleTest Source Files ######################################################
 
@@ -399,6 +404,17 @@ GOOGLETEST_COMMON_SRCS += platform/shared/init.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/log_buffer.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/nanoapp_abort.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/platform_event_loop_unspecialized/platform_event_loop.cc
+
+ifneq ($(filter google_x86_googletest%, $(MAKECMDGOALS)),)
+include platform/shared/mbedtls/mbedtls.mk
+GOOGLETEST_COMMON_SRCS += $(MBEDTLS_SRCS)
+GOOGLETEST_CFLAGS += $(MBEDTLS_CFLAGS)
+endif
+
+GOOGLETEST_COMMON_SRCS += platform/shared/authentication.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/authentication_test.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/auth_test_assets.cc
+
 ifeq ($(CHRE_WIFI_NAN_SUPPORT_ENABLED), true)
 GOOGLETEST_COMMON_SRCS += platform/linux/pal_nan.cc
 endif
@@ -518,6 +534,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/riscv/nanoapp_loader.cc
 
 # Shared sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/assert.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/authentication.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_audio.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_ble.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_core.cc

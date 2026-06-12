@@ -93,7 +93,7 @@ CLANG_CFLAGS += --target=thumbv8.1m.main-none-unknown-eabi
 CLANG_CFLAGS += -mcpu=cortex-m52
 GCC_CFLAGS += -march=armv8.1-m.main+fp
 TARGET_CFLAGS += -mfloat-abi=hard
-TARGET_CFLAGS += -mfpu=fpv5-sp-d16
+TARGET_CFLAGS += -mfpu=fpv5-d16
 endif
 
 ifeq ($(CORTEXM_ARCH), m55)

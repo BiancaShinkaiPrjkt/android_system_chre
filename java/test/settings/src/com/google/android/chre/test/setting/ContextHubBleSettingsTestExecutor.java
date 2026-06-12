@@ -41,6 +41,7 @@ import com.google.android.utils.chre.SettingsUtil;
 
 import org.hamcrest.Matcher;
 import org.hamcrest.core.AllOf;
+import org.hamcrest.core.AnyOf;
 import org.mockito.hamcrest.MockitoHamcrest;
 
 import java.util.Optional;
@@ -169,7 +170,18 @@ public class ContextHubBleSettingsTestExecutor {
                 }
             }
 
-            verifyIntentReceived(receiver, hasExtra(BluetoothAdapter.EXTRA_STATE, wantedState));
+            // Some devices will directly transition to STATE_BLE_ON skipping STATE_OFF.
+            if (wantedState == BluetoothAdapter.STATE_OFF) {
+                verifyIntentReceived(
+                        receiver,
+                        AnyOf.anyOf(
+                                hasExtra(BluetoothAdapter.EXTRA_STATE,
+                                         BluetoothAdapter.STATE_OFF),
+                                hasExtra(BluetoothAdapter.EXTRA_STATE,
+                                         BluetoothAdapter.STATE_BLE_ON)));
+            } else {
+                verifyIntentReceived(receiver, hasExtra(BluetoothAdapter.EXTRA_STATE, wantedState));
+            }
         } finally {
             mContext.unregisterReceiver(receiver);
         }

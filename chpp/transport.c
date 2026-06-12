@@ -1343,7 +1343,9 @@ static void chppReset(struct ChppTransportState *transportContext,
   if (transportContext->txStatus.linkBusy == true) {
     // TODO: Give time for link layer to finish before resorting to a reset
 
+    chppMutexUnlock(&transportContext->mutex);
     transportContext->linkApi->reset(transportContext->linkContext);
+    chppMutexLock(&transportContext->mutex);
   }
 
   // Free memory allocated for any ongoing rx datagrams
