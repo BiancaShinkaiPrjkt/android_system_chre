@@ -1562,6 +1562,7 @@ cc_library_static {
         "core/shared_data_region_manager.cc",
         "platform/shared/audio_pal/platform_audio.cc",
         "platform/shared/authentication.cc",
+        "platform/shared/boringssl/**/*.cc",
         "platform/shared/chre_api_*.cc",
         "platform/shared/dlfcn.cc",
         "platform/shared/dram_vote_client.cc",

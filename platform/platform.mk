@@ -505,6 +505,9 @@ ARM_CFLAGS += -I$(CHRE_PREFIX)/platform/arm/include
 
 # Tinysys Configurations ######################################################
 
+include $(CHRE_PREFIX)/platform/shared/boringssl/boringssl.mk
+TINYSYS_CFLAGS += $(BORINGSSL_CFLAGS)
+
 # Tinysys sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/authentication.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/chre_api_re.cc
@@ -565,6 +568,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/system_time.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/tokenized_log.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/version.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/nanoapp/nanoapp_dso_util.cc
+TINYSYS_SRCS += $(BORINGSSL_SRCS)
 TINYSYS_SRCS += $(MBEDTLS_SRCS)
 
 ifeq ($(CHRE_BLE_SUPPORT_ENABLED), true)
