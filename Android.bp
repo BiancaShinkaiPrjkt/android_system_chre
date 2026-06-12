@@ -1563,6 +1563,7 @@ cc_library_static {
         "core/shared_data_region_manager.cc",
         "platform/shared/audio_pal/platform_audio.cc",
         "platform/shared/authentication.cc",
+        "platform/shared/authentication_consts.cc",
         "platform/shared/boringssl/**/*.cc",
         "platform/shared/cbor_parser.cc",
         "platform/shared/chre_api_*.cc",

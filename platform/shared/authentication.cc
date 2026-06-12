@@ -15,48 +15,23 @@
  */
 
 #include <cinttypes>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
 #include "chre/platform/log.h"
 #include "chre/platform/shared/authentication.h"
+#include "chre/platform/shared/authentication_consts.h"
 #include "chre/util/macros.h"
 
 #include "mbedtls/pk.h"
 #include "mbedtls/sha256.h"
 
+#include "chre/platform/shared/boringssl/mldsa.h"
+#include "chre/platform/shared/cbor_parser.h"
+
 namespace chre {
 namespace {
-
-// All the size below are in bytes
-constexpr uint32_t kEcdsaP256SigSize = 64;
-constexpr uint32_t kEcdsaP256PublicKeySize = 64;
-constexpr uint32_t kHeaderSize = 0x1000;
-constexpr uint32_t kSha256HashSize = 32;
-
-// ASCII of "CHRE", in BE
-constexpr uint32_t kChreMagicNumber = 0x45524843;
-
-// Production public key
-const uint8_t kGooglePublicKey[kEcdsaP256PublicKeySize] = {
-    0x97, 0x66, 0x1f, 0xe7, 0x26, 0xc5, 0xc3, 0x9c, 0xe6, 0x71, 0x59,
-    0x1f, 0x26, 0x3b, 0x1c, 0x87, 0x50, 0x7f, 0xad, 0x4f, 0xeb, 0x4b,
-    0xe5, 0x3b, 0xee, 0x76, 0xff, 0x80, 0x6a, 0x8b, 0x6d, 0xed, 0x58,
-    0xd7, 0xed, 0xf3, 0x18, 0x9e, 0x9a, 0xac, 0xcf, 0xfc, 0xd2, 0x7,
-    0x35, 0x64, 0x54, 0xcc, 0xbc, 0x8b, 0xe0, 0x6c, 0x77, 0xbe, 0xbb,
-    0x1b, 0xdd, 0x18, 0x6d, 0x77, 0xfe, 0xb7, 0x0,  0xd5};
-
-#ifdef CHRE_TEST_SIGNED_NAPP_ENABLED
-const uint8_t kGoogleTestPublicKey[kEcdsaP256PublicKeySize] = {
-    0xe8, 0x3e, 0xec, 0xe8, 0xd8, 0xfd, 0x04, 0xae, 0x51, 0x64, 0xb7,
-    0xf1, 0x9d, 0xc6, 0x4d, 0xcd, 0x0f, 0xa5, 0xb1, 0x13, 0x43, 0xb2,
-    0xa9, 0x91, 0xc2, 0x81, 0x88, 0xdb, 0xf0, 0xdc, 0x6a, 0x03, 0x46,
-    0x50, 0xab, 0xce, 0xc1, 0x6a, 0xf4, 0xc4, 0xfe, 0xad, 0x4c, 0xbb,
-    0xeb, 0x7f, 0x99, 0xfa, 0x0c, 0x04, 0x36, 0x83, 0x84, 0xdb, 0x07,
-    0x3c, 0x31, 0xb4, 0xbb, 0xc5, 0x77, 0x0e, 0x99, 0x56};
-#endif
-
-const uint8_t *const kTrustedProductionPublicKeys[] = {kGooglePublicKey};
 
 /**
  * A data structure encapsulating metadata necessary for nanoapp binary
@@ -107,6 +82,27 @@ struct ImageHeader {
 
   /** @see struct HeaderInfo. */
   HeaderInfo headerInfo;
+};
+
+/**
+ * Fixed prefix for COSE signature header.
+ * Every COSE signed nanoapp binary starts with this prefix.
+ */
+struct CoseHeaderPrefix {
+  /** Magic number used to verify the file format is a CHRE nanoapp (typically
+   * matches kChreMagicNumber). */
+  uint32_t magic;
+
+  /** Header version number, should be 2 for COSE. */
+  uint32_t headerVersion;
+
+  /** The total size of the signature header, including this prefix and the
+   * subsequent CBOR payload. */
+  uint32_t headerSize;
+
+  /** The size of the CBOR-encoded payload (COSE_Sign structure) immediately
+   * following this prefix. */
+  uint32_t cborPayloadSize;
 };
 
 class Authenticator {
@@ -204,22 +200,24 @@ uint32_t getPublicKeyLength(const uint64_t *flag) {
   }
 }
 
-/** Checks if the hash prvided in the header is derived from the image. */
-bool hasCorrectHash(const void *head, size_t realImageSize,
+/** Checks if the hash provided in the header is derived from the image. */
+bool hasCorrectHash(const void *head, size_t headerSize, size_t realImageSize,
                     const uint8_t *hashProvided) {
-  const auto image = static_cast<const uint8_t *>(head) + kHeaderSize;
+  const auto image = static_cast<const uint8_t *>(head) + headerSize;
   uint8_t hashCalculated[kSha256HashSize] = {};
   mbedtls_sha256(image, realImageSize, hashCalculated, /* is224= */ 0);
   return memcmp(hashCalculated, hashProvided, kSha256HashSize) == 0;
 }
 
 /** Checks if the public key in the header matches the production public key. */
-bool isValidTrustedPublicKey(const uint8_t *publicKey, size_t publicKeyLength) {
+bool isValidTrustedEcdsaPublicKey(const uint8_t *publicKey,
+                                  size_t publicKeyLength) {
   if (publicKeyLength != kEcdsaP256PublicKeySize) {
     LOGE("Public key length %zu is unexpected.", publicKeyLength);
     return false;
   }
-  for (const uint8_t *trustedKey : kTrustedProductionPublicKeys) {
+  for (size_t i = 0; i < kNumTrustedProductionPublicKeys; i++) {
+    const uint8_t *trustedKey = kTrustedProductionPublicKeys[i];
     if (memcmp(trustedKey, publicKey, kEcdsaP256PublicKeySize) == 0) {
       return true;
     }
@@ -235,6 +233,61 @@ bool isValidTrustedPublicKey(const uint8_t *publicKey, size_t publicKeyLength) {
   return false;
 }
 
+/** Checks if the ML-DSA-44 public key in the header matches the production
+ * public key. */
+bool isValidTrustedMlDsa44PublicKey(const uint8_t *publicKey,
+                                    size_t publicKeyLength) {
+  if (publicKeyLength != kMldsa44PublicKeySize) {
+    LOGE("ML-DSA-44 Public key length %zu is unexpected.", publicKeyLength);
+    return false;
+  }
+  for (size_t i = 0; i < kNumTrustedProductionMlDsa44PublicKeys; i++) {
+    const uint8_t *trustedKey = kTrustedProductionMlDsa44PublicKeys[i];
+    if (memcmp(trustedKey, publicKey, kMldsa44PublicKeySize) == 0) {
+      return true;
+    }
+  }
+#ifdef CHRE_TEST_SIGNED_NAPP_ENABLED
+  if (memcmp(kGoogleTestMlDsa44PublicKey, publicKey, kMldsa44PublicKeySize) ==
+      0) {
+    LOGW(
+        "Test ML-DSA-44 public key is matched. Please make sure this is a dev "
+        "device, or "
+        "the device is exposed to security risks");
+    return true;
+  }
+#endif
+  return false;
+}
+
+bool verifyMlDsa44Signature(const uint8_t *sigValBytes, size_t sigValLen,
+                            const uint8_t *payloadBytes, size_t payloadLen,
+                            const uint8_t *headerPubKey,
+                            size_t headerPubKeyLen) {
+  if (sigValLen != kMldsa44SignatureSize) {
+    LOGE("ML-DSA-44 signature has invalid size: %zu", sigValLen);
+    return false;
+  }
+
+  if (headerPubKey == nullptr) {
+    LOGE("ML-DSA-44 signature header does not contain a public key");
+    return false;
+  }
+
+  if (!isValidTrustedMlDsa44PublicKey(headerPubKey, headerPubKeyLen)) {
+    LOGE("ML-DSA-44 header public key is not trusted");
+    return false;
+  }
+
+  if (mldsa44_verify(headerPubKey, sigValBytes, sigValLen, payloadBytes,
+                     payloadLen) != 0) {
+    LOGE("ML-DSA-44 signature verification failed for provided trusted key");
+    return false;
+  }
+
+  return true;
+}
+
 bool verifyEcdsaSignature(const uint8_t *sigValBytes, size_t sigValLen,
                           const uint8_t *payloadBytes, size_t payloadLen,
                           const uint8_t *headerPubKey, size_t headerPubKeyLen) {
@@ -243,7 +296,7 @@ bool verifyEcdsaSignature(const uint8_t *sigValBytes, size_t sigValLen,
     return false;
   }
 
-  if (!isValidTrustedPublicKey(headerPubKey, headerPubKeyLen)) {
+  if (!isValidTrustedEcdsaPublicKey(headerPubKey, headerPubKeyLen)) {
     LOGE("ECDSA header public key is not trusted");
     return false;
   }
@@ -262,10 +315,349 @@ bool verifyEcdsaSignature(const uint8_t *sigValBytes, size_t sigValLen,
 
   return true;
 }
-}  // anonymous namespace
 
-bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
-                              void **realBinaryStart) {
+/**
+ * Parses and validates the COSE header prefix, determining the start and end
+ * of the CBOR payload.
+ */
+bool parseAndValidateCoseHeaderPrefix(const void *binary, size_t appBinaryLen,
+                                      size_t *outHeaderSize,
+                                      const uint8_t **outCborStart,
+                                      const uint8_t **outCborEnd) {
+  if (appBinaryLen < sizeof(CoseHeaderPrefix)) {
+    return false;
+  }
+  const auto *prefix = static_cast<const CoseHeaderPrefix *>(binary);
+  size_t headerSize = prefix->headerSize;
+  *outHeaderSize = headerSize;
+
+  if (appBinaryLen <= headerSize) {
+    LOGE("Binary size %zu too short for header %zu", appBinaryLen, headerSize);
+    return false;
+  }
+
+  if (headerSize < sizeof(CoseHeaderPrefix)) {
+    LOGE("Header size %zu is smaller than CoseHeaderPrefix size %zu",
+         headerSize, sizeof(CoseHeaderPrefix));
+    return false;
+  }
+
+  // Use subtraction to prevent integer overflow if cborPayloadSize is very
+  // large.
+  if (prefix->cborPayloadSize > headerSize - sizeof(CoseHeaderPrefix)) {
+    LOGE("CBOR payload size %" PRIu32 " exceeds header size %zu",
+         prefix->cborPayloadSize, headerSize);
+    return false;
+  }
+
+  *outCborStart =
+      static_cast<const uint8_t *>(binary) + sizeof(CoseHeaderPrefix);
+  *outCborEnd = *outCborStart + prefix->cborPayloadSize;
+  return true;
+}
+
+/**
+ * Parses and validates the COSE_Sign payload (Element 2), which contains
+ * the HeaderInfo.
+ *
+ * COSE_Sign = [
+ *   protected: bstr,
+ *   unprocessed: map,
+ *   payload: bstr,          <-- Parses this (HeaderInfo)
+ *   signatures: [ + COSE_Signature ]
+ * ]
+ */
+bool parseAndValidateCosePayload(const uint8_t **p, const uint8_t *end,
+                                 const void *binary, size_t headerSize,
+                                 size_t appBinaryLen,
+                                 const uint8_t **outPayloadBytes,
+                                 size_t *outPayloadLen) {
+  uint8_t type;
+  uint64_t val;
+  size_t hSize;
+
+  if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 2) {
+    LOGE("Missing payload byte string");
+    return false;
+  }
+  if (val > static_cast<size_t>(end - (*p + hSize))) {
+    LOGE("Payload length %" PRIu64 " exceeds remaining buffer", val);
+    return false;
+  }
+  *outPayloadBytes = *p + hSize;
+  *outPayloadLen = val;
+  *p += hSize + val;
+
+  if (*outPayloadLen != sizeof(HeaderInfo)) {
+    LOGE("Payload size %zu does not match HeaderInfo %zu", *outPayloadLen,
+         sizeof(HeaderInfo));
+    return false;
+  }
+
+  uint32_t magic;
+  uint32_t headerVersion;
+  uint32_t binaryLength;
+
+  memcpy(&magic, *outPayloadBytes + offsetof(HeaderInfo, magic), sizeof(magic));
+  memcpy(&headerVersion, *outPayloadBytes + offsetof(HeaderInfo, headerVersion),
+         sizeof(headerVersion));
+  memcpy(&binaryLength, *outPayloadBytes + offsetof(HeaderInfo, binaryLength),
+         sizeof(binaryLength));
+
+  if (magic != kChreMagicNumber || headerVersion != 2) {
+    LOGE("Invalid magic/version in HeaderInfo");
+    return false;
+  }
+
+  // Use subtraction to prevent integer overflow if binaryLength is very large.
+  if (binaryLength != appBinaryLen - headerSize) {
+    LOGE("Binary size mismatch: expected %zu, actual %zu",
+         static_cast<size_t>(binaryLength) + headerSize, appBinaryLen);
+    return false;
+  }
+
+  const uint8_t *binarySha256 =
+      *outPayloadBytes + offsetof(HeaderInfo, binarySha256);
+  if (!hasCorrectHash(binary, headerSize, binaryLength, binarySha256)) {
+    LOGE("Hash of payload is incorrect");
+    return false;
+  }
+
+  return true;
+}
+
+struct CoseSignatureRaw {
+  int32_t algoId;
+  const uint8_t *headerPubKey;
+  size_t headerPubKeyLen;
+  const uint8_t *sigValBytes;
+  size_t sigValLen;
+};
+
+/**
+ * Parses a single COSE_Signature structure.
+ *
+ * COSE_Signature = [
+ *   protected : bstr,
+ *   unprotected : map,      <-- Parses this for alg and kid
+ *   signature : bstr        <-- Parses this for signature value
+ * ]
+ */
+bool parseCoseSignature(const uint8_t **p, const uint8_t *end,
+                        CoseSignatureRaw *outSignature) {
+  uint8_t type;
+  uint64_t val;
+  size_t hSize;
+
+  // Each signature is an array of 3 elements:
+  // [protected, unprotected, signature_value]
+  if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 4 || val != 3) {
+    return false;
+  }
+  *p += hSize;
+
+  // Signature Element 0: protected (Byte String)
+  // We expect this to be empty or ignored since alg is in unprotected header.
+  if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 2) {
+    return false;
+  }
+  if (val > static_cast<size_t>(end - (*p + hSize))) {
+    LOGE("OOB reading protected header");
+    return false;
+  }
+  *p += hSize + val;
+
+  // Signature Element 1: unprotected (Map)
+  if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 5) {
+    return false;
+  }
+  *p += hSize;
+  uint64_t numPairs = val;
+
+  outSignature->headerPubKey = nullptr;
+  outSignature->headerPubKeyLen = 0;
+  outSignature->algoId = 0;
+  bool foundAlgoId = false;
+
+  for (uint64_t j = 0; j < numPairs; ++j) {
+    if (!parseCborHeader(*p, end, &type, &val, &hSize)) {
+      return false;
+    }
+
+    if (type == 0 && val == 1) {  // COSE Header Parameter: alg (1)
+      *p += hSize;                // skip key header
+      if (!parseCborInt32(p, end, &outSignature->algoId)) {
+        return false;
+      }
+      foundAlgoId = true;
+    } else if (type == 0 && val == 4) {  // COSE Header Parameter: kid (4)
+      *p += hSize;                       // skip key header
+      if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 2) {
+        return false;
+      }
+      if (val > static_cast<size_t>(end - (*p + hSize))) {
+        LOGE("OOB reading kid");
+        return false;
+      }
+      outSignature->headerPubKey = *p + hSize;
+      outSignature->headerPubKeyLen = val;
+      *p += hSize + val;
+    } else {
+      // Skip key
+      if (!skipCborItem(p, end)) {
+        return false;
+      }
+      // Skip value
+      if (!skipCborItem(p, end)) {
+        return false;
+      }
+    }
+  }
+
+  if (!foundAlgoId) {
+    LOGE("Missing algorithm ID in unprotected header");
+    return false;
+  }
+
+  // Signature Element 2: signature_value (Byte String)
+  if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 2) {
+    return false;
+  }
+  if (val > static_cast<size_t>(end - (*p + hSize))) {
+    LOGE("OOB reading signature value");
+    return false;
+  }
+  outSignature->sigValBytes = *p + hSize;
+  outSignature->sigValLen = val;
+  *p += hSize + val;
+
+  return true;
+}
+
+/**
+ * Parses the signatures array and verifies them against the payload.
+ *
+ * COSE_Sign Element 3: signatures (Array of COSE_Signature)
+ */
+bool verifyCoseSignatures(const uint8_t **p, const uint8_t *end,
+                          const uint8_t *payloadBytes, size_t payloadLen) {
+  uint8_t type;
+  uint64_t val;
+  size_t hSize;
+
+  if (!parseCborHeader(*p, end, &type, &val, &hSize) || type != 4) {
+    LOGE("Missing signatures array");
+    return false;
+  }
+  size_t numSignatures = val;
+  *p += hSize;
+
+  bool foundSupported = false;
+
+  // Iterate through signatures array to find supported signatures
+  for (size_t i = 0; i < numSignatures; ++i) {
+    CoseSignatureRaw sig;
+    if (!parseCoseSignature(p, end, &sig)) {
+      return false;
+    }
+
+    switch (sig.algoId) {
+      case -48: {  // ML-DSA-44 (-48)
+        foundSupported = true;
+        if (!verifyMlDsa44Signature(sig.sigValBytes, sig.sigValLen,
+                                    payloadBytes, payloadLen, sig.headerPubKey,
+                                    sig.headerPubKeyLen)) {
+          return false;
+        }
+        break;
+      }
+      case -7: {  // ECDSA P-256 (-7)
+        foundSupported = true;
+        if (!verifyEcdsaSignature(sig.sigValBytes, sig.sigValLen, payloadBytes,
+                                  payloadLen, sig.headerPubKey,
+                                  sig.headerPubKeyLen)) {
+          return false;
+        }
+        break;
+      }
+      default: {
+        LOGW("Skipping unsupported signature algorithm (algoId: %d)",
+             sig.algoId);
+        break;
+      }
+    }
+  }
+
+  if (!foundSupported) {
+    LOGE("No supported signature found");
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Verifies a COSE binary.
+ *
+ * The binary is expected to start with a CoseHeaderPrefix, followed by a
+ * CBOR-encoded COSE_Sign structure.
+ *
+ * COSE_Sign = [
+ *   protected: bstr,
+ *   unprotected: map,
+ *   payload: bstr,          <-- Contains HeaderInfo
+ *   signatures: [ + COSE_Signature ]
+ * ]
+ */
+bool verifyBinaryCose(const void *binary, size_t appBinaryLen,
+                      size_t *outHeaderSize) {
+  const uint8_t *cborStart = nullptr;
+  const uint8_t *end = nullptr;
+  if (!parseAndValidateCoseHeaderPrefix(binary, appBinaryLen, outHeaderSize,
+                                        &cborStart, &end)) {
+    return false;
+  }
+
+  const uint8_t *p = cborStart;
+  uint8_t type;
+  uint64_t val;
+  size_t hSize;
+
+  // 1. Decode root COSE_Sign array (4 elements)
+  if (!parseCborHeader(p, end, &type, &val, &hSize) || type != 4 || val != 4) {
+    LOGE("Root is not an array of 4 elements");
+    return false;
+  }
+  p += hSize;
+
+  // 2. Skip Element 0: protected
+  if (!skipCborItem(&p, end)) {
+    return false;
+  }
+
+  // 3. Skip Element 1: unprotected
+  if (!skipCborItem(&p, end)) {
+    return false;
+  }
+
+  // 4. Element 2: payload (Byte String containing HeaderInfo)
+  const uint8_t *payloadBytes = nullptr;
+  size_t payloadLen = 0;
+  if (!parseAndValidateCosePayload(&p, end, binary, *outHeaderSize,
+                                   appBinaryLen, &payloadBytes, &payloadLen)) {
+    return false;
+  }
+
+  // 5. Element 3: signatures (Array)
+  if (!verifyCoseSignatures(&p, end, payloadBytes, payloadLen)) {
+    return false;
+  }
+
+  return true;
+}
+
+bool verifyBinaryLegacy(const void *binary, size_t appBinaryLen,
+                        size_t *outHeaderSize) {
   if (appBinaryLen <= kHeaderSize) {
     LOGE("Binary size %zu is too short.", appBinaryLen);
     return false;
@@ -284,8 +676,8 @@ bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
   } else if (expectedAppBinaryLength != appBinaryLen) {
     LOGE("Invalid binary length %zu. Expected %" PRIu32, appBinaryLen,
          expectedAppBinaryLength);
-  } else if (!hasCorrectHash(binary, header->headerInfo.binaryLength,
-                             imageHash)) {
+  } else if (!hasCorrectHash(binary, kHeaderSize,
+                             header->headerInfo.binaryLength, imageHash)) {
     LOGE("Hash of the nanoapp image is incorrect.");
   } else if (!verifyEcdsaSignature(
                  header->signature, kEcdsaP256SigSize,
@@ -294,11 +686,49 @@ bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
                  getPublicKeyLength(header->headerInfo.flags))) {
     LOGE("Failed to authenticate the image.");
   } else {
-    *realBinaryStart = reinterpret_cast<void *>(
-        reinterpret_cast<uintptr_t>(binary) + kHeaderSize);
-    LOGI("Image is authenticated successfully!");
+    *outHeaderSize = kHeaderSize;
     return true;
   }
   return false;
+}
+
+}  // anonymous namespace
+
+bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
+                              void **realBinaryStart) {
+  // Check if it is COSE first
+  bool isCose = false;
+  if (appBinaryLen >= sizeof(CoseHeaderPrefix)) {
+    const auto *prefix = static_cast<const CoseHeaderPrefix *>(binary);
+    if (prefix->magic == kChreMagicNumber && prefix->headerVersion == 2) {
+      isCose = true;
+    }
+  }
+
+  bool success = false;
+  size_t headerSize = 0;
+
+  if (isCose) {
+    // COSE Verification path
+    success = verifyBinaryCose(binary, appBinaryLen, &headerSize);
+    if (success) {
+      LOGI("COSE (Multi-Signature) Image is authenticated successfully!");
+    } else {
+      LOGE("Failed to authenticate COSE image");
+    }
+  } else {
+    // Legacy Logic
+    success = verifyBinaryLegacy(binary, appBinaryLen, &headerSize);
+    if (success) {
+      LOGI("Image is authenticated successfully!");
+    }
+  }
+
+  if (success) {
+    *realBinaryStart = reinterpret_cast<void *>(
+        reinterpret_cast<uintptr_t>(binary) + headerSize);
+  }
+
+  return success;
 }
 }  // namespace chre
