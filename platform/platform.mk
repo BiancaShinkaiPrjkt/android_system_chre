@@ -412,8 +412,10 @@ GOOGLETEST_CFLAGS += $(MBEDTLS_CFLAGS)
 endif
 
 GOOGLETEST_COMMON_SRCS += platform/shared/authentication.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/cbor_parser.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/authentication_test.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/auth_test_assets.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/cbor_parser_test.cc
 
 ifeq ($(CHRE_WIFI_NAN_SUPPORT_ENABLED), true)
 GOOGLETEST_COMMON_SRCS += platform/linux/pal_nan.cc
@@ -538,6 +540,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/riscv/nanoapp_loader.cc
 # Shared sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/assert.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/authentication.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/cbor_parser.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_audio.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_ble.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_core.cc
