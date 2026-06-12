@@ -148,16 +148,18 @@ class Authenticator {
     return true;
   }
 
-  bool loadSignature(const ImageHeader *header) {
+  bool loadSignatureBytes(const uint8_t *sigBytes, size_t sigLen) {
+    if (sigLen != kEcdsaP256SigSize) {
+      return false;
+    }
     constexpr uint32_t kRSigSize = kEcdsaP256SigSize / 2;
     constexpr uint32_t kSSigSize = kEcdsaP256SigSize / 2;
-    int result = mbedtls_mpi_read_binary(&mR, header->signature, kRSigSize);
+    int result = mbedtls_mpi_read_binary(&mR, sigBytes, kRSigSize);
     if (result != 0) {
       LOGE("Failed to read r signature. Error code: %d", result);
       return false;
     }
-    result =
-        mbedtls_mpi_read_binary(&mS, header->signature + kRSigSize, kSSigSize);
+    result = mbedtls_mpi_read_binary(&mS, sigBytes + kRSigSize, kSSigSize);
     if (result != 0) {
       LOGE("Failed to read s signature. Error code: %d", result);
       return false;
@@ -165,12 +167,9 @@ class Authenticator {
     return true;
   }
 
-  bool authenticate(const void *binary) {
-    constexpr size_t kDataOffset = 0x200;
-    constexpr size_t kDataSize = kHeaderSize - kDataOffset;
-    auto data = static_cast<const uint8_t *>(binary) + kDataOffset;
+  bool authenticatePayload(const uint8_t *payload, size_t payloadLen) {
     unsigned char digest[kSha256HashSize] = {};
-    mbedtls_sha256(data, kDataSize, digest, /* is224= */ 0);
+    mbedtls_sha256(payload, payloadLen, digest, /* is224= */ 0);
     int result = mbedtls_ecdsa_verify(&mGroup, digest, ARRAY_SIZE(digest), &mQ,
                                       &mR, &mS);
     if (result != 0) {
@@ -235,6 +234,34 @@ bool isValidTrustedPublicKey(const uint8_t *publicKey, size_t publicKeyLength) {
 #endif
   return false;
 }
+
+bool verifyEcdsaSignature(const uint8_t *sigValBytes, size_t sigValLen,
+                          const uint8_t *payloadBytes, size_t payloadLen,
+                          const uint8_t *headerPubKey, size_t headerPubKeyLen) {
+  if (headerPubKey == nullptr) {
+    LOGE("ECDSA signature header does not contain a public key");
+    return false;
+  }
+
+  if (!isValidTrustedPublicKey(headerPubKey, headerPubKeyLen)) {
+    LOGE("ECDSA header public key is not trusted");
+    return false;
+  }
+
+  Authenticator authenticator;
+  if (!authenticator.loadEcpGroup() ||
+      !authenticator.loadSignatureBytes(sigValBytes, sigValLen)) {
+    return false;
+  }
+
+  if (!authenticator.loadPublicKey(headerPubKey) ||
+      !authenticator.authenticatePayload(payloadBytes, payloadLen)) {
+    LOGE("ECDSA signature verification failed for provided trusted key");
+    return false;
+  }
+
+  return true;
+}
 }  // anonymous namespace
 
 bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
@@ -243,7 +270,6 @@ bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
     LOGE("Binary size %zu is too short.", appBinaryLen);
     return false;
   }
-  Authenticator authenticator;
   auto *header = static_cast<const ImageHeader *>(binary);
   const uint8_t *imageHash = header->headerInfo.binarySha256;
   const uint8_t *publicKey = header->publicKey;
@@ -258,17 +284,14 @@ bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
   } else if (expectedAppBinaryLength != appBinaryLen) {
     LOGE("Invalid binary length %zu. Expected %" PRIu32, appBinaryLen,
          expectedAppBinaryLength);
-  } else if (!isValidTrustedPublicKey(
-                 publicKey, getPublicKeyLength(header->headerInfo.flags))) {
-    LOGE("Invalid public key attached on the image.");
   } else if (!hasCorrectHash(binary, header->headerInfo.binaryLength,
                              imageHash)) {
     LOGE("Hash of the nanoapp image is incorrect.");
-  } else if (!authenticator.loadEcpGroup() ||
-             !authenticator.loadPublicKey(publicKey) ||
-             !authenticator.loadSignature(header)) {
-    LOGE("Failed to load authentication data.");
-  } else if (!authenticator.authenticate(binary)) {
+  } else if (!verifyEcdsaSignature(
+                 header->signature, kEcdsaP256SigSize,
+                 reinterpret_cast<const uint8_t *>(&header->publicKey),
+                 kHeaderSize - 0x200, publicKey,
+                 getPublicKeyLength(header->headerInfo.flags))) {
     LOGE("Failed to authenticate the image.");
   } else {
     *realBinaryStart = reinterpret_cast<void *>(
