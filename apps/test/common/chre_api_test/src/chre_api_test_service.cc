@@ -80,6 +80,47 @@ bool ChreApiTestService::validateInputAndCallChreWifiConfigureScanMonitorAsync(
   return true;
 }
 
+bool ChreApiTestService::validateInputAndCallChreWifiRequestScanAsync(
+    const chre_rpc_ChreWifiRequestScanAsyncInput &request,
+    chre_rpc_Status &response) {
+  if (request.scanType > std::numeric_limits<uint8_t>::max() ||
+      request.channelSet > std::numeric_limits<uint8_t>::max() ||
+      request.radioChainPref > std::numeric_limits<uint8_t>::max() ||
+      request.frequencyList_count > CHRE_WIFI_FREQUENCY_LIST_MAX_LEN) {
+    LOGE("ChreWifiRequestScanAsync: Input validation failed.");
+    return false;
+  }
+
+  std::memset(mWifiFrequencyListBuffer, 0, sizeof(mWifiFrequencyListBuffer));
+  for (uint16_t i = 0; i < request.frequencyList_count; ++i) {
+    mWifiFrequencyListBuffer[i] = request.frequencyList[i];
+  }
+
+  struct chreWifiScanParams params;
+  params.scanType = static_cast<uint8_t>(request.scanType);
+  params.maxScanAgeMs = request.maxScanAgeMs;
+  params.frequencyListLen = request.frequencyList_count;
+  params.frequencyList =
+      (request.frequencyList_count > 0) ? mWifiFrequencyListBuffer : nullptr;
+  params.ssidListLen = 0;
+  params.ssidList = nullptr;
+  params.channelSet = static_cast<uint8_t>(request.channelSet);
+  params.radioChainPref = static_cast<uint8_t>(request.radioChainPref);
+
+  const void *cookie =
+      reinterpret_cast<const void *>(static_cast<uintptr_t>(request.cookie));
+
+  response.status = chreWifiRequestScanAsync(&params, cookie);
+  LOGD("ChreWifiRequestScanAsync: scanType: %d, maxScanAgeMs: %" PRIu32
+       ", "
+       "frequencyListLen: %d, ssidListLen: %d, channelSet: %d, radioChainPref: "
+       "%d, status: %s",
+       params.scanType, params.maxScanAgeMs, params.frequencyListLen,
+       params.ssidListLen, params.channelSet, params.radioChainPref,
+       response.status ? "true" : "false");
+  return true;
+}
+
 bool ChreApiTestService::validateInputAndCallChreWwanGetCapabilities(
     const google_protobuf_Empty & /* request */,
     chre_rpc_Capabilities &response) {

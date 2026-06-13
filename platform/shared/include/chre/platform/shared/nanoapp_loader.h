@@ -113,11 +113,7 @@ class NanoappLoader {
    * @return Class instance on successful load and verification,
    *     nullptr otherwise.
    */
-#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
   static NanoappLoader *create(void *elfInput, size_t elfLen, bool mapIntoTcm);
-#else
-  static NanoappLoader *create(void *elfInput, bool mapIntoTcm);
-#endif
 
   /**
    * Closes and destroys the NanoappLoader instance.
@@ -287,19 +283,11 @@ class NanoappLoader {
     bool mIsInTcm = false;
   };
 
-#if CHRE_NANOAPP_LOADER_BINARY_SIZE_CHECK
   explicit NanoappLoader(void *elfInput, size_t elfLen, bool mapIntoTcm) {
     mBinary = static_cast<uint8_t *>(elfInput);
     mBinaryLen = elfLen;
     mIsTcmBinary = mapIntoTcm;
   }
-#else
-  explicit NanoappLoader(void *elfInput, bool mapIntoTcm) {
-    mBinary = static_cast<uint8_t *>(elfInput);
-    mBinaryLen = static_cast<size_t>(-1);
-    mIsTcmBinary = mapIntoTcm;
-  }
-#endif
 
   /**
    * Opens the ELF binary. This maps the binary into memory, resolves symbols,
