@@ -88,6 +88,11 @@ class TransportTests : public testing::TestWithParam<int> {
   }
 
   void TearDown() override {
+    // Shut down the link layer first to stop link threads and prevent them from
+    // calling callbacks (like chppRxDataCb) into the transport/app layers
+    // while they are being stopped and deinitialized.
+    chppPlatformLinkShutdown(&gChppLinuxLinkContext);
+
     chppAppDeinit(&mAppContext);
     chppTransportDeinit(&mTransportContext);
 

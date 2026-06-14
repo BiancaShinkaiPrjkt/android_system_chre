@@ -127,6 +127,12 @@ class MessageClientTests : public testing::Test {
   }
 
   void TearDown() override {
+    // Shut down the link layer first to stop link threads and prevent them from
+    // calling callbacks (like chppRxDataCb) into the transport/app layers
+    // while they are being stopped and deinitialized.
+    chppPlatformLinkShutdown(&mClientLinkContext);
+    chppPlatformLinkShutdown(&mServiceLinkContext);
+
     // Deinit client side.
     chppAppDeinit(&mClientAppContext);
     chppTransportDeinit(&mClientTransportContext);
@@ -496,4 +502,3 @@ TEST_F(MessageClientTests, PublishServiceTest) {
 }
 
 }  // namespace chpp::test
-
