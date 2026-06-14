@@ -34,13 +34,14 @@
 
 struct ChppNotifier gLinkSendDoneNotifier;
 
-void waitForLinkSendDone(void) {
+bool waitForLinkSendDone(void) {
   // We use a sufficiently long timeout here to avoid tests from hanging.
   const uint64_t kTimeoutNs = 5 * CHPP_NSEC_PER_SEC;
   uint32_t signal = chppNotifierTimedWait(&gLinkSendDoneNotifier, kTimeoutNs);
   if (signal == 0) {
     CHPP_LOGE("waitForLinkSendDone timed out");
   }
+  return signal != 0;
 }
 
 /**
