@@ -332,23 +332,27 @@ static size_t chppConsumeFooter(struct ChppTransportState *context,
                 context->rxHeader.flags);
     }
 
-    if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
-        CHPP_TRANSPORT_ATTR_LOOPBACK_REQUEST) {
+    if (!chppRxChecksumIsOk(context)) {
+      CHPP_LOGE("Bad checksum seq=%" PRIu8 " len=%" PRIu16,
+                context->rxHeader.seq, context->rxHeader.length);
+      chppAbortRxPacket(context);
+      chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_CHECKSUM);  // NACK
+
+    } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
+               CHPP_TRANSPORT_ATTR_LOOPBACK_REQUEST) {
 #ifdef CHPP_SERVICE_ENABLED_TRANSPORT_LOOPBACK
       chppProcessTransportLoopbackRequest(context);
+#else
+      chppAbortRxPacket(context);
 #endif
 
     } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
                CHPP_TRANSPORT_ATTR_LOOPBACK_RESPONSE) {
 #ifdef CHPP_CLIENT_ENABLED_TRANSPORT_LOOPBACK
       chppProcessTransportLoopbackResponse(context);
-#endif
-
-    } else if (!chppRxChecksumIsOk(context)) {
-      CHPP_LOGE("Bad checksum seq=%" PRIu8 " len=%" PRIu16,
-                context->rxHeader.seq, context->rxHeader.length);
+#else
       chppAbortRxPacket(context);
-      chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_CHECKSUM);  // NACK
+#endif
 
     } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
                CHPP_TRANSPORT_ATTR_RESET) {
