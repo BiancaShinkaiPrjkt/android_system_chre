@@ -158,6 +158,7 @@ chreMessageFromHostData App::adjustHostMessageForNYC(
 
   if (data->messageSize < sizeof(uint32_t)) {
     sendInternalFailureToHost("Undersized message in adjustHostMessageForNYC");
+    return *data;
   }
   const uint8_t *messageBytes = static_cast<const uint8_t *>(data->message);
   nanoapp_testing::memcpy(&(ret.reservedMessageType), messageBytes,
