@@ -246,6 +246,7 @@ static size_t chppConsumeHeader(struct ChppTransportState *context,
 
       if (tempPayload == NULL) {
         CHPP_LOG_OOM();
+        chppAbortRxPacket(context);
         chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_OOM);
         chppSetRxState(context, CHPP_STATE_PREAMBLE);
       } else {
