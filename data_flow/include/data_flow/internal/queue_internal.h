@@ -165,6 +165,8 @@ void initVariableDataBlock(uintptr_t shmemBase, BlockHeader &block,
 struct ShadowBlockNode {
   BlockHeader *blockHeader;  // The actual block header in shared memory.
   ShadowBlockNode *next;     // The shadow for the next block.
+  uint32_t baseIndex;        // Local copy of baseIndex, source of truth.
+  uint32_t skipIndex;        // Local copy of skipIndex, source of truth.
 };
 
 /** Base class for item tracked in the consumer list for a queue. */
@@ -782,6 +784,12 @@ class ProducerBase {
   /** Verifies a field in shared memory against local state. */
   pw::Status verifyField(uint32_t expected, uint32_t actual, const char *method,
                          const char *field);
+
+  /** Updates the base index of a block with verification. */
+  pw::Status updateBaseIndex(ShadowBlockNode *node, uint32_t newBaseIndex);
+
+  /** Updates the skip index of a block with verification. */
+  pw::Status updateSkipIndex(ShadowBlockNode *node, uint32_t newSkipIndex);
 
   // Members fixed on construction.
   AllocatorRegion mRegion;
