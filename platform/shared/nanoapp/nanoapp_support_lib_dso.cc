@@ -205,7 +205,7 @@ bool serviceDataFilterEndianSwapRequired(
 //! be a spill-over from the previous segment if not zero-padded, when we
 //! attempt to read the string.
 extern "C" DLL_EXPORT const char _chreNanoappUnstableId[]
-    __attribute__((section(".unstable_id"))) __attribute__((aligned(8))) =
+    CHRE_SECTION_UNSTABLE_ID __attribute__((aligned(8))) =
         NANOAPP_UNSTABLE_ID;
 
 extern "C" DLL_EXPORT const struct chreNslNanoappInfo _chreNslDsoNanoappInfo = {

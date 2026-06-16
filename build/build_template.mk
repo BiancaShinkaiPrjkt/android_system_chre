@@ -225,32 +225,57 @@ $$($(1)_HEADER): $$(OUT)/$(1) $$($(1)_DIRS)
 
 # Compile ######################################################################
 
-$$($(1)_CPP_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cpp $(MAKEFILE_LIST) | $(COMMON_ORDER_ONLY_SRCS)
+# Configuration State Tracking
+#
+# The build system tracks the configuration state by creating a build_config.txt
+# file for each target. This file contains the values of all template arguments
+# (args 1-16) and any explicitly tracked variables (CHRE_TRACKED_VAR_VALUES).
+#
+# By making all object files depend on this configuration file, the build
+# system automatically triggers a rebuild if any of the configuration parameters
+# change, ensuring a correct build without requiring manual `make clean`.
+$(1)_CONFIG_STR = args:$(1)|$(2)|$(3)|$(4)|$(5)|$(6)|$(7)|$(8)|$(9)|$(10)|$(11)|$(12)|$(13)|$(14)|$(15)|$(16) vars:$$(CHRE_TRACKED_VAR_VALUES)
+$(1)_CONFIG_FILE = $(OUT)/$$($(1)_OBJS_DIR)/build_config.txt
+
+# Phony target that always runs to check if the config string has changed.
+.PHONY: $(1)_config_check
+$(1)_config_check:
+
+# Export the config string to the shell environment (target-specific)
+$$($(1)_CONFIG_FILE): export CONFIG_STR_ENV = $$($(1)_CONFIG_STR)
+
+$$($(1)_CONFIG_FILE): $(1)_config_check
+	$(V)mkdir -p $$(dir $$@)
+	$(V)printf '%s\n' "$$$$CONFIG_STR_ENV" > $$@.tmp
+	$(V)cmp -s $$@.tmp $$@ || mv $$@.tmp $$@
+	$(V)rm -f $$@.tmp
+
+$$($(1)_CPP_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cpp $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [CPP] $$<"
 	$(V)mkdir -p $$(dir $$@)
 	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
 		$$< -o $$@
 
-$$($(1)_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST) | $(COMMON_ORDER_ONLY_SRCS)
+$$($(1)_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [CC] $$<"
 	$(V)mkdir -p $$(dir $$@)
 	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
 		$$< -o $$@
 
-$$($(1)_HP_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST) | $(COMMON_ORDER_ONLY_SRCS)
+$$($(1)_HP_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [CC_HP] $$<"
 	$(V)mkdir -p $$(dir $$@)
 	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
 		$$< -o $$@
 	$(V)$(OBJCOPY) $$@ --prefix-alloc-sections .high_power
 
-$$($(1)_C_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.c $(MAKEFILE_LIST) | $(COMMON_ORDER_ONLY_SRCS)
+$$($(1)_C_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.c $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [C] $$<"
 	$(V)mkdir -p $$(dir $$@)
 	$(V)$(3) $(DEP_CFLAGS) $(COMMON_C_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \
 		-o $$@
 
-$$($(1)_S_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.S $(MAKEFILE_LIST) | $(COMMON_ORDER_ONLY_SRCS)
+$$($(1)_S_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.S $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [AS] $$<"
 	$(V)mkdir -p $$(dir $$@)
 	$(V)$(3) $(DEP_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \

@@ -125,8 +125,15 @@ static void chppProcessDiscoverAllResponse(
   CHPP_LOGI("Discovered %" PRIu8 " services", serviceCount);
 
   uint8_t matchedClients = 0;
-  for (uint8_t i = 0; i < MIN(serviceCount, CHPP_MAX_DISCOVERED_SERVICES);
-       i++) {
+  uint8_t discoveredServiceCount =
+      MIN(serviceCount, CHPP_MAX_DISCOVERED_SERVICES);
+
+  if (serviceCount > CHPP_MAX_DISCOVERED_SERVICES) {
+    CHPP_LOGE("Discovered services (%" PRIu8 ") exceeds max (%d), clamping",
+              serviceCount, CHPP_MAX_DISCOVERED_SERVICES);
+  }
+
+  for (uint8_t i = 0; i < discoveredServiceCount; i++) {
     const struct ChppServiceDescriptor *service = &response->services[i];
 
     // Update lookup table
@@ -183,7 +190,7 @@ static void chppProcessDiscoverAllResponse(
   chppMutexLock(&appState->discoveryMutex);
   appState->isDiscoveryComplete = true;
   appState->matchedClientCount = matchedClients;
-  appState->discoveredServiceCount = serviceCount;
+  appState->discoveredServiceCount = discoveredServiceCount;
   chppConditionVariableSignal(&appState->discoveryCv);
   chppMutexUnlock(&appState->discoveryMutex);
 

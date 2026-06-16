@@ -50,6 +50,26 @@ when adding support for a new build target.
 The build template is located at `build/build_template.mk`, and is documented
 with all the variables used to generate build targets, like `TARGET_CFLAGS`.
 
+### Incremental Builds
+
+While standard Make dependency tracking ensures that object files are rebuilt when
+their source or header files change, it does not inherently account for changes
+to the environment variables or Makefile arguments that influence the build
+(e.g., `OPT_LEVEL`, `TARGET_CFLAGS`).
+
+To guarantee correctness during incremental builds without requiring a manual
+`make clean`, the CHRE build system implements a configuration state tracking
+mechanism. For each target, it generates a `build_config.txt` file in the object
+directory that captures:
+
+*   All arguments passed to the `BUILD_TEMPLATE` (e.g., compiler flags, sources).
+*   Explicitly tracked variables defined in `CHRE_TRACKED_VARS` (e.g.,
+    `CHRE_VARIANT_MK_INCLUDES`, `CHRE_TARGET_EXTENSION`, and `ANDROID_BUILD_TOP`).
+
+All object files depend on this configuration file. If any tracked parameter
+changes, the configuration file is updated, triggering a rebuild of all affected
+components.
+
 ## Build Targets (Variants)
 
 Compiling the framework for different devices is done by specifying the build

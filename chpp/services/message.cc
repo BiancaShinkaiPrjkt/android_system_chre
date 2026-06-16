@@ -382,6 +382,9 @@ static enum ChppAppErrorCode chppMsgServiceConfigureServiceReadyEvents(
   } else {
     struct ChppMsgServiceReadyParameters *parameters =
         (struct ChppMsgServiceReadyParameters *)buf;
+    // Ensure the service descriptor is null-terminated.
+    parameters->serviceDescriptor[CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN - 1] =
+        '\0';
 
     if (!messageServiceContext->api->configureServiceReadyEvents(
             messageServiceContext->endpointInfo.endpointId, parameters->hubId,
@@ -404,6 +407,9 @@ static enum ChppAppErrorCode chppMsgServiceOpenSession(
   } else {
     struct ChppMsgOpenSessionParameters *parameters =
         (struct ChppMsgOpenSessionParameters *)buf;
+    // Ensure the service descriptor is null-terminated.
+    parameters->serviceDescriptor[CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN - 1] =
+        '\0';
 
     if (!messageServiceContext->api->openSession(
             messageServiceContext->endpointInfo.endpointId, parameters->hubId,
