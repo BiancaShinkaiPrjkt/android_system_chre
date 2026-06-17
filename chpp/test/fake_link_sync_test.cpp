@@ -593,4 +593,173 @@ TEST_F(FakeLinkWithTestClientSyncTests, SampleTimeoutTest) {
       /* timeoutMs=*/CHPP_MSEC_PER_SEC));
 }
 
+/**
+ * Test fixture to verify that a transport reset does not cause a double-free
+ * of an RX datagram that is currently being processed by the app layer.
+ *
+ * The test registers a custom client that forces a transport reset mid-dispatch
+ * and sleeps to let the transport worker thread run and potentially free the
+ * active datagram.
+ */
+class FakeLinkRxResetRaceTests : public FakeLinkSyncTests {
+ public:
+  struct ChppRxResetRaceClientState {
+    struct ChppEndpointState client;
+    struct ChppOutgoingRequestState outReqStates[1];
+    bool resetTriggered;
+  };
+
+  ChppRxResetRaceClientState mRxResetRaceClientContext;
+
+  static enum ChppAppErrorCode rxResetRaceClientDispatchResponse(
+      void *clientContext, uint8_t *buf, size_t len) {
+    UNUSED_VAR(clientContext);
+    UNUSED_VAR(buf);
+    UNUSED_VAR(len);
+    return CHPP_APP_ERROR_NONE;
+  }
+
+  static enum ChppAppErrorCode rxResetRaceClientDispatchNotification(
+      void *clientContext, uint8_t *buf, size_t len) {
+    UNUSED_VAR(buf);
+    UNUSED_VAR(len);
+    auto *state = static_cast<ChppRxResetRaceClientState *>(clientContext);
+    CHPP_LOGI("rxResetRaceClientDispatchNotification called. state=%p",
+              (void*)state);
+
+    struct ChppAppState *appContext = state->client.appContext;
+    struct ChppTransportState *transportContext = appContext->transportContext;
+
+    // Force a transport reset while the app layer is processing this notification.
+    // This simulates a reset occurring concurrently with app layer processing.
+    CHPP_LOGI("Forcing transport reset from notification dispatch");
+    chppTransportForceReset(transportContext);
+
+    state->resetTriggered = true;
+
+    // Sleep to allow the CHPP worker thread to run chppReset() and free the
+    // current RX datagram payload. If the fix is not in place, this will lead
+    // to a double-free when this function returns and the transport layer
+    // tries to free the datagram again.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    return CHPP_APP_ERROR_NONE;
+  }
+
+  static bool rxResetRaceClientInit(void *clientContext, uint8_t handle,
+                                    struct ChppVersion serviceVersion) {
+    UNUSED_VAR(serviceVersion);
+    auto *context = static_cast<ChppRxResetRaceClientState *>(clientContext);
+    chppClientInit(&context->client, handle);
+    context->client.openState = CHPP_OPEN_STATE_OPENED;
+    return true;
+  }
+
+  static void rxResetRaceClientDeinit(void *clientContext) {
+    auto *context = static_cast<ChppRxResetRaceClientState *>(clientContext);
+    chppClientDeinit(&context->client);
+  }
+
+  static constexpr struct ChppClient kRxResetRaceClientConfig = {
+      .descriptor.uuid = {0x3d, 0x29, 0x78, 0x28, 0x79, 0xf0, 0x4a, 0xad,
+                          0x8f, 0x72, 0x22, 0x15, 0x2f, 0x7d, 0xcc, 0x05},
+      .descriptor.version.major = 1,
+      .descriptor.version.minor = 0,
+      .descriptor.version.patch = 0,
+      .resetNotifierFunctionPtr = NULL,
+      .matchNotifierFunctionPtr = NULL,
+      .responseDispatchFunctionPtr =
+          &FakeLinkRxResetRaceTests::rxResetRaceClientDispatchResponse,
+      .notificationDispatchFunctionPtr =
+          &FakeLinkRxResetRaceTests::rxResetRaceClientDispatchNotification,
+      .requestDispatchFunctionPtr = NULL,
+      .initFunctionPtr = &FakeLinkRxResetRaceTests::rxResetRaceClientInit,
+      .deinitFunctionPtr = &FakeLinkRxResetRaceTests::rxResetRaceClientDeinit,
+      .timeoutFunctionPtr = NULL,
+      .outReqCount = 1,
+      .minLength = sizeof(struct ChppAppHeader),
+  };
+
+  void initChppAppLayer() override {
+    ChppClientServiceSet set = {};
+    chppAppInitWithClientServiceSet(&mAppContext, &mTransportContext, set);
+    mAppContext.isDiscoveryComplete = true;  // Bypass initial discovery
+
+    // Register our custom client
+    memset(&mRxResetRaceClientContext, 0, sizeof(mRxResetRaceClientContext));
+    chppRegisterClient(&mAppContext, (void *)&mRxResetRaceClientContext,
+                       &mRxResetRaceClientContext.client,
+                       mRxResetRaceClientContext.outReqStates,
+                       &kRxResetRaceClientConfig);
+  }
+
+  void handleFirstPacket() override {
+    ASSERT_TRUE(mFakeLink->waitForTxPacket());
+    std::vector<uint8_t> ackPkt = mFakeLink->popTxPacket();
+    ASSERT_TRUE(comparePacket(ackPkt, generateEmptyPacket()))
+        << "Full packet: " << asChpp(ackPkt);
+    CHPP_LOGI("CHPP handshake complete");
+
+    mAppContext.matchedClientCount = mAppContext.discoveredServiceCount = 1;
+    EXPECT_TRUE(mAppContext.registeredClients[0]->initFunctionPtr(
+        mAppContext.registeredClientStates[0]->context,
+        CHPP_SERVICE_HANDLE_OF_INDEX(0), /*version=*/{1, 0, 0}));
+  }
+};
+
+TEST_F(FakeLinkRxResetRaceTests, RxResetRaceDoubleFree) {
+  uint8_t handle = mRxResetRaceClientContext.client.handle;
+
+  ChppAppHeader appHeader = {
+      .handle = handle,
+      .type = CHPP_MESSAGE_TYPE_SERVICE_NOTIFICATION,
+      .transaction = 0,
+      .error = CHPP_APP_ERROR_NONE,
+      .command = 0,
+  };
+
+  std::span<uint8_t, sizeof(ChppAppHeader)> payloadSpan(
+      reinterpret_cast<uint8_t *>(&appHeader), sizeof(ChppAppHeader));
+
+  auto pkt = generatePacketWithPayload<sizeof(ChppAppHeader)>(
+      /*ackSeq=*/1, /*seq=*/1, &payloadSpan);
+
+  // Deliver the notification packet. This runs synchronously on the test thread
+  // and enters the custom client's dispatch function.
+  CHPP_LOGI("Delivering notification packet to trigger race");
+  deliverRxPacket(pkt);
+
+  // The dispatch function has forced a reset and is now sleeping.
+  // Wait for the RESET packet generated by the transport worker thread.
+  // This blocks the test thread until the worker thread has processed the reset signal,
+  // executed chppReset(), and freed the active RX datagram (if the bug exists).
+  ASSERT_TRUE(mFakeLink->waitForTxPacket());
+  std::vector<uint8_t> resetPkt = mFakeLink->popTxPacket();
+
+  // Respond to the RESET with a RESET ACK to allow the transport to exit the
+  // resetting state and prevent endless retransmissions.
+  deliverRxPacket(generateResetAckPacket());
+
+  // The dispatch function in the test thread is still sleeping (for 100ms).
+  // Sleep a bit more to allow it to finish and return, which would trigger the double-free.
+  std::this_thread::sleep_for(std::chrono::milliseconds(150));
+
+  // Verify the client's dispatch function actually executed.
+  CHPP_LOGI("Test check: resetTriggered=%d",
+            mRxResetRaceClientContext.resetTriggered);
+  EXPECT_TRUE(mRxResetRaceClientContext.resetTriggered);
+
+  // Pop packets until we get the empty ACK (which indicates reset completion)
+  bool gotEmptyAck = false;
+  while (!gotEmptyAck) {
+    ASSERT_TRUE(mFakeLink->waitForTxPacket());
+    std::vector<uint8_t> p = mFakeLink->popTxPacket();
+    if (p.size() == sizeof(ChppEmptyPacket)) {
+      if (comparePacket(p, generateEmptyPacket())) {
+        gotEmptyAck = true;
+      }
+    }
+  }
+}
+
 }  // namespace chpp::test
