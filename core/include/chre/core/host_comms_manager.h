@@ -48,7 +48,7 @@ constexpr uint16_t kHostEndpointBroadcast = CHRE_HOST_ENDPOINT_BROADCAST;
 /**
  * Data associated with a message either to or from the host.
  */
-struct HostMessage : public NonCopyable {
+struct HostMessage {
   // This union must be first, as this structure is aliased with
   // chreMessageFromHostData
   union {
