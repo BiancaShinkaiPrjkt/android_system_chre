@@ -119,6 +119,7 @@ static void init(void *linkContext,
   chppNotifierInit(&context->notifier);
   chppNotifierInit(&context->rxNotifier);
   chppNotifierInit(&gLinkSendDoneNotifier);
+  context->linkThreadRunning = true;
   pthread_create(&context->linkSendThread, NULL /* attr */, linkSendThread,
                  context);
   if (context->linkThreadName != NULL) {
@@ -130,12 +131,23 @@ static void deinit(void *linkContext) {
   struct ChppLinuxLinkState *context =
       (struct ChppLinuxLinkState *)(linkContext);
   context->bufLen = 0;
-  chppNotifierSignal(&context->notifier, SIGNAL_EXIT);
-  pthread_join(context->linkSendThread, NULL /* retval */);
+  chppPlatformLinkShutdown(context);
   chppNotifierDeinit(&context->notifier);
   chppNotifierDeinit(&context->rxNotifier);
   chppNotifierDeinit(&gLinkSendDoneNotifier);
   chppMutexDeinit(&context->mutex);
+}
+
+void chppPlatformLinkShutdown(struct ChppLinuxLinkState *context) {
+  chppMutexLock(&context->mutex);
+  bool shouldJoin = context->linkThreadRunning;
+  context->linkThreadRunning = false;
+  chppMutexUnlock(&context->mutex);
+
+  if (shouldJoin) {
+    chppNotifierSignal(&context->notifier, SIGNAL_EXIT);
+    pthread_join(context->linkSendThread, NULL /* retval */);
+  }
 }
 
 static enum ChppLinkErrorCode send(void *linkContext, size_t len) {
@@ -146,6 +158,7 @@ static enum ChppLinkErrorCode send(void *linkContext, size_t len) {
   if (context->bufLen != 0) {
     CHPP_LOGE("Failed to send data - link layer busy");
   } else if (!context->isLinkActive) {
+    CHPP_LOGW("Failed to send data - link inactive");
     success = false;
   } else {
     success = true;

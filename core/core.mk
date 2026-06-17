@@ -91,3 +91,4 @@ GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/memory_manager_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/request_multiplexer_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/sensor_request_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/wifi_scan_request_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/event_loop_manager_test.cc

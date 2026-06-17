@@ -77,12 +77,20 @@ struct ChppLinuxLinkState {
   //! However this might lead to deadlock situation and is better used for
   //! debugging only.
   bool rxInRemoteEndpointWorker;
+
+  //! A flag to indicate if the link thread is running.
+  bool linkThreadRunning;
 };
 
 /**
  * @return a pointer to the link layer API.
  */
 const struct ChppLinkApi *getLinuxLinkApi(void);
+
+/**
+ * Stops the link threads for the given link context.
+ */
+void chppPlatformLinkShutdown(struct ChppLinuxLinkState *context);
 
 /**
  * Waits for chppLinkSendDoneCb to invoked, indicating that a previously
