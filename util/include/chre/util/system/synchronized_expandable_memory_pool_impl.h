@@ -50,14 +50,14 @@ ElementType *SynchronizedExpandableMemoryPool<
 
   // TODO(b/259286151): Optimizing using pointer to a non-full block
   for (UniquePtr<Block> &memoryPool : mMemoryPoolPtrs) {
-    result = memoryPool->allocate(args...);
+    result = memoryPool->allocate(std::forward<Args>(args)...);
     if (result != nullptr) {
       break;
     }
   }
 
   if (result == nullptr && pushOneBlock()) {
-    result = mMemoryPoolPtrs.back()->allocate(args...);
+    result = mMemoryPoolPtrs.back()->allocate(std::forward<Args>(args)...);
   }
 
   if (result != nullptr) {
