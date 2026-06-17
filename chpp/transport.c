@@ -692,18 +692,25 @@ static void chppProcessRxPayload(struct ChppTransportState *context) {
     // Send the payload to the App Layer
     // Note that it is up to the app layer to free the buffer using
     // chppDatagramProcessDoneCb() after is is done.
+
+    // Because the mutex is released prior to app layer processing, there is a
+    // small window where a reset could trigger, leading to a double free of the
+    // current RX datagram. Save the payload pointer locally and clear the RX
+    // datagram state before unlocking the mutex to avoid this.
+    uint8_t *payload = context->rxDatagram.payload;
+    size_t length = context->rxDatagram.length;
+    chppClearRxDatagram(context);
+
     chppMutexUnlock(&context->mutex);
-    chppAppProcessRxDatagram(context->appContext, context->rxDatagram.payload,
-                             context->rxDatagram.length);
+    chppAppProcessRxDatagram(context->appContext, payload, length);
     chppMutexLock(&context->mutex);
 
     CHPP_LOGD("App layer processed datagram with len=%" PRIuSIZE
               ", ending packet seq=%" PRIu8 ", len=%" PRIu16
               ". Sending ACK=%" PRIu8 " (previously sent=%" PRIu8 ")",
-              context->rxDatagram.length, context->rxHeader.seq,
+              length, context->rxHeader.seq,
               context->rxHeader.length, context->rxStatus.expectedSeq,
               context->txStatus.sentAckSeq);
-    chppClearRxDatagram(context);
   }
 
   // Send ACK because we had RX a payload-bearing packet
