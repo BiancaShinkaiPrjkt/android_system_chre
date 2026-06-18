@@ -34,6 +34,7 @@ cc_library {
     ],
     srcs: [
         "host/*.cc",
+        "data_flow_allocator.cc",
         "queue.cc",
     ],
     local_include_dirs: ["include"],
@@ -80,6 +81,7 @@ cc_test_host {
         "test/host/notification_manager_test.cc",
         "test/host/region_manager_test.cc",
         "test/queue_test.cc",
+        "test/data_flow_allocator_test.cc",
     ],
     local_include_dirs: ["include"],
     header_libs: [
