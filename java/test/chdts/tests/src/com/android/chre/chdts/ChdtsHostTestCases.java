@@ -508,7 +508,7 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
 
     @Test
     public void testContextHubCrossValidationWifiTest() throws Exception {
-        if (meetsMinApiLevelRequirements(SC)) {
+        if (meetsMinApiLevelRequirements(UDC)) {
             runTest("GtsContextHubCrossValidationWifiTest");
         }
     }
