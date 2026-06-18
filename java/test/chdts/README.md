@@ -35,7 +35,7 @@ devices could also benefit from it.
     Running all of the CHDTS tests:
 
     ```
-    chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --primary-abi-only
+    chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-tradefed-tests --primary-abi-only
     ```
 
     To run a single test (for example):
@@ -90,3 +90,46 @@ You could tune this parameter to run the stress test longer.
 ```
 chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-tradefed-tests --primary-abi-only --test com.android.chre.chdts.ChdtsHostTestCases#testContextHubStress --module-arg chdts-tradefed-tests:set-option:com.android.chre.chdts.ChdtsHostTestCases:stressTestDurationSeconds:30
 ```
+
+## Running CHDTS in Static Mode
+
+To run CHDTS in static mode (i.e., using static nanoapps), follow these steps.
+
+First, you can confirm that a static nanoapp is loaded on the device using the following command:
+
+```
+adb root && adb remount && adb shell dumpsys contexthub
+```
+
+
+1.  **Build CHDTS:**
+
+    ```
+    m -j100 chdts
+    ```
+
+2.  **One-time Environment Setup:** Run the setup module. This pushes the necessary files and permissions to the device (requires a reboot but only needs to be performed once). Note that if you modify the CHDTS package (i.e. recompiled chdts), you will need to run this setup command again.
+
+    ```
+    chdts-tradefed run chdts --module chdts-setup
+    ```
+
+3.  **Run Tests in Static Mode:** Run the tests using the `chdts-test-only` module, enabling the `static_nanoapps` option.
+
+    To run all static tests:
+
+    ```
+    chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-test-only --primary-abi-only --test com.android.chre.chdts.ChdtsHostTestCases --module-arg chdts-test-only:set-option:com.android.chre.chdts.ChdtsHostTestCases:static_nanoapps:true
+    ```
+
+    To run a single static test:
+
+    ```
+    chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-test-only --primary-abi-only --test com.android.chre.chdts.ChdtsHostTestCases#<test_name> --module-arg chdts-test-only:set-option:com.android.chre.chdts.ChdtsHostTestCases:static_nanoapps:true
+    ```
+
+    Replace `<test_name>` with the test you want to run. For example, to run `testContextHubEndpointEcho`:
+
+    ```
+    chdts-tradefed run chdts --skip-system-status-check com.android.compatibility.common.tradefed.targetprep.NetworkConnectivityChecker --module chdts-test-only --primary-abi-only --test com.android.chre.chdts.ChdtsHostTestCases#testContextHubEndpointEcho --module-arg chdts-test-only:set-option:com.android.chre.chdts.ChdtsHostTestCases:static_nanoapps:true
+    ```

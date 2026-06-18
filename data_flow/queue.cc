@@ -103,6 +103,8 @@ ShadowBlockNode *allocateBlock(const AllocatorRegion &region,
   }
   shadowNode->blockHeader = block;
   shadowNode->next = nullptr;
+  shadowNode->baseIndex = 0;
+  shadowNode->skipIndex = blockCapacity;
   return shadowNode;
 }
 
@@ -587,8 +589,8 @@ pw::Status ProducerBase::setMaxBlockCountTarget(size_t count, bool /*force*/) {
       mNoSkipBlock) {
     return pw::OkStatus();
   }
-  auto diffToBlockBoundary = ringDiff(mCurrBlock->blockHeader->baseIndex,
-                                      mCurrBlockIndex, kBlockCapacity);
+  auto diffToBlockBoundary =
+      ringDiff(mCurrBlock->baseIndex, mCurrBlockIndex, kBlockCapacity);
   updateAvailable();
   if (mAvailable < diffToBlockBoundary + kBlockCapacity) {
     // We only deallocate when there's at least one full empty block following
@@ -767,13 +769,11 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
 
 pw::Result<pw::ByteSpan> ProducerBase::reserveNoCheck(size_t count) {
   // Return a span over the next available contiguous region.
-  BlockHeader *currBlockHeader = mCurrBlock->blockHeader;
-  auto *begin = blockData(currBlockHeader, kDataOffset) + mCurrBlockIndex;
+  auto *begin =
+      blockData(mCurrBlock->blockHeader, kDataOffset) + mCurrBlockIndex;
   uint32_t advance = count;
-  if (advanceContiguous(
-          ::chre::AtomicUint32Ref(currBlockHeader->baseIndex).load(),
-          ::chre::AtomicUint32Ref(currBlockHeader->skipIndex).load(),
-          kBlockCapacity, mCurrBlockIndex, advance)) {
+  if (advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
+                        kBlockCapacity, mCurrBlockIndex, advance)) {
     PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
                           /*doOneTimeTransitionOps=*/true,
                           /*writeIndex=*/nullptr));
@@ -791,12 +791,11 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
   uint32_t blockIndex = mCurrBlockIndex;
   uint32_t distanceToConsumer = mAvailable;
   bool blockBoundary = false;
-  BlockHeader &currBlockHeader = *mCurrBlock->blockHeader;
   while (distanceToConsumer > 0) {
     uint32_t advance = distanceToConsumer;
     // If we reach a block boundary, break and insert there.
     blockBoundary =
-        advanceContiguous(currBlockHeader.baseIndex, currBlockHeader.skipIndex,
+        advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
                           kBlockCapacity, blockIndex, advance);
     if (blockBoundary) {
       break;
@@ -823,9 +822,9 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
     if (!blockBoundary) {
       // We are skipping from the middle of a block to the new block, so set
       // the skip index appropriately.
-      ::chre::AtomicUint32Ref(currBlockHeader.skipIndex).store(blockIndex);
+      PW_TRY(updateSkipIndex(mCurrBlock, blockIndex));
     }
-    ::chre::AtomicUint32Ref(currBlockHeader.nextBlockOffsetBytes)
+    ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head->blockHeader));
     mCurrBlock->next = head;
   }
@@ -837,8 +836,8 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
     // current block. This applies until the producer returns to the skipped
     // block, as it is blocked on the slowest non-overwritable consumers
     // actually moving through the skipped portion of that block.
-    mUnavailableFromSkip = ringDiff(currBlockHeader.baseIndex,
-                                    currBlockHeader.skipIndex, kBlockCapacity);
+    mUnavailableFromSkip =
+        ringDiff(mCurrBlock->baseIndex, mCurrBlock->skipIndex, kBlockCapacity);
     mExpansionCount = allocatedCount;
   }
   mAvailable += allocatedCount * kBlockCapacity;
@@ -872,10 +871,8 @@ pw::Status ProducerBase::advanceBlockIndexWithData(
     // Advance through the largest possible contiguous region from the current
     // index.
     auto *copyDst = blockData(block->blockHeader, kDataOffset) + index;
-    bool toNextBlock = advanceContiguous(
-        ::chre::AtomicUint32Ref(block->blockHeader->baseIndex).load(),
-        ::chre::AtomicUint32Ref(block->blockHeader->skipIndex).load(),
-        kBlockCapacity, index, advance);
+    bool toNextBlock = advanceContiguous(block->baseIndex, block->skipIndex,
+                                         kBlockCapacity, index, advance);
     if (data) {
       std::memcpy(copyDst, data->data(), advance);
       data = data->subspan(advance);
@@ -902,11 +899,9 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
   BlockHeader *blockHeader = block->blockHeader;
   PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
                 getNextBlock(*block, "enterNextBlock"));
-  BlockHeader *nextBlockHeader = nextBlock->blockHeader;
   // If the next block was skipped from on the last visit, set its base
   // index to that skip index and reset the skip index.
-  if (doOneTimeTransitionOps &&
-      static_cast<uint32_t>(nextBlockHeader->skipIndex) != kBlockCapacity) {
+  if (doOneTimeTransitionOps && nextBlock->skipIndex != kBlockCapacity) {
     // Remove the unavailable count from the original skip.
     mUnavailableFromSkip = 0;
     PW_ASSERT(mExpansionCount == 0);
@@ -915,17 +910,16 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
     mShouldNotSkipFromNextBlock = true;
     // Update the indexes, updating the epoch around the operation.
     ScopedEpochUpdate epochUpdate(*this);
-    ::chre::AtomicUint32Ref(nextBlockHeader->baseIndex)
-        .store(nextBlockHeader->skipIndex);
-    ::chre::AtomicUint32Ref(nextBlockHeader->skipIndex).store(kBlockCapacity);
+    PW_TRY(updateBaseIndex(nextBlock, nextBlock->skipIndex));
+    PW_TRY(updateSkipIndex(nextBlock, kBlockCapacity));
   }
   if (correction) {
     // Update the index correction to be applied to the write index.
-    *correction = getIndexCorrection(*writeIndex, nextBlockHeader->baseIndex,
-                                     kBlockCapacity);
+    *correction =
+        getIndexCorrection(*writeIndex, nextBlock->baseIndex, kBlockCapacity);
   }
   // Check if we are skipping into the next block.
-  if (static_cast<uint32_t>(blockHeader->skipIndex) != kBlockCapacity) {
+  if (block->skipIndex != kBlockCapacity) {
     if (doOneTimeTransitionOps) {
       // Start the countdown of the additional blocks. Once it hits zero, the
       // unavailable count will be applied to available space calculations.
@@ -948,7 +942,7 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
     }
   }
   block = nextBlock;
-  index = ::chre::AtomicUint32Ref(block->blockHeader->baseIndex).load();
+  index = block->baseIndex;
   return pw::OkStatus();
 }
 
@@ -1381,6 +1375,36 @@ pw::Status ProducerBase::verifyField(uint32_t expected, uint32_t actual,
     stop();
     return pw::Status::Internal();
   }
+  return pw::OkStatus();
+}
+
+pw::Status ProducerBase::updateBaseIndex(ShadowBlockNode *node,
+                                         uint32_t newBaseIndex) {
+  uint32_t sharedBaseIndex =
+      ::chre::AtomicUint32Ref(node->blockHeader->baseIndex).load();
+  if (sharedBaseIndex != node->baseIndex) {
+    PW_LOG_ERROR("Base index corruption: expected %" PRIu32 ", actual %" PRIu32,
+                 node->baseIndex, sharedBaseIndex);
+    stop();
+    return pw::Status::Internal();
+  }
+  node->baseIndex = newBaseIndex;
+  ::chre::AtomicUint32Ref(node->blockHeader->baseIndex).store(newBaseIndex);
+  return pw::OkStatus();
+}
+
+pw::Status ProducerBase::updateSkipIndex(ShadowBlockNode *node,
+                                         uint32_t newSkipIndex) {
+  uint32_t sharedSkipIndex =
+      ::chre::AtomicUint32Ref(node->blockHeader->skipIndex).load();
+  if (sharedSkipIndex != node->skipIndex) {
+    PW_LOG_ERROR("Skip index corruption: expected %" PRIu32 ", actual %" PRIu32,
+                 node->skipIndex, sharedSkipIndex);
+    stop();
+    return pw::Status::Internal();
+  }
+  node->skipIndex = newSkipIndex;
+  ::chre::AtomicUint32Ref(node->blockHeader->skipIndex).store(newSkipIndex);
   return pw::OkStatus();
 }
 

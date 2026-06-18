@@ -18,6 +18,7 @@
 #define CHRE_UTIL_SINGLETON_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 
 #include "chre/util/non_copyable.h"
