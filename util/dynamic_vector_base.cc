@@ -84,4 +84,24 @@ bool DynamicVectorBase::doPushBack(const void *element, size_t elementSize) {
   return spaceAvailable;
 }
 
+void DynamicVectorBase::doShrinkToFit(size_t elementSize) {
+  if (mSize == mCapacity) {
+    return;
+  }
+
+  if (mSize == 0) {
+    memoryFree(mData);
+    mData = nullptr;
+    mCapacity = 0;
+  } else {
+    void *newData = memoryAlloc(mSize * elementSize);
+    if (newData != nullptr) {
+      memcpy(newData, mData, mSize * elementSize);
+      memoryFree(mData);
+      mData = newData;
+      mCapacity = mSize;
+    }
+  }
+}
+
 }  // namespace chre

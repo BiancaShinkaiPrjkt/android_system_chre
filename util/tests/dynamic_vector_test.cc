@@ -831,3 +831,62 @@ TEST(DynamicVector, AlignedAllocExceedsMaxAlignIsTrivial) {
     }
   }
 }
+
+TEST(DynamicVector, ShrinkToFitTrivial) {
+  chre::DynamicVector<int> vector;
+  EXPECT_EQ(vector.capacity(), 0);
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 0);
+
+  vector.push_back(1);
+  vector.push_back(2);
+  vector.push_back(3);
+  vector.push_back(4);
+  EXPECT_GE(vector.capacity(), 4);
+
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 4);
+
+  vector.pop_back();
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 3);
+  EXPECT_EQ(vector[0], 1);
+  EXPECT_EQ(vector[1], 2);
+  EXPECT_EQ(vector[2], 3);
+
+  vector.clear();
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 0);
+  EXPECT_EQ(vector.data(), nullptr);
+}
+
+TEST(DynamicVector, ShrinkToFitNonTrivial) {
+  CopyOnlyMemoryTrackingType::sActiveAllocations = 0;
+  {
+    chre::DynamicVector<CopyOnlyMemoryTrackingType> vector;
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 4);
+    EXPECT_GE(vector.capacity(), 4);
+
+    vector.shrink_to_fit();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 4);
+    EXPECT_EQ(vector.capacity(), 4);
+
+    vector.pop_back();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 3);
+
+    vector.shrink_to_fit();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 3);
+    EXPECT_EQ(vector.capacity(), 3);
+
+    vector.clear();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
+    vector.shrink_to_fit();
+    EXPECT_EQ(vector.capacity(), 0);
+    EXPECT_EQ(vector.data(), nullptr);
+  }
+  EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
+}
