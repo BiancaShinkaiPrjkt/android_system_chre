@@ -24,6 +24,9 @@ service ChreApiTestService {
   // Returns the WWAN capabilities.
   rpc ChreWwanGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
 
+  // Returns the Sensor capabilities.
+  rpc ChreSensorGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
+
   // Configures the nanoapp to monitor for WiFi scan events.
   rpc ChreWifiConfigureScanMonitorAsync(ChreWifiConfigureScanMonitorAsyncInput)
       returns (Status) {}

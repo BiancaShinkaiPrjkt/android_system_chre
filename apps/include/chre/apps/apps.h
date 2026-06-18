@@ -50,6 +50,7 @@ UniquePtr<Nanoapp> initializeStaticNanoappWhoAmI();
 // Test nanoapps common
 UniquePtr<Nanoapp> initializeStaticNanoappChreApiTest1();
 UniquePtr<Nanoapp> initializeStaticNanoappChreApiTest2();
+UniquePtr<Nanoapp> initializeStaticNanoappChreApiTestSensors();
 UniquePtr<Nanoapp> initializeStaticNanoappChreAudioConcurrencyTest();
 UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorSensor();
 UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorWifi();

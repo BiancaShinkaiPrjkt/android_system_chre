@@ -130,6 +130,15 @@ bool ChreApiTestService::validateInputAndCallChreWwanGetCapabilities(
   return true;
 }
 
+bool ChreApiTestService::validateInputAndCallChreSensorGetCapabilities(
+    const google_protobuf_Empty & /* request */,
+    chre_rpc_Capabilities &response) {
+  response.capabilities = chreSensorGetCapabilities();
+  LOGD("ChreSensorGetCapabilities: capabilities: %" PRIu32,
+       response.capabilities);
+  return true;
+}
+
 bool ChreApiTestService::validateInputAndCallChreBleStartScanAsync(
     const chre_rpc_ChreBleStartScanAsyncInput &request,
     chre_rpc_Status &response) {
@@ -178,8 +187,9 @@ bool ChreApiTestService::validateInputAndCallChreBleStartScanAsync(
   }
 
   struct chreBleScanFilter filter;
-  filter.rssiThreshold = request.filter.rssiThreshold;
-  filter.scanFilterCount = request.filter.scanFilters_count;
+  filter.rssiThreshold = static_cast<int8_t>(request.filter.rssiThreshold);
+  filter.scanFilterCount =
+      static_cast<uint8_t>(request.filter.scanFilters_count);
   filter.scanFilters = scanFilters.get();
 
   auto mode = static_cast<chreBleScanMode>(request.mode);
@@ -264,11 +274,12 @@ bool ChreApiTestService::validateInputAndCallChreBleStartScanAsyncV1_9(
   }
 
   struct chreBleScanFilterV1_9 filter;
-  filter.rssiThreshold = request.filter.rssiThreshold;
-  filter.genericFilterCount = request.filter.genericFilters_count;
+  filter.rssiThreshold = static_cast<int8_t>(request.filter.rssiThreshold);
+  filter.genericFilterCount =
+      static_cast<uint8_t>(request.filter.genericFilters_count);
   filter.genericFilters = genericFilters.get();
   filter.broadcasterAddressFilterCount =
-      request.filter.broadcasterAddressFilters_count;
+      static_cast<uint8_t>(request.filter.broadcasterAddressFilters_count);
   filter.broadcasterAddressFilters = broadcasterAddressFilters.get();
 
   auto mode = static_cast<chreBleScanMode>(request.mode);
@@ -364,8 +375,8 @@ bool ChreApiTestService::validateInputAndCallChreBleReadRssiAsync(
     return false;
   }
 
-  bool success =
-      chreBleReadRssiAsync(request.connectionHandle, &mSyncTimerHandle);
+  bool success = chreBleReadRssiAsync(
+      static_cast<uint16_t>(request.connectionHandle), &mSyncTimerHandle);
   if (!success) {
     LOGE("ChreBleReadRssiSync failed for handle %" PRIu32,
          request.connectionHandle);
@@ -478,7 +489,7 @@ bool ChreApiTestService::
   }
 
   response.status = chreConfigureHostEndpointNotifications(
-      request.hostEndpointId, request.enable);
+      static_cast<uint16_t>(request.hostEndpointId), request.enable);
   LOGD("ChreConfigureHostEndpointNotifications: status: %s",
        response.status ? "true" : "false");
   return true;
@@ -494,8 +505,8 @@ bool ChreApiTestService::validateInputAndCallChreGetHostEndpointInfo(
 
   struct chreHostEndpointInfo hostEndpointInfo;
   memset(&hostEndpointInfo, 0, sizeof(hostEndpointInfo));
-  response.status =
-      chreGetHostEndpointInfo(request.hostEndpointId, &hostEndpointInfo);
+  response.status = chreGetHostEndpointInfo(
+      static_cast<uint16_t>(request.hostEndpointId), &hostEndpointInfo);
 
   if (response.status) {
     response.hostEndpointId = hostEndpointInfo.hostEndpointId;
@@ -578,7 +589,8 @@ bool ChreApiTestService::validateBleScanFilters(
     }
 
     outputScanFilters[i] =
-        createBleGenericFilter(scanFilter.type, scanFilter.length,
+        createBleGenericFilter(static_cast<uint8_t>(scanFilter.type),
+                               static_cast<uint8_t>(scanFilter.length),
                                scanFilter.data.bytes, scanFilter.mask.bytes);
   }
 
