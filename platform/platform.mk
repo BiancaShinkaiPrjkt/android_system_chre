@@ -412,8 +412,10 @@ GOOGLETEST_CFLAGS += $(MBEDTLS_CFLAGS)
 endif
 
 GOOGLETEST_COMMON_SRCS += platform/shared/authentication.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/cbor_parser.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/authentication_test.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/auth_test_assets.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/cbor_parser_test.cc
 
 ifeq ($(CHRE_WIFI_NAN_SUPPORT_ENABLED), true)
 GOOGLETEST_COMMON_SRCS += platform/linux/pal_nan.cc
@@ -505,6 +507,9 @@ ARM_CFLAGS += -I$(CHRE_PREFIX)/platform/arm/include
 
 # Tinysys Configurations ######################################################
 
+include $(CHRE_PREFIX)/platform/shared/boringssl/boringssl.mk
+TINYSYS_CFLAGS += $(BORINGSSL_CFLAGS)
+
 # Tinysys sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/authentication.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/chre_api_re.cc
@@ -535,6 +540,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/riscv/nanoapp_loader.cc
 # Shared sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/assert.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/authentication.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/cbor_parser.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_audio.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_ble.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_core.cc
@@ -565,6 +571,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/system_time.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/tokenized_log.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/version.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/nanoapp/nanoapp_dso_util.cc
+TINYSYS_SRCS += $(BORINGSSL_SRCS)
 TINYSYS_SRCS += $(MBEDTLS_SRCS)
 
 ifeq ($(CHRE_BLE_SUPPORT_ENABLED), true)

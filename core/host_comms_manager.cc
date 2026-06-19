@@ -210,34 +210,43 @@ bool HostCommsManager::sendMessageToHostFromNanoapp(
     return false;
   }
 
-  MessageToHost *msgToHost = mMessagePool.allocate();
+  MessageToHost *msgToHost = nullptr;
+  {
+    HostMessage outboundMsgToHost{
+        .toHostData = {
+            .messageType = messageType,
+            .appPermissions = nanoapp->getAppPermissions(),
+            .messagePermissions = messagePermissions,
+            .nanoappFreeFunction = freeCallback,
+            .hostEndpoint = hostEndpoint,
+            .wokeHost = false,
+        },
+        .fromHost = false,
+        .isReliable = isReliable,
+        .messageSequenceNumber = 0,
+        .cookie = cookie,
+        .appId = nanoapp->getAppId(),
+        .message = {},
+    };
+    outboundMsgToHost.message.wrap(static_cast<uint8_t *>(messageData),
+                                   messageSize);
+
+    msgToHost = mMessagePool.allocate(std::move(outboundMsgToHost));
+  }
   if (msgToHost == nullptr) {
     LOG_OOM();
     return false;
   }
 
-  msgToHost->appId = nanoapp->getAppId();
-  msgToHost->message.wrap(static_cast<uint8_t *>(messageData), messageSize);
-  msgToHost->toHostData.hostEndpoint = hostEndpoint;
-  msgToHost->toHostData.messageType = messageType;
-  msgToHost->toHostData.messagePermissions = messagePermissions;
-  msgToHost->toHostData.appPermissions = nanoapp->getAppPermissions();
-  msgToHost->toHostData.nanoappFreeFunction = freeCallback;
-  msgToHost->isReliable = isReliable;
-  msgToHost->cookie = cookie;
-  msgToHost->fromHost = false;
-
   bool success = false;
   if (isReliable) {
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
-    {
 #if CHRE_MULTI_THREADING_ENABLED
-      LockGuard<Mutex> lock(mTransactionManagerMutex);
+    LockGuard<Mutex> lock(mTransactionManagerMutex);
 #endif  // CHRE_MULTI_THREADING_ENABLED
-      success = mTransactionManager.add(nanoapp->getInstanceId(),
-                                        getCurrentEventLoop(),
-                                        &msgToHost->messageSequenceNumber);
-    }
+    success = mTransactionManager.add(nanoapp->getInstanceId(),
+                                      getCurrentEventLoop(),
+                                      &msgToHost->messageSequenceNumber);
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
   } else {
     success = doSendMessageToHostFromNanoapp(nanoapp, msgToHost);
@@ -300,26 +309,38 @@ MessageFromHost *HostCommsManager::craftNanoappMessageFromHost(
     uint64_t appId, uint16_t hostEndpoint, uint32_t messageType,
     const void *messageData, uint32_t messageSize, bool isReliable,
     uint32_t messageSequenceNumber) {
-  MessageFromHost *msgFromHost = mMessagePool.allocate();
+  MessageFromHost *msgFromHost = nullptr;
+  {
+    HostMessage inboundMsgFromHost{
+        .fromHostData = {
+            .messageType = messageType,
+            .messageSize = messageSize,
+            .message = nullptr,
+            .hostEndpoint = hostEndpoint,
+        },
+        .fromHost = true,
+        .isReliable = isReliable,
+        .messageSequenceNumber = messageSequenceNumber,
+        .cookie = nullptr,
+        .appId = appId,
+        .message = {},
+    };
+
+    if (!inboundMsgFromHost.message.copy_array(
+            static_cast<const uint8_t *>(messageData), messageSize)) {
+      LOGE("Couldn't allocate %" PRIu32
+           " bytes for message data from host (endpoint 0x%" PRIx16
+           " type %" PRIu32 ")",
+           messageSize, hostEndpoint, messageType);
+      return nullptr;
+    }
+    inboundMsgFromHost.fromHostData.message = inboundMsgFromHost.message.data();
+
+    msgFromHost = mMessagePool.allocate(std::move(inboundMsgFromHost));
+  }
+
   if (msgFromHost == nullptr) {
     LOG_OOM();
-  } else if (!msgFromHost->message.copy_array(
-                 static_cast<const uint8_t *>(messageData), messageSize)) {
-    LOGE("Couldn't allocate %" PRIu32
-         " bytes for message data from host (endpoint 0x%" PRIx16
-         " type %" PRIu32 ")",
-         messageSize, hostEndpoint, messageType);
-    mMessagePool.deallocate(msgFromHost);
-    msgFromHost = nullptr;
-  } else {
-    msgFromHost->appId = appId;
-    msgFromHost->fromHostData.messageType = messageType;
-    msgFromHost->fromHostData.messageSize = messageSize;
-    msgFromHost->fromHostData.message = msgFromHost->message.data();
-    msgFromHost->fromHostData.hostEndpoint = hostEndpoint;
-    msgFromHost->isReliable = isReliable;
-    msgFromHost->messageSequenceNumber = messageSequenceNumber;
-    msgFromHost->fromHost = true;
   }
 
   return msgFromHost;

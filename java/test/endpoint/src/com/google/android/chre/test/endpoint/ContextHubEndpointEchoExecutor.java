@@ -65,6 +65,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import dev.chre.rpc.proto.EndpointEchoTest;
+import dev.chre.rpc.proto.EndpointEchoTestInitiator;
 import dev.pigweed.pw_rpc.Service;
 
 /**
@@ -93,6 +94,9 @@ public class ContextHubEndpointEchoExecutor {
     /** The nanoapp binary which publishes a test echo service */
     @Nullable private final NanoAppBinary mEchoNanoappBinary;
 
+    /** The nanoapp binary which publishes a test echo initiator service */
+    @Nullable private final NanoAppBinary mInitiatorNanoappBinary;
+
     /** The ID of the above nanoapp */
     private static final long ECHO_SERVICE_NANOAPP_ID = 0x476f6f6754000012L;
 
@@ -102,11 +106,23 @@ public class ContextHubEndpointEchoExecutor {
     /** The version of the RPC service in the above nanoapp */
     private static final int ECHO_SERVICE_NANOAPP_RPC_SERVICE_VERSION = 0x01000000;
 
+    /** The ID of the initiator nanoapp */
+    private static final long ECHO_INITIATOR_SERVICE_NANOAPP_ID = 0x476f6f6754000014L;
+
+    /** The ID of the RPC service in the initiator nanoapp */
+    private static final long ECHO_INITIATOR_SERVICE_NANOAPP_RPC_SERVICE_ID = 0xb157d6b46418c40cL;
+
+    /** The version of the RPC service in the initiator nanoapp */
+    private static final int ECHO_INITIATOR_SERVICE_NANOAPP_RPC_SERVICE_VERSION = 0x01000000;
+
     /** A local hub endpoint currently registered with the service. */
     private HubEndpoint mRegisteredEndpoint = null;
 
     /** Whether the echo service nanoapp is loaded */
     private boolean mIsEchoNanoappLoaded = false;
+
+    /** Whether the initiator service nanoapp is loaded */
+    private boolean mIsInitiatorNanoappLoaded = false;
 
     private final long mNanoAppId;
 
@@ -232,26 +248,38 @@ public class ContextHubEndpointEchoExecutor {
     }
 
     public ContextHubEndpointEchoExecutor(ContextHubManager manager) {
-        this(manager, null, null);
+        this(manager, null, null, null);
     }
 
     public ContextHubEndpointEchoExecutor(
             ContextHubManager manager, ContextHubInfo info) {
-        this(manager, info, null);
+        this(manager, info, null, null);
     }
 
     public ContextHubEndpointEchoExecutor(
             ContextHubManager manager, ContextHubInfo info, NanoAppBinary echoNanoappBinary) {
+        this(manager, info, echoNanoappBinary, null);
+    }
+
+    public ContextHubEndpointEchoExecutor(
+            ContextHubManager manager, ContextHubInfo info, NanoAppBinary echoNanoappBinary,
+            NanoAppBinary initiatorNanoappBinary) {
         mContextHubManager = manager;
         mContextHubInfo = info;
         mEchoNanoappBinary = echoNanoappBinary;
+        mInitiatorNanoappBinary = initiatorNanoappBinary;
         mIsEchoNanoappLoaded = false;
+        mIsInitiatorNanoappLoaded = false;
 
         if (echoNanoappBinary != null) {
             Assert.assertEquals(echoNanoappBinary.getNanoAppId(), ECHO_SERVICE_NANOAPP_ID);
             mNanoAppId = echoNanoappBinary.getNanoAppId();
         } else {
             mNanoAppId = ECHO_SERVICE_NANOAPP_ID;
+        }
+        if (initiatorNanoappBinary != null) {
+            Assert.assertEquals(initiatorNanoappBinary.getNanoAppId(),
+                    ECHO_INITIATOR_SERVICE_NANOAPP_ID);
         }
     }
 
@@ -272,12 +300,17 @@ public class ContextHubEndpointEchoExecutor {
     public void init() {
         if (isDynamicMode()) {
             loadEchoNanoappAndWait();
+            loadInitiatorNanoapp();
         } else if (isStaticMode()) {
             ChreTestUtil.assertNanoAppLoaded(
                     mContextHubManager, mContextHubInfo, ECHO_SERVICE_NANOAPP_ID);
+            ChreTestUtil.assertNanoAppLoaded(
+                    mContextHubManager, mContextHubInfo, ECHO_INITIATOR_SERVICE_NANOAPP_ID);
+            mIsInitiatorNanoappLoaded = true;
             mIsEchoNanoappLoaded = true;
         } else {
             mIsEchoNanoappLoaded = false;
+            mIsInitiatorNanoappLoaded = false;
         }
     }
 
@@ -286,6 +319,7 @@ public class ContextHubEndpointEchoExecutor {
         if (mRegisteredEndpoint != null) {
             unregisterRegisteredEndpointNoThrow();
         }
+        unloadInitiatorNanoapp();
         unloadEchoNanoapp();
     }
 
@@ -822,6 +856,80 @@ public class ContextHubEndpointEchoExecutor {
                         ECHO_SERVICE_NANOAPP_RPC_SERVICE_ID,
                         ECHO_SERVICE_NANOAPP_RPC_SERVICE_VERSION));
         return rpcClient;
+    }
+
+    /** Loads the initiator nanoapp if it is not already loaded. */
+    private void loadInitiatorNanoapp() {
+        if (!mIsInitiatorNanoappLoaded && mContextHubInfo != null) {
+            if (mInitiatorNanoappBinary != null) {
+                ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mInitiatorNanoappBinary);
+            } else {
+                ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, ECHO_INITIATOR_SERVICE_NANOAPP_ID);
+            }
+            mIsInitiatorNanoappLoaded = true;
+        }
+    }
+
+    /** Unloads the initiator nanoapp if it is already loaded. */
+    private void unloadInitiatorNanoapp() {
+        if (mIsInitiatorNanoappLoaded && mContextHubInfo != null
+                && mInitiatorNanoappBinary != null) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mInitiatorNanoappBinary.getNanoAppId());
+            mIsInitiatorNanoappLoaded = false;
+        }
+    }
+
+    private ChreRpcClient getRpcClientForInitiatorNanoapp() {
+        NanoAppState nanoAppState = getNanoAppStateForNanoappId(ECHO_INITIATOR_SERVICE_NANOAPP_ID);
+        Assert.assertNotNull(mInitiatorNanoappBinary);
+
+        Service endpointEchoTestInitiatorRpcService =
+                new Service(
+                        "chre.rpc.EndpointEchoTestInitiatorService",
+                        Service.serverStreamingMethod(
+                                "RunNanoappToNanoappTest",
+                                Empty.parser(),
+                                EndpointEchoTestInitiator.InitiatorReturnStatus.parser()));
+        ChreRpcClient rpcClient =
+                new ChreRpcClient(
+                        mContextHubManager,
+                        mContextHubInfo,
+                        mInitiatorNanoappBinary.getNanoAppId(),
+                        List.of(endpointEchoTestInitiatorRpcService),
+                        /* callback= */ null);
+        Assert.assertTrue(
+                rpcClient.hasService(
+                        nanoAppState,
+                        ECHO_INITIATOR_SERVICE_NANOAPP_ID,
+                        ECHO_INITIATOR_SERVICE_NANOAPP_RPC_SERVICE_ID,
+                        ECHO_INITIATOR_SERVICE_NANOAPP_RPC_SERVICE_VERSION));
+        return rpcClient;
+    }
+
+    public void testNanoappToNanoappEndpointMessaging() throws Exception {
+        if (mContextHubInfo == null || mEchoNanoappBinary == null
+                || mInitiatorNanoappBinary == null) {
+            return; // skip rest of the test
+        }
+
+        loadEchoNanoappAndWait();
+        loadInitiatorNanoapp();
+
+        ChreRpcClient rpcClient = getRpcClientForInitiatorNanoapp();
+        ChreApiTestUtil util = new ChreApiTestUtil();
+
+        List<EndpointEchoTestInitiator.InitiatorReturnStatus> responses =
+                util.callServerStreamingRpcMethodSync(
+                        rpcClient,
+                        "chre.rpc.EndpointEchoTestInitiatorService.RunNanoappToNanoappTest",
+                        Empty.getDefaultInstance());
+        Assert.assertNotNull(responses);
+        Assert.assertEquals(responses.size(), 1);
+        EndpointEchoTestInitiator.InitiatorReturnStatus status = responses.get(0);
+        Assert.assertTrue(status.getErrorMessage(), status.getStatus());
     }
 
     private NanoAppState getNanoAppStateForNanoappId(long nanoappId) {

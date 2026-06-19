@@ -246,6 +246,7 @@ static size_t chppConsumeHeader(struct ChppTransportState *context,
 
       if (tempPayload == NULL) {
         CHPP_LOG_OOM();
+        chppAbortRxPacket(context);
         chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_OOM);
         chppSetRxState(context, CHPP_STATE_PREAMBLE);
       } else {
@@ -331,23 +332,27 @@ static size_t chppConsumeFooter(struct ChppTransportState *context,
                 context->rxHeader.flags);
     }
 
-    if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
-        CHPP_TRANSPORT_ATTR_LOOPBACK_REQUEST) {
+    if (!chppRxChecksumIsOk(context)) {
+      CHPP_LOGE("Bad checksum seq=%" PRIu8 " len=%" PRIu16,
+                context->rxHeader.seq, context->rxHeader.length);
+      chppAbortRxPacket(context);
+      chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_CHECKSUM);  // NACK
+
+    } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
+               CHPP_TRANSPORT_ATTR_LOOPBACK_REQUEST) {
 #ifdef CHPP_SERVICE_ENABLED_TRANSPORT_LOOPBACK
       chppProcessTransportLoopbackRequest(context);
+#else
+      chppAbortRxPacket(context);
 #endif
 
     } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
                CHPP_TRANSPORT_ATTR_LOOPBACK_RESPONSE) {
 #ifdef CHPP_CLIENT_ENABLED_TRANSPORT_LOOPBACK
       chppProcessTransportLoopbackResponse(context);
-#endif
-
-    } else if (!chppRxChecksumIsOk(context)) {
-      CHPP_LOGE("Bad checksum seq=%" PRIu8 " len=%" PRIu16,
-                context->rxHeader.seq, context->rxHeader.length);
+#else
       chppAbortRxPacket(context);
-      chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_CHECKSUM);  // NACK
+#endif
 
     } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
                CHPP_TRANSPORT_ATTR_RESET) {
@@ -687,18 +692,25 @@ static void chppProcessRxPayload(struct ChppTransportState *context) {
     // Send the payload to the App Layer
     // Note that it is up to the app layer to free the buffer using
     // chppDatagramProcessDoneCb() after is is done.
+
+    // Because the mutex is released prior to app layer processing, there is a
+    // small window where a reset could trigger, leading to a double free of the
+    // current RX datagram. Save the payload pointer locally and clear the RX
+    // datagram state before unlocking the mutex to avoid this.
+    uint8_t *payload = context->rxDatagram.payload;
+    size_t length = context->rxDatagram.length;
+    chppClearRxDatagram(context);
+
     chppMutexUnlock(&context->mutex);
-    chppAppProcessRxDatagram(context->appContext, context->rxDatagram.payload,
-                             context->rxDatagram.length);
+    chppAppProcessRxDatagram(context->appContext, payload, length);
     chppMutexLock(&context->mutex);
 
     CHPP_LOGD("App layer processed datagram with len=%" PRIuSIZE
               ", ending packet seq=%" PRIu8 ", len=%" PRIu16
               ". Sending ACK=%" PRIu8 " (previously sent=%" PRIu8 ")",
-              context->rxDatagram.length, context->rxHeader.seq,
+              length, context->rxHeader.seq,
               context->rxHeader.length, context->rxStatus.expectedSeq,
               context->txStatus.sentAckSeq);
-    chppClearRxDatagram(context);
   }
 
   // Send ACK because we had RX a payload-bearing packet

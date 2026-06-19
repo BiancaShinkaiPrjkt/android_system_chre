@@ -59,7 +59,9 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
                         getContextHubManager(),
                         getContextHubInfo(),
                         ContextHubHostTestUtil.createNanoAppBinary(
-                                getContextHubInfo(), "endpoint_echo_test.napp"));
+                                getContextHubInfo(), "endpoint_echo_test.napp"),
+                        ContextHubHostTestUtil.createNanoAppBinary(
+                                getContextHubInfo(), "endpoint_echo_test_initiator.napp"));
             }
         } else {
             mExecutor = new ContextHubEndpointEchoExecutor(getContextHubManager());
@@ -142,6 +144,13 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
     @RequiresFlagsEnabled(Flags.FLAG_OFFLOAD_API)
     public void testApplicationEchoService() throws Exception {
         mExecutor.testApplicationEchoService();
+    }
+
+    @Test
+    @GmsTest(requirement = "GMS-6.17-001")
+    @RequiresFlagsEnabled(Flags.FLAG_OFFLOAD_API)
+    public void testNanoappToNanoappEndpointMessaging() throws Exception {
+        mExecutor.testNanoappToNanoappEndpointMessaging();
     }
 
     @Test

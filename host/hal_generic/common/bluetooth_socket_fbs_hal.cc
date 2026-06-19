@@ -90,6 +90,11 @@ ScopedAStatus BluetoothSocketFbsHal::getSocketCapabilities(
         break;
       }
 
+      if (mCapabilitiesUpdateCount != initialUpdateCount) {
+        *result = mCapabilitiesCache.value();
+        return ScopedAStatus::ok();
+      }
+
       if (mCapabilitiesRequestInFlight) {
         if (waitForInFlightRequest(lock, deadline, initialUpdateCount)) {
           *result = mCapabilitiesCache.value();

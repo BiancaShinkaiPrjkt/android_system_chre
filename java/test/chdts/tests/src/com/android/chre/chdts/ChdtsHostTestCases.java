@@ -577,6 +577,13 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     }
 
     @Test
+    public void testContextHubCrossValidationWifiActiveScanTest() throws Exception {
+        if (meetsMinApiLevelRequirements(CINNAMON_BUN)) {
+            runTest("GtsContextHubCrossValidationWifiActiveScanTest");
+        }
+    }
+
+    @Test
     public void testContextHubStress() throws Exception {
         if (mStressTestDurationSeconds != null) {
             runTest("GtsContextHubStressTest");

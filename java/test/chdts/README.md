@@ -32,6 +32,9 @@ devices could also benefit from it.
     NOTE: If running below commands fails with `Unable to find aapt in path.`,
     run`make aapt` first and try again.
 
+    NOTE: To ensure all tests run smoothly, insert a SIM card and turn on Wi-Fi
+    and Bluetooth.
+
     Running all of the CHDTS tests:
 
     ```
