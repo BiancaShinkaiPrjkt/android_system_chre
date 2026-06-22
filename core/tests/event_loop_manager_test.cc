@@ -78,5 +78,34 @@ TEST(EventLoopManagerTest, GetNextNanoappInstanceId) {
   EXPECT_LT(id2, kMaxInstanceId);
 }
 
+/**
+ * Verifies that EventLoop::getNextNanoappInstanceId() correctly wraps around
+ * and reuses IDs when it reaches the maximum limit, assuming those IDs are
+ * not in use.
+ */
+TEST(EventLoopManagerTest, GetNextNanoappInstanceIdWrapAround) {
+  EventLoop eventLoop;
+  constexpr uint16_t kMaxInstanceId =
+      EventLoopManager::NanoappInstanceId::kMaxPureInstanceId;
+
+  // The number of valid IDs is kMaxInstanceId - 1 (since 0 and kMaxInstanceId
+  // are reserved).
+  uint16_t firstId = eventLoop.getNextNanoappInstanceId();
+  EXPECT_EQ(firstId, 1);
+
+  for (size_t i = 2; i < kMaxInstanceId; ++i) {
+    uint16_t id = eventLoop.getNextNanoappInstanceId();
+    EXPECT_EQ(id, i);
+  }
+
+  // Next call should wrap around to 1.
+  uint16_t wrappedId = eventLoop.getNextNanoappInstanceId();
+  EXPECT_EQ(wrappedId, 1);
+
+  // And continue to 2.
+  uint16_t nextId = eventLoop.getNextNanoappInstanceId();
+  EXPECT_EQ(nextId, 2);
+}
+
 }  // namespace
 }  // namespace chre
