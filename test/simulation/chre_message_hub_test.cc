@@ -64,6 +64,8 @@ CREATE_CHRE_TEST_EVENT(TEST_SUBSCRIBE_TO_SERVICE_READY_EVENT, 16);
 CREATE_CHRE_TEST_EVENT(TEST_UNSUBSCRIBE_FROM_SERVICE_READY_EVENT, 17);
 CREATE_CHRE_TEST_EVENT(TEST_SEND_MESSAGE_CLOSED_SESSION, 18);
 CREATE_CHRE_TEST_EVENT(TEST_DUMMY_FLUSH, 19);
+CREATE_CHRE_TEST_EVENT(TEST_PUBLISH_MULTIPLE_SERVICES, 20);
+CREATE_CHRE_TEST_EVENT(TEST_PUBLISH_DUPLICATE_SERVICES, 21);
 
 constexpr size_t kNumEndpoints = 3;
 constexpr size_t kMessageSize = 5;
@@ -85,6 +87,7 @@ EndpointInfo kDynamicEndpointInfo = EndpointInfo(
 const char kServiceDescriptorForEndpoint2[] = "TEST_SERVICE.TEST";
 const char kServiceDescriptorForDynamicEndpoint[] = "TEST_DYNAMIC_SERVICE";
 const char kServiceDescriptorForNanoapp[] = "TEST_NANOAPP.TEST_SERVICE";
+const char kServiceDescriptorForNanoapp2[] = "TEST_NANOAPP.TEST_SERVICE_2";
 const uint64_t kLegacyServiceId = 0xDEADBEEFDEADBEEF;
 const uint32_t kLegacyServiceVersion = 1;
 const uint64_t kLegacyServiceNanoappId = 0xCAFECAFECAFECAFE;
@@ -1271,6 +1274,40 @@ class ServiceSessionTestApp : public TestNanoapp {
             triggerWait(TEST_PUBLISH_SERVICE);
             break;
           }
+          case TEST_PUBLISH_MULTIPLE_SERVICES: {
+            chreMsgServiceInfo serviceInfos[2];
+            serviceInfos[0].majorVersion = 1;
+            serviceInfos[0].minorVersion = 0;
+            serviceInfos[0].serviceDescriptor = kServiceDescriptorForNanoapp;
+            serviceInfos[0].serviceFormat =
+                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+            serviceInfos[1].majorVersion = 1;
+            serviceInfos[1].minorVersion = 0;
+            serviceInfos[1].serviceDescriptor = kServiceDescriptorForNanoapp2;
+            serviceInfos[1].serviceFormat =
+                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+            EXPECT_TRUE(
+                chreMsgPublishServices(serviceInfos, /* numServices= */ 2));
+            triggerWait(TEST_PUBLISH_MULTIPLE_SERVICES);
+            break;
+          }
+          case TEST_PUBLISH_DUPLICATE_SERVICES: {
+            chreMsgServiceInfo serviceInfos[2];
+            serviceInfos[0].majorVersion = 1;
+            serviceInfos[0].minorVersion = 0;
+            serviceInfos[0].serviceDescriptor = kServiceDescriptorForNanoapp;
+            serviceInfos[0].serviceFormat =
+                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+            serviceInfos[1].majorVersion = 1;
+            serviceInfos[1].minorVersion = 0;
+            serviceInfos[1].serviceDescriptor = kServiceDescriptorForNanoapp;
+            serviceInfos[1].serviceFormat =
+                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+            EXPECT_FALSE(
+                chreMsgPublishServices(serviceInfos, /* numServices= */ 2));
+            triggerWait(TEST_PUBLISH_DUPLICATE_SERVICES);
+            break;
+          }
           case TEST_BAD_LEGACY_SERVICE_NAME: {
             chreMsgServiceInfo serviceInfo;
             serviceInfo.majorVersion = 1;
@@ -1559,6 +1596,49 @@ TEST_F(ChreMessageHubTest, ForEachServiceNanoappLegacyService) {
         }
         return false;
       });
+}
+
+void doPublishMultipleServicesTest(TestBase *test,
+                                   int8_t requestedThreadPriority) {
+  constexpr uint64_t kNanoappId = 0x1234;
+
+  // Load the nanoapp
+  TestNanoappInfo info = {.name = "TEST_PUBLISH_MULTIPLE_SERVICES",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
+  ASSERT_NE(nanoapp, nullptr);
+
+  // Nanoapp publishes multiple services
+  sendEventToNanoappAndWait(appId, TEST_PUBLISH_MULTIPLE_SERVICES,
+                            TEST_PUBLISH_MULTIPLE_SERVICES);
+}
+
+TEST_F(ChreMessageHubTest, NanoappPublishesMultipleServices) {
+  doPublishMultipleServicesTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+void doPublishDuplicateServicesTest(TestBase *test,
+                                    int8_t requestedThreadPriority) {
+  constexpr uint64_t kNanoappId = 0x1234;
+
+  // Load the nanoapp
+  TestNanoappInfo info = {.name = "TEST_PUBLISH_DUPLICATE_SERVICES",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
+  ASSERT_NE(nanoapp, nullptr);
+
+  // Nanoapp publishes duplicate services
+  sendEventToNanoappAndWait(appId, TEST_PUBLISH_DUPLICATE_SERVICES,
+                            TEST_PUBLISH_DUPLICATE_SERVICES);
+}
+
+TEST_F(ChreMessageHubTest, NanoappPublishesDuplicateServices) {
+  doPublishDuplicateServicesTest(this,
+                                 NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
 }
 
 void doNanoappFailsToPublishLegacyServiceInNewWayTest(

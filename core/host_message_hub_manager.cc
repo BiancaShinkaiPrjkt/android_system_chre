@@ -206,14 +206,17 @@ void HostMessageHubManager::sendMessage(MessageHubId hubId, SessionId sessionId,
                                         uint32_t sequenceNumber) {
   LockGuard<Mutex> lock(mHubsOpLock);
   if (pw::IntrusivePtr<Hub> hub = getHub(hubId); hub) {
-    auto dataCopy = mMsgAllocator.MakeUnique<std::byte[]>(data.size());
-    if (dataCopy == nullptr) {
-      LOGE("Failed to allocate endpoint message from host hub 0x%" PRIx64
-           " over session %" PRIu16,
-           hubId, sessionId);
-      return;
+    pw::UniquePtr<std::byte[]> dataCopy;
+    if (data.size() > 0) {
+      dataCopy = mMsgAllocator.MakeUnique<std::byte[]>(data.size());
+      if (dataCopy == nullptr) {
+        LOGE("Failed to allocate endpoint message from host hub 0x%" PRIx64
+             " over session %" PRIu16,
+             hubId, sessionId);
+        return;
+      }
+      std::memcpy(dataCopy.get(), data.data(), data.size());
     }
-    std::memcpy(dataCopy.get(), data.data(), data.size());
 
     // Note: We are assuming here that no host hubs will create sessions with
     // themselves as it is not allowed by the HAL API.

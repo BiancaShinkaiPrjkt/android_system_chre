@@ -599,20 +599,20 @@ bool MultiClientContextHubBase::enableTestModeLocked(
   }
 
   // Unload each nanoapp.
-  // mTestModeNanoapps tracks nanoapps that are actually unloaded. Removing an
-  // element from std::vector is O(n) but such a removal should rarely happen.
   LOGD("Trying to unload %" PRIu64 " nanoapps to enable test mode",
        mTestModeNanoapps->size());
-  for (auto iter = mTestModeNanoapps->begin();
-       iter != mTestModeNanoapps->end();) {
-    auto appId = static_cast<int64_t>(*iter);
+
+  uint32_t failedCount = 0;
+  std::vector<uint64_t> appsToUnload = *mTestModeNanoapps;
+  for (uint64_t appIdUint : appsToUnload) {
+    auto appId = static_cast<int64_t>(appIdUint);
 
     // Send a request to unload a nanoapp.
     if (!unloadNanoapp(kDefaultHubId, appId, kTestModeTransactionId).isOk()) {
       LOGW("Failed to request to unload nanoapp 0x%" PRIx64
            " to enable test mode",
            appId);
-      iter = mTestModeNanoapps->erase(iter);
+      failedCount++;
       continue;
     }
 
@@ -623,17 +623,17 @@ bool MultiClientContextHubBase::enableTestModeLocked(
     });
     bool success =
         mTestModeSyncUnloadResult.has_value() && *mTestModeSyncUnloadResult;
-    if (success) {
-      iter++;
-    } else {
+    if (!success) {
       LOGW("Failed to unload nanoapp 0x%" PRIx64 " to enable test mode", appId);
-      iter = mTestModeNanoapps->erase(iter);
+      failedCount++;
     }
     mEventLogger.logNanoappUnload(appId, success);
   }
 
-  LOGD("%" PRIu64 " nanoapps are unloaded to enable test mode",
-       mTestModeNanoapps->size());
+  if (failedCount > 0) {
+    LOGW("%" PRIu32 " nanoapps failed to unload while enabling test mode",
+         failedCount);
+  }
   return true;
 }
 
@@ -683,6 +683,11 @@ void MultiClientContextHubBase::handleTestModeNanoappQueryResponse(
     const ::chre::fbs::NanoappListResponseT &response) {
   {
     std::unique_lock<std::mutex> lock(mTestModeMutex);
+    if (mTestModeNanoapps.has_value() || mTestModeSystemNanoapps.has_value()) {
+      LOGW("Received unexpected test mode nanoapp list response");
+      return;
+    }
+
     mTestModeNanoapps.emplace();
     mTestModeSystemNanoapps.emplace();
 

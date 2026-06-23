@@ -789,7 +789,7 @@ bool ChreMessageHubManager::validateServicesLocked(
 
     for (size_t j = i + 1; j < numServices; ++j) {
       if (std::strcmp(serviceInfo.serviceDescriptor,
-                      serviceInfos[j].serviceDescriptor)) {
+                      serviceInfos[j].serviceDescriptor) == 0) {
         LOGE("Failed to publish service for nanoapp with ID 0x%" PRIx64
              ": service descriptor: %s repeats in list of services to publish",
              nanoappId, serviceInfo.serviceDescriptor);
