@@ -231,6 +231,12 @@ pw::Result<DataFlowSinkContext> DataFlowManager::addHostSink(
     DataFlowId dataFlowId, EndpointId source, EndpointId sink,
     int32_t primaryRegionId, int32_t sinkMetadataRegionId,
     uint32_t metadataOffset, uint32_t sinkMetadataOffset) {
+  if (dataFlowId.hubId != source.hubId) {
+    LOGE("Data flow hub id (0x%" PRIx64
+         ") does not match source hub id (0x%" PRIx64 ")",
+         dataFlowId.hubId, source.hubId);
+    return pw::Status::InvalidArgument();
+  }
   std::lock_guard lock(mLock);
   PW_TRY_ASSIGN(auto primaryRegion,
                 mRegionAllocator->getRegionInfo(primaryRegionId));
