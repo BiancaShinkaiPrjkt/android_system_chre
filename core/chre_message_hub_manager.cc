@@ -145,7 +145,10 @@ void ChreMessageHubManager::init() {
   mChreMessageHubCallback =
       pw::IntrusivePtr<ChreMessageHubCallback>(callbackPtr);
 
-  MessageHubInfo info = {.id = kChreMessageHubId, .name = "CHRE"};
+  MessageHubInfo info = {
+      .id = kChreMessageHubId,
+      .name = "CHRE",
+      .sharedDataCapabilities = {.dataFlowsSupported = false}};
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   info.sharedDataCapabilities = {.dataFlowsSupported = true};
   std::optional<MessageRouter::MessageHub> chreMessageHub =
@@ -658,7 +661,9 @@ void ChreMessageHubManager::onSessionStateChanged(
     sessionCallbackData->sessionData = {
         .hubId = otherParty.messageHubId,
         .endpointId = otherParty.endpointId,
+        .serviceDescriptor = {},
         .sessionId = session.sessionId,
+        .reason = CHRE_MSG_ENDPOINT_REASON_UNSPECIFIED,
     };
     sessionCallbackData->sessionData.reason =
         reason.has_value()
