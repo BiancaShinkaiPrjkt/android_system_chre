@@ -22,6 +22,7 @@
 #include "chre/platform/shared/loader_util.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/util/dynamic_vector.h"
+#include "chre/util/fixed_size_vector.h"
 #include "chre/util/optional.h"
 #include "chre/variant/config.h"
 
@@ -101,6 +102,9 @@ class NanoappLoader {
         : pAddr(pAddr), memSize(size), permission(permission) {};
   };
 
+  /** The maximum number of loadable segments. */
+  static constexpr size_t kMaxLoadableSegments = NANOAPP_MAX_LOADABLE_SEGMENTS;
+
   NanoappLoader() = delete;
 
   /**
@@ -178,7 +182,8 @@ class NanoappLoader {
    */
   void getTokenDatabaseSectionInfo(uint32_t *offset, size_t *size);
 
-  const DynamicVector<LoadableSegment> &getLoadableSegments() {
+  const FixedSizeVector<LoadableSegment, kMaxLoadableSegments> &
+  getLoadableSegments() {
     return mMapping.getLoadableSegments();
   }
 
@@ -235,7 +240,8 @@ class NanoappLoader {
     }
 
     /** Gets a const reference to the vector of loadable segments. */
-    const DynamicVector<LoadableSegment> &getLoadableSegments() {
+    const FixedSizeVector<LoadableSegment, kMaxLoadableSegments> &
+    getLoadableSegments() {
       return mSegments;
     }
 
@@ -267,7 +273,7 @@ class NanoappLoader {
 
    private:
     /** Vector of loadable segments. */
-    DynamicVector<LoadableSegment> mSegments{};
+    FixedSizeVector<LoadableSegment, kMaxLoadableSegments> mSegments{};
 
     /** Pointer to the allocated memory. */
     uint8_t *mAddr = nullptr;

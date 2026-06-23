@@ -74,6 +74,10 @@ TINYSYS_CFLAGS += -DCHRE_MAX_EVENT_BLOCKS=4
 TINYSYS_CFLAGS += -DCHRE_UNSCHEDULED_EVENT_PER_BLOCK=32
 TINYSYS_CFLAGS += -DCHRE_MAX_UNSCHEDULED_EVENT_BLOCKS=4
 
+# CHRE constants ###############################################################
+
+TINYSYS_CFLAGS += -DNANOAPP_MAX_LOADABLE_SEGMENTS=8
+
 # Optional Features ############################################################
 
 CHRE_AUDIO_SUPPORT_ENABLED = true
