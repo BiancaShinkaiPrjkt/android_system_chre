@@ -509,6 +509,14 @@ TEST_F(DataFlowManagerTest, AddHostSinkFailures) {
                               kSinkMetadataRegionId, 100, 0)
                 .status(),
             pw::Status::AlreadyExists());
+
+  // Data flow and source hub id mismatch
+  DataFlowId wrongFlowId{.hubId = kHubId + 1, .id = 1};
+  EXPECT_EQ(mDataFlowManager
+                ->addHostSink(wrongFlowId, source, sink2, kPrimaryRegionId,
+                              kSinkMetadataRegionId, 0, 0)
+                .status(),
+            pw::Status::InvalidArgument());
 }
 
 TEST_F(DataFlowManagerTest, AddHostSinkTriggerFailure) {
