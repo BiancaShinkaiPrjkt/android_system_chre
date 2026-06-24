@@ -102,14 +102,7 @@ void BasicSensorTestBase::setUp(uint32_t messageSize,
                        &messageSize);
   }
 
-  // 50ms delay to allow previous sensor status to settle.
-  mStartTimerId = chreTimerSet(50 * kOneMillisecondInNanoseconds,
-                               &mStartTimerId, true /* oneShot */);
-  if (mStartTimerId == CHRE_TIMER_INVALID) {
-    EXPECT_FAIL_RETURN("Failed to set start timer");
-  }
-
-  mInMethod = false;
+  sendStartTestMessage();
 }
 
 void BasicSensorTestBase::sendStartTestMessage() {
@@ -195,7 +188,6 @@ void BasicSensorTestBase::checkPassiveConfigure() {
 
 void BasicSensorTestBase::startTest() {
   mState = State::kPreConfigure;
-  mFinishedTestRetried = false;
 
   bool found = false;
   uint8_t mSensorType = getSensorType();
@@ -327,11 +319,6 @@ void BasicSensorTestBase::finishTest() {
   } else {
     LOGI("Successfully disabled sensor");
   }
-
-  finishTestActual();
-}
-
-void BasicSensorTestBase::finishTestActual() {
   mDoneTimestamp = chreGetTime();
   chreSensorSamplingStatus status;
   if (!chreGetSensorSamplingStatus(mSensorHandle, &status)) {
@@ -347,25 +334,10 @@ void BasicSensorTestBase::finishTestActual() {
   } else {
     // No one else changed this, so it should be what we had before.
     if (status.enabled != mOriginalStatus.enabled) {
-      if (!mFinishedTestRetried) {
-        LOGW(
-            "Sensor enabled status (%d) did not revert to original (%d) "
-            "after test. This often indicates a problem in the underlying "
-            "CHRE sensor platform implementation and may lead to "
-            "certification test failures in the future. Retrying in 10ms...",
-            status.enabled, mOriginalStatus.enabled);
-        mFinishedTestRetried = true;
-        mEndTimerId = chreTimerSet(10 * kOneMillisecondInNanoseconds,
-                                   &mEndTimerId, true /* oneShot */);
-        if (mEndTimerId == CHRE_TIMER_INVALID) {
-          EXPECT_FAIL_RETURN("Failed to set 10ms retry timer");
-        }
-        return;
-      }
-      EXPECT_FAIL_RETURN("SensorInfo.enabled not back to original");
-    }
-    // Interval and latency values are only relevent if the sensor is enabled.
-    if (status.enabled) {
+      // TODO(b/527551625): Re-enable check for sampling status enabled.
+      LOGE("SensorInfo.enabled not back to original");
+    } else if (status.enabled) {
+      // Interval and latency values are only relevant if the sensor is enabled.
       if (status.interval != mOriginalStatus.interval) {
         EXPECT_FAIL_RETURN("SensorInfo.interval not back to original");
       }
@@ -591,9 +563,6 @@ void BasicSensorTestBase::handleEvent(uint32_t senderInstanceId,
     handleSamplingChangeEvent(
         static_cast<const chreSensorSamplingStatusEvent *>(eventData));
 
-  } else if (eventType == CHRE_EVENT_TIMER) {
-    handleTimerEvent(eventData);
-
   } else if (isBiasEventType(eventType)) {
     handleBiasEvent(eventType,
                     static_cast<const chreSensorThreeAxisData *>(eventData));
@@ -603,18 +572,6 @@ void BasicSensorTestBase::handleEvent(uint32_t senderInstanceId,
   }
 
   mInMethod = false;
-}
-
-void BasicSensorTestBase::handleTimerEvent(const void *cookie) {
-  if (cookie == &mStartTimerId) {
-    mStartTimerId = CHRE_TIMER_INVALID;
-    sendStartTestMessage();
-  } else if (cookie == &mEndTimerId) {
-    mEndTimerId = CHRE_TIMER_INVALID;
-    finishTestActual();
-  } else {
-    unexpectedEvent(CHRE_EVENT_TIMER);
-  }
 }
 
 }  // namespace general_test

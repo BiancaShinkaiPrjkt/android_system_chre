@@ -114,14 +114,8 @@ class BasicSensorTestBase : public Test {
   // The sensor handle for the previous sensor tested.
   chre::Optional<uint32_t> mPrevSensorHandle;
 
-  uint32_t mStartTimerId = CHRE_TIMER_INVALID;
-  uint32_t mEndTimerId = CHRE_TIMER_INVALID;
-  bool mFinishedTestRetried = false;
-
   void startTest();
   void finishTest();
-  void finishTestActual();
-  void handleTimerEvent(const void *cookie);
   void checkPassiveConfigure();
   void handleBiasEvent(uint16_t eventType,
                        const chreSensorThreeAxisData *eventData);
