@@ -59,3 +59,9 @@ phony {
     name: "chre_aidl_hal_client",
     required: ["contexthub_cli"],
 }
+
+cc_library_headers {
+    name: "contexthub_cli_plugin_interface",
+    vendor: true,
+    export_include_dirs: ["contexthub_cli"],
+}
