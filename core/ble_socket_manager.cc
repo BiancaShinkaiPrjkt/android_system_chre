@@ -364,7 +364,7 @@ uint32_t BleSocketManager::closeSocketsOnNanoappUnload(
     uint16_t nanoappInstanceId) {
   return mBtSockets.forEach(
       [](PlatformBtSocket *btSocket, void *data) {
-        uint64_t nanoappInstanceId = *static_cast<uint64_t *>(data);
+        uint16_t nanoappInstanceId = *static_cast<uint16_t *>(data);
         if (btSocket->getNanoappInstanceId() == nanoappInstanceId) {
           EventLoopManagerSingleton::get()
               ->getHostCommsManager()
