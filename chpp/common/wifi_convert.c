@@ -950,6 +950,10 @@ static CHPP_MAYBE_UNUSED bool chppWifiConvertNanSubscribeConfigToChre(
   if (in->service.length == 0) {
     out->service = NULL;
   } else {
+    if (in->service.offset + in->service.length > inSize) {
+      return false;
+    }
+
     char *serviceOut = chppMalloc(in->service.length);
     if (serviceOut == NULL) {
       goto fail;
