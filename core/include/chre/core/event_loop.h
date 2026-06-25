@@ -540,15 +540,6 @@ class EventLoop : public NonCopyable {
   bool distributeEventCommon(Event *event);
 
   /**
-   * Distribute all events pending in the inbound event queue. Note that this
-   * function only guarantees that any events in the inbound queue at the time
-   * it is called will be distributed to Nanoapp event queues - new events may
-   * still be posted during or after this function call from other threads as
-   * long as postEvent() will accept them.
-   */
-  void flushInboundEventQueue();
-
-  /**
    * Invokes an event which contains a nanoapp's chreEventCompleteFunction
    * callback, ensuring the callback is executed in the nanoapp's context.
    *
