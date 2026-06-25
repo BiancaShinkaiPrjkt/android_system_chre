@@ -101,6 +101,8 @@ cc_library_shared {
         "-DNANOAPP_IS_SYSTEM_NANOAPP=0",
         "-DNANOAPP_VENDOR_STRING=\"Google\"",
         "-DNANOAPP_UNSTABLE_ID=\"nanoapp=cli_world@ap\"",
+        "-DCHRE_IS_NANOAPP_BUILD",
+        "-DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_DEBUG",
     ],
     include_dirs: [
         "system/chre/chre_api/include",

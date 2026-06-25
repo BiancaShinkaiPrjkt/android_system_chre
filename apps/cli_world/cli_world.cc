@@ -116,7 +116,8 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
     case CHRE_EVENT_MSG_FROM_ENDPOINT: {
       auto *msg =
           static_cast<const chreMsgMessageFromEndpointData *>(eventData);
-      LOGI("Got message from endpoint with type %" PRIu32 " size %" PRIu32
+      LOGI("Got message from endpoint with type %" PRIu32
+           " size %zu"
            " session %" PRIu16,
            msg->messageType, msg->messageSize, msg->sessionId);
 
