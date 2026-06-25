@@ -90,6 +90,7 @@ bool SharedDataRegionManager::decrementAllocatedRegionRefCount(
     if (regionRef.regionId == regionId) {
       if (regionRef.refCount <= 1) {
         CHRE_ASSERT(regionRef.refCount == 1);  // ref count cannot be zero
+        regionRef.allocator.Reset();
         if (pw::Status status = deallocateRegion(regionId); !status.ok()) {
           LOGE("Cannot deallocate region with ID: %" PRId32 " and status: %s",
                regionId, status.str());
@@ -106,9 +107,41 @@ bool SharedDataRegionManager::decrementAllocatedRegionRefCount(
   return false;
 }
 
+void SharedDataRegionManager::setAllocator(
+    int32_t regionId,
+    pw::UniquePtr<android::contexthub::data_flow::DataFlowAllocator>
+        allocator) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      LOGI("SharedDataRegionManager::setAllocator: regionId %" PRId32 " to %p",
+           regionId, allocator.get());
+      regionRef.allocator = std::move(allocator);
+      return;
+    }
+  }
+  LOGE("setAllocator called on unknown region: %" PRId32, regionId);
+}
+
+android::contexthub::data_flow::DataFlowAllocator *
+SharedDataRegionManager::getAllocator(int32_t regionId) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      LOGI("SharedDataRegionManager::getAllocator: regionId %" PRId32
+           " returned %p",
+           regionId, regionRef.allocator.get());
+      return regionRef.allocator.get();
+    }
+  }
+  LOGI("SharedDataRegionManager::getAllocator: regionId %" PRId32 " not found",
+       regionId);
+  return nullptr;
+}
+
 void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
     uintptr_t cookie, pw::Status status, int32_t regionId,
-    const android::contexthub::data_flow::AllocatorRegion &region,
+    const android::contexthub::data_flow::Region &region,
     android::contexthub::data_flow::MemoryAccess *memoryAccess) {
   if (status.ok()) {
     LockGuard lock(mMutex);

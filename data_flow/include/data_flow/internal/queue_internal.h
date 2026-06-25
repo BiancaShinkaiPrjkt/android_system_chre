@@ -891,7 +891,11 @@ class ConsumerBase {
 
   virtual ~ConsumerBase();
 
-  /** Disables this instance. Should be called when the Producer crashes. */
+  /**
+   * Disables this instance. Should be called when the Producer has stopped for
+   * any reason, including crashes, to prevent accessing potentially invalid
+   * shared memory.
+   */
   void disable();
 
   /**

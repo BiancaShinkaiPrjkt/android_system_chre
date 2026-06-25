@@ -604,5 +604,36 @@ TEST_F(DataFlowAllocatorTest, CalculateConfigInvalidArguments) {
   EXPECT_EQ(result.status(), ::pw::Status::InvalidArgument());
 }
 
+TEST_F(DataFlowAllocatorTest, DeallocateAfterPlacementNew) {
+  DataFlowAllocator allocator(mBackingMemory);
+
+  // Dummy payload of 64 bytes to ensure we completely overwrite the 8-byte
+  // FreeSlot header inside the 80-byte slot.
+  struct DummyPayload {
+    std::array<uint64_t, 8> data;
+  };
+  static_assert(sizeof(DummyPayload) <= DataFlowAllocator::kMetadataSlotSize);
+
+  // 1. Allocate and construct DummyPayload (placement new is called internally)
+  DummyPayload *payload = allocator.New<DummyPayload>();
+  ASSERT_NE(payload, nullptr);
+
+  // 2. Overwrite the slot memory with dirty data to corrupt the FreeSlot header
+  for (size_t i = 0; i < payload->data.size(); ++i) {
+    payload->data[i] = 0xDEADBEEFCAFEBABEU;
+  }
+
+  // 3. Deallocate the payload. Should not crash because we re-construct
+  // FreeSlot.
+  allocator.Delete(payload);
+
+  // 4. Allocate again to verify the slot was successfully returned to the
+  // free list and is fully reusable.
+  DummyPayload *payload2 = allocator.New<DummyPayload>();
+  ASSERT_NE(payload2, nullptr);
+  EXPECT_EQ(payload2, payload);  // Should reuse the exact same slot
+  allocator.Delete(payload2);
+}
+
 }  // namespace
 }  // namespace android::contexthub::data_flow

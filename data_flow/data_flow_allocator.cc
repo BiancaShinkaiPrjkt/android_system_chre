@@ -115,7 +115,9 @@ void DataFlowAllocator::deallocateMetadata(void *ptr) {
   MetadataBlockHeader *block = getMetadataBlock(ptr);
   PW_ASSERT(block != nullptr);
 
-  FreeSlot *slot = static_cast<FreeSlot *>(ptr);
+  // Re-construct FreeSlot at ptr because the user might have overwritten it
+  // with their allocated object, corrupting the intrusive list link pointers.
+  FreeSlot *slot = new (ptr) FreeSlot();
   block->freeSlots.push_front(*slot);
   block->allocatedCount--;
   PW_LOG_DEBUG("Deallocated metadata slot: ptr=%p", ptr);
@@ -147,6 +149,7 @@ pw::Result<DataFlowAllocator::AllocConfig> DataFlowAllocator::calculateConfig(
   size_t selectedBlockSize = 0;
   size_t selectedMinBlockCount = 0;
   size_t selectedMaxBlockCount = 0;
+  size_t selectedBlockCapacity = 0;
   float minCost = -1.0f;
 
   // Determine the maximum number of blocks (k) to split maxElements into.
@@ -211,6 +214,7 @@ pw::Result<DataFlowAllocator::AllocConfig> DataFlowAllocator::calculateConfig(
       selectedBlockSize = blockSize;
       selectedMinBlockCount = blocksNeededAtMin;
       selectedMaxBlockCount = k;
+      selectedBlockCapacity = cFinal;
     }
   }
 
@@ -225,12 +229,16 @@ pw::Result<DataFlowAllocator::AllocConfig> DataFlowAllocator::calculateConfig(
   // The blockLayout returned represents the USABLE layout of the block,
   // which is (physical block size - buddy overhead). This can be passed
   // directly to Allocate().
+  size_t minRequiredBytes =
+      selectedMaxBlockCount * selectedBlockSize + kMetadataBlockSize;
   return AllocConfig{
       .blockLayout = ::pw::allocator::Layout(
           selectedBlockSize - kBuddyHeaderSize,
           std::max(elementAlign, blockHeaderLayout.alignment())),
+      .blockCapacity = selectedBlockCapacity,
       .minBlockCount = selectedMinBlockCount,
       .maxBlockCount = selectedMaxBlockCount,
+      .minRequiredBytes = minRequiredBytes,
   };
 }
 

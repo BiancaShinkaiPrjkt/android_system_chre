@@ -19,6 +19,7 @@
 #include "chre/util/system/message_hub_callback_v2.h"
 #include "chre/util/system/message_router_mocks.h"
 #include "chre_api/chre.h"
+#include "data_flow/data_flow_allocator.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "inc/test_util.h"
@@ -97,8 +98,8 @@ class MockHostCallback : public HostMessageHubManager::HostCallback {
 
 //! Returns the allocator for the region.
 pw::Allocator *getAllocator() {
-  static pw::allocator::BestFitAllocator<pw::allocator::BestFitBlock<uintptr_t>>
-      sAllocator(gRegionSpan);
+  static ::android::contexthub::data_flow::DataFlowAllocator sAllocator(
+      gRegionSpan);
   return &sAllocator;
 }
 
@@ -128,6 +129,8 @@ CREATE_CHRE_TEST_EVENT(TEST_SINK_POP, 22);
 CREATE_CHRE_TEST_EVENT(TEST_SINK_PEEK_AND_RELEASE, 23);
 CREATE_CHRE_TEST_EVENT(TEST_SINK_DISABLE, 24);
 CREATE_CHRE_TEST_EVENT(TEST_REMOTE_SINK_UNREGISTERED, 25);
+CREATE_CHRE_TEST_EVENT(TEST_CREATE_FIXED_DATA_FLOW_OPTIMIZED, 26);
+CREATE_CHRE_TEST_EVENT(TEST_CREATE_VARIABLE_DATA_FLOW_OPTIMIZED, 27);
 
 class DataFlowTestApp : public TestNanoapp {
  public:
@@ -137,7 +140,8 @@ class DataFlowTestApp : public TestNanoapp {
       : TestNanoapp(info),
         mDataFlowId(dataFlowId),
         mSessionId(sessionId),
-        mExpectedDataFlowStoppedId(expectedDataFlowStoppedId) {}
+        mExpectedDataFlowStoppedId(expectedDataFlowStoppedId),
+        mExpectExactCapacity(false) {}
 
   void setTargetSink(uint64_t hubId, uint64_t endpointId) {
     mTargetHubId = hubId;
@@ -159,7 +163,11 @@ class DataFlowTestApp : public TestNanoapp {
       case CHRE_EVENT_DATA_FLOW_CREATED: {
         auto *info = static_cast<const chreDataFlowCreatedInfo *>(eventData);
         EXPECT_EQ(info->status, CHRE_STATUS_OK);
-        EXPECT_GE(info->minCapacity, mExpectedMinCapacity);
+        if (mExpectExactCapacity) {
+          EXPECT_EQ(info->minCapacity, mExpectedMinCapacity);
+        } else {
+          EXPECT_GE(info->minCapacity, mExpectedMinCapacity);
+        }
         EXPECT_EQ(info->sinkDomains, mExpectedSinkDomains);
         EXPECT_EQ(info->permissions, mExpectedPermissions);
         EXPECT_EQ(info->dataFlowId, mDataFlowId);
@@ -232,6 +240,41 @@ class DataFlowTestApp : public TestNanoapp {
                 mExpectedPermissions,
                 /*elementSize=*/10, /*alignment=*/4, /*minElementCount=*/10,
                 /*maxElementCount=*/10, "test_data_flow", &mDataFlowId);
+            EXPECT_EQ(status, CHRE_STATUS_OK);
+            break;
+          }
+          case TEST_CREATE_FIXED_DATA_FLOW_OPTIMIZED: {
+            mExpectedMinCapacity = 200;
+            mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
+            mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
+            mExpectExactCapacity = true;
+
+            uint32_t status = chreDataFlowCreateAsync(
+                /*sinkDomains=*/mExpectedSinkDomains,
+                /*minAverageWriteIntervalNs=*/1000,
+                /*maxAverageWriteBandwidthBytesPerSecond=*/1000,
+                mExpectedPermissions,
+                /*elementSize=*/10, /*alignment=*/4, /*minElementCount=*/10,
+                /*maxElementCount=*/10, "test_data_flow_opt", &mDataFlowId);
+            EXPECT_EQ(status, CHRE_STATUS_OK);
+            break;
+          }
+          case TEST_CREATE_VARIABLE_DATA_FLOW_OPTIMIZED: {
+            mExpectedMinCapacity = 191;
+            mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
+            mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
+            mExpectExactCapacity = true;
+
+            uint32_t status = chreDataFlowCreateAsync(
+                /*sinkDomains=*/mExpectedSinkDomains,
+                /*minAverageWriteIntervalNs=*/1000,
+                /*maxAverageWriteBandwidthBytesPerSecond=*/1000,
+                mExpectedPermissions,
+                /*elementSize=*/CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE,
+                /*alignment=*/CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED,
+                /*minElementCount=*/10,
+                /*maxElementCount=*/100, "test_data_flow_var_opt",
+                &mDataFlowId);
             EXPECT_EQ(status, CHRE_STATUS_OK);
             break;
           }
@@ -439,7 +482,7 @@ class DataFlowTestApp : public TestNanoapp {
             uint32_t status = chreDataFlowSourceGetCapacity(
                 /*dataFlowId=*/mDataFlowId, &capacity);
             EXPECT_EQ(status, CHRE_STATUS_OK);
-            EXPECT_EQ(capacity, 100);  // 10 elements max
+            EXPECT_EQ(capacity, 200);  // 20 elements max (optimized from 10)
             triggerWait(TEST_SOURCE_GET_CAPACITY_EMPTY);
             break;
           }
@@ -457,7 +500,8 @@ class DataFlowTestApp : public TestNanoapp {
             uint32_t status = chreDataFlowSourceGetCapacity(
                 /*dataFlowId=*/mDataFlowId, &capacity);
             EXPECT_EQ(status, CHRE_STATUS_OK);
-            EXPECT_EQ(capacity, 100);  // capacity shouldn't change
+            EXPECT_EQ(capacity,
+                      200);  // capacity shouldn't change (optimized from 100)
             triggerWait(TEST_SOURCE_GET_CAPACITY_ONE_ELEMENT);
             break;
           }
@@ -565,6 +609,7 @@ class DataFlowTestApp : public TestNanoapp {
   uint64_t mExpectedSourceEndpointId = kTestEndpointId;
   bool mValidateSourceOnSinkEvents = true;
   uint32_t *mExpectedDataFlowStoppedId = nullptr;
+  bool mExpectExactCapacity = false;
 };
 
 class DataFlowTestApp2 : public DataFlowTestApp {
@@ -576,6 +621,12 @@ class DataFlowTestApp2 : public DataFlowTestApp {
 
 class DataFlowTest : public SingleThreadTestBase {
  protected:
+  void TearDown() override {
+    EventLoopManagerSingleton::get()
+        ->getSharedDataRegionManager()
+        .clearRegion();
+    SingleThreadTestBase::TearDown();
+  }
   // Callback registered with HostMessageHubManager. Must outlive it.
   testing::NiceMock<MockHostCallback> mMockHostCallback;
   pw::IntrusivePtr<testing::NiceMock<MockMessageHubCallbackV2>> mHubCallback;
@@ -629,13 +680,16 @@ class DataFlowTest : public SingleThreadTestBase {
         .id = {.aidlId = {.hubId = kTestHubId,
                           .endpointId = static_cast<int64_t>(kTestEndpointId)}},
     };
+    android::contexthub::data_flow::Region region;
+    region.base = reinterpret_cast<uintptr_t>(gRegionBuffer);
+    region.size = kRegionSize;
+    EventLoopManagerSingleton::get()->getSharedDataRegionManager().setRegion(
+        region);
+
     android::contexthub::data_flow::AllocatorRegion allocatorRegion;
-    allocatorRegion.base = reinterpret_cast<uintptr_t>(gRegionBuffer);
-    allocatorRegion.size = kRegionSize;
+    allocatorRegion.base = region.base;
+    allocatorRegion.size = region.size;
     allocatorRegion.allocator = getAllocator();
-    EventLoopManagerSingleton::get()
-        ->getSharedDataRegionManager()
-        .setAllocatorRegion(allocatorRegion);
 
     auto producerResult =
         android::contexthub::data_flow::UntypedProducer::createRemote(
@@ -694,6 +748,21 @@ TEST_F(DataFlowTest, CreateAndDestroyFixedSizeDataFlow) {
                             TEST_DESTROY_DATA_FLOW);
 }
 
+TEST_F(DataFlowTest, CreateFixedSizeDataFlowOptimized) {
+  uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  TestNanoappInfo info = {.name = "DataFlowTestOpt", .id = 0x1234};
+  uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+  ASSERT_NE(getNanoappByAppId(appId), nullptr);
+
+  sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW_OPTIMIZED,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+
+  sendEventToNanoappAndWait(appId, TEST_DESTROY_DATA_FLOW,
+                            TEST_DESTROY_DATA_FLOW);
+}
+
 TEST_F(DataFlowTest, CreateAndDestroyVariableSizeDataFlow) {
   uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
 
@@ -702,6 +771,21 @@ TEST_F(DataFlowTest, CreateAndDestroyVariableSizeDataFlow) {
   ASSERT_NE(getNanoappByAppId(appId), nullptr);
 
   sendEventToNanoappAndWait(appId, TEST_CREATE_VARIABLE_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+
+  sendEventToNanoappAndWait(appId, TEST_DESTROY_DATA_FLOW,
+                            TEST_DESTROY_DATA_FLOW);
+}
+
+TEST_F(DataFlowTest, CreateVariableSizeDataFlowOptimized) {
+  uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  TestNanoappInfo info = {.name = "DataFlowTestVarOpt", .id = 0x1234};
+  uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+  ASSERT_NE(getNanoappByAppId(appId), nullptr);
+
+  sendEventToNanoappAndWait(appId, TEST_CREATE_VARIABLE_DATA_FLOW_OPTIMIZED,
                             CHRE_EVENT_DATA_FLOW_CREATED);
   EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
 
@@ -1385,9 +1469,7 @@ TEST_F(DataFlowTest, SinkPop) {
 
   sendEventToNanoappAndWait(appId, TEST_SINK_POP, TEST_SINK_POP);
 
-  EventLoopManagerSingleton::get()
-      ->getSharedDataRegionManager()
-      .clearAllocatorRegion();
+  EventLoopManagerSingleton::get()->getSharedDataRegionManager().clearRegion();
 }
 
 TEST_F(DataFlowTest, SinkPeekAndRelease) {
@@ -1410,9 +1492,7 @@ TEST_F(DataFlowTest, SinkPeekAndRelease) {
   sendEventToNanoappAndWait(appId, TEST_SINK_PEEK_AND_RELEASE,
                             TEST_SINK_PEEK_AND_RELEASE);
 
-  EventLoopManagerSingleton::get()
-      ->getSharedDataRegionManager()
-      .clearAllocatorRegion();
+  EventLoopManagerSingleton::get()->getSharedDataRegionManager().clearRegion();
 }
 
 TEST_F(DataFlowTest, NanoappUnloadCleansUpDataFlows) {

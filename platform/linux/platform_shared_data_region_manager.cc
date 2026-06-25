@@ -18,8 +18,8 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/shared_data_region_manager.h"
+#include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue.h"
-#include "pw_allocator/best_fit.h"
 #include "pw_result/result.h"
 #include "pw_status/status.h"
 
@@ -38,18 +38,8 @@ constexpr size_t kRegionSize = 1024 * 1024;
 //! The region buffer.
 std::byte gRegionBuffer[kRegionSize];
 
-//! The span for the region buffer.
-pw::span<std::byte> gRegionSpan(gRegionBuffer, gRegionBuffer + kRegionSize);
-
-//! Returns the allocator for the region.
-pw::Allocator *getAllocator() {
-  static pw::allocator::BestFitAllocator<pw::allocator::BestFitBlock<uintptr_t>>
-      sAllocator(gRegionSpan);
-  return &sAllocator;
-}
-
-//! The allocator region for the region. If set, the region is from a test.
-std::optional<AllocatorRegion> gAllocatorRegion = std::nullopt;
+//! The region for testing. If set, the region is from a test.
+std::optional<android::contexthub::data_flow::Region> gRegion = std::nullopt;
 
 }  // anonymous namespace
 
@@ -63,19 +53,34 @@ PlatformSharedDataRegionManager::allocateDataFlowRegionAsync(
 
   uintptr_t cookie = mCookie++;
   int32_t regionId = mUseNewRegionEachTime ? mNextRegionId++ : kDefaultRegionId;
+  if (mUseNewRegionEachTime) {
+    void *buf = std::malloc(kRegionSize);
+    if (buf == nullptr) {
+      return pw::Status::ResourceExhausted();
+    }
+    mAllocatedBuffers[regionId] = buf;
+  }
+
   auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
     auto cookieValue = reinterpret_cast<uintptr_t>(data);
     auto regionIdValue =
         static_cast<int32_t>(reinterpret_cast<uintptr_t>(extraData));
-    AllocatorRegion region;
-    region.base = reinterpret_cast<uintptr_t>(gRegionBuffer);
-    region.size = kRegionSize;
-    region.allocator = getAllocator();
+    android::contexthub::data_flow::Region region;
+    auto &manager =
+        EventLoopManagerSingleton::get()->getSharedDataRegionManager();
+    void *buf = manager.getAllocatedBuffer(regionIdValue);
+    if (buf != nullptr) {
+      region.base = reinterpret_cast<uintptr_t>(buf);
+      region.size = kRegionSize;
+    } else {
+      region.base = reinterpret_cast<uintptr_t>(gRegionBuffer);
+      region.size = kRegionSize;
+    }
     EventLoopManagerSingleton::get()
         ->getSharedDataRegionManager()
         .handleAllocateDataFlowRegionAsyncResult(
             cookieValue, pw::OkStatus(), regionIdValue,
-            gAllocatorRegion.has_value() ? gAllocatorRegion.value() : region,
+            gRegion.has_value() ? *gRegion : region,
             /* memoryAccess= */ nullptr);
     LOGD("Allocated region %" PRId32, regionIdValue);
   };
@@ -92,18 +97,29 @@ PlatformSharedDataRegionManager::allocateDataFlowRegionAsync(
 pw::Status PlatformSharedDataRegionManager::deallocateRegion(int32_t regionId) {
   LOGD("Deallocating region %" PRId32, regionId);
   ++mNumCallsToDeallocateRegion;
+  auto it = mAllocatedBuffers.find(regionId);
+  if (it != mAllocatedBuffers.end()) {
+    std::free(it->second);
+    mAllocatedBuffers.erase(it);
+  }
   return pw::OkStatus();
 }
 
 pw::Result<std::pair<android::contexthub::data_flow::Region,
                      android::contexthub::data_flow::MemoryAccess *>>
-PlatformSharedDataRegionManager::incrementRegionRefCount(
-    int32_t /* regionId */) {
-  if (gAllocatorRegion.has_value()) {
+PlatformSharedDataRegionManager::incrementRegionRefCount(int32_t regionId) {
+  if (gRegion.has_value()) {
+    std::pair<android::contexthub::data_flow::Region,
+              android::contexthub::data_flow::MemoryAccess *>
+        retVal = {*gRegion, nullptr};
+    return retVal;
+  }
+  void *buf = getAllocatedBuffer(regionId);
+  if (buf != nullptr) {
     std::pair<android::contexthub::data_flow::Region,
               android::contexthub::data_flow::MemoryAccess *>
         retVal = {
-            {.base = gAllocatorRegion->base, .size = gAllocatorRegion->size},
+            {.base = reinterpret_cast<uintptr_t>(buf), .size = kRegionSize},
             nullptr};
     return retVal;
   }
@@ -125,13 +141,13 @@ bool PlatformSharedDataRegionManager::sinkOnHubRequiresSeparateMetadataRegion(
   return mSinkOnHubRequiresSeparateMetadataRegion;
 }
 
-void PlatformSharedDataRegionManagerBase::setAllocatorRegion(
-    const android::contexthub::data_flow::AllocatorRegion &allocatorRegion) {
-  gAllocatorRegion = allocatorRegion;
+void PlatformSharedDataRegionManagerBase::setRegion(
+    const android::contexthub::data_flow::Region &region) {
+  gRegion = region;
 }
 
-void PlatformSharedDataRegionManagerBase::clearAllocatorRegion() {
-  gAllocatorRegion = std::nullopt;
+void PlatformSharedDataRegionManagerBase::clearRegion() {
+  gRegion = std::nullopt;
 }
 
 void PlatformSharedDataRegionManagerBase::invalidateRegion(int32_t regionId) {

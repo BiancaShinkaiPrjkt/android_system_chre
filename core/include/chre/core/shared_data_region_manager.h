@@ -26,6 +26,9 @@
 #include "pw_containers/vector.h"
 #include "pw_status/status.h"
 
+#include "data_flow/data_flow_allocator.h"
+#include "pw_allocator/unique_ptr.h"
+
 namespace chre {
 
 /**
@@ -93,6 +96,26 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   bool decrementAllocatedRegionRefCount(int32_t regionId);
 
   /**
+   * Sets the allocator for the region.
+   *
+   * @param regionId The ID of the region.
+   * @param allocator The allocator to set.
+   */
+  void setAllocator(
+      int32_t regionId,
+      pw::UniquePtr<android::contexthub::data_flow::DataFlowAllocator>
+          allocator);
+
+  /**
+   * Gets the allocator for the region.
+   *
+   * @param regionId The ID of the region.
+   * @return The allocator, or nullptr if not set.
+   */
+  android::contexthub::data_flow::DataFlowAllocator *getAllocator(
+      int32_t regionId);
+
+  /**
    * Delivers the result of the allocation of a shared data region on behalf of
    * a nanoapp that will be the source of a data flow in that region. This sets
    * the reference count of the allocated region to 1.
@@ -107,7 +130,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    */
   void handleAllocateDataFlowRegionAsyncResult(
       uintptr_t cookie, pw::Status status, int32_t regionId,
-      const android::contexthub::data_flow::AllocatorRegion &region,
+      const android::contexthub::data_flow::Region &region,
       android::contexthub::data_flow::MemoryAccess *memoryAccess);
 
   /**
@@ -129,7 +152,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
     uintptr_t cookie;
     pw::Status status;
     int32_t regionId;
-    android::contexthub::data_flow::AllocatorRegion region;
+    android::contexthub::data_flow::Region region;
     android::contexthub::data_flow::MemoryAccess *memoryAccess;
   };
 
@@ -137,6 +160,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   struct RegionRefCounter {
     int32_t regionId;
     size_t refCount;
+    pw::UniquePtr<android::contexthub::data_flow::DataFlowAllocator> allocator;
   };
 
   //! Lock for the regions vector

@@ -18,6 +18,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <unordered_map>
 
 #include "data_flow/queue_defs.h"
 
@@ -27,7 +29,11 @@ namespace chre {
 class PlatformSharedDataRegionManagerBase {
  public:
   PlatformSharedDataRegionManagerBase() = default;
-  ~PlatformSharedDataRegionManagerBase() = default;
+  virtual ~PlatformSharedDataRegionManagerBase() {
+    for (auto &pair : mAllocatedBuffers) {
+      std::free(pair.second);
+    }
+  }
 
   /**
    * Sets the allocator region for a region with the given ID. Visible for
@@ -35,16 +41,12 @@ class PlatformSharedDataRegionManagerBase {
    *
    * @param allocatorRegion The allocator region to set for the region.
    */
-  void setAllocatorRegion(
-      const ::android::contexthub::data_flow::AllocatorRegion &allocatorRegion);
+  void setRegion(const ::android::contexthub::data_flow::Region &region);
 
   /**
-   * Clears the allocator region for a region with the given ID. Visible for
-   * testing.
-   *
-   * @param regionId The ID of the region to clear the allocator region for.
+   * Clears the region. Visible for testing.
    */
-  void clearAllocatorRegion();
+  void clearRegion();
 
   /** Visible for testing. */
   size_t getNumCallsToAllocateRegion() const {
@@ -104,6 +106,17 @@ class PlatformSharedDataRegionManagerBase {
     return mLastAllocatedRegionId;
   }
 
+  /**
+   * Gets the allocated buffer for the region. Visible for testing.
+   *
+   * @param regionId The ID of the region.
+   * @return The buffer, or nullptr if not found.
+   */
+  void *getAllocatedBuffer(int32_t regionId) const {
+    auto it = mAllocatedBuffers.find(regionId);
+    return (it != mAllocatedBuffers.end()) ? it->second : nullptr;
+  }
+
  protected:
   //! The current cookie for async allocation requests.
   uintptr_t mCookie = 0xDEADBEEF;
@@ -125,6 +138,9 @@ class PlatformSharedDataRegionManagerBase {
 
   //! Whether to use a new region each time. Visible for testing.
   bool mUseNewRegionEachTime = false;
+
+  //! Map of allocated buffers by region ID.
+  std::unordered_map<int32_t, void *> mAllocatedBuffers;
 };
 
 }  // namespace chre
