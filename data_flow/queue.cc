@@ -1269,13 +1269,14 @@ pw::Status ProducerBase::updateConsumerPolicy(const RemoteEndpointId &id,
   return pw::Status::NotFound();
 }
 
-pw::Status ProducerBase::pruneConsumers(
+pw::Result<size_t> ProducerBase::pruneConsumers(
     const pw::Function<bool(const RemoteEndpointId &id)> &match) {
   if (mState == State::kMovedFrom) {
     PW_LOG_ERROR("ProducerBase::pruneConsumers: Moved-from instance");
     return pw::Status::FailedPrecondition();
   }
 
+  size_t prunedCount = 0;
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     if (match(node->id)) {
@@ -1284,11 +1285,12 @@ pw::Status ProducerBase::pruneConsumers(
                       ::chre::AtomicUint32Ref(node->desc->sourceFlags).load(),
                       ProducerFlags::kDisconnected);
       eraseConsumerNode(node);
+      prunedCount++;
     } else {
       ++node;
     }
   }
-  return pw::OkStatus();
+  return prunedCount;
 }
 
 size_t ProducerBase::getNumConsumers() {

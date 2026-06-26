@@ -811,7 +811,6 @@ void DataFlowManager::handleAllocatedRegionInvalidated(int32_t regionId) {
         CHRE_ASSERT(sinkRegion != nullptr);
         if (sinkRegion->regionId == regionId) {
           destroySink(&dataFlow, sinkId);
-          dataFlow.sinkIdsWithMetadataRegions.erase(i);
           break;  // Only one matching sink in the list
         } else {
           ++i;
@@ -1013,15 +1012,6 @@ void DataFlowManager::onDataFlowSinkUnregistered(
   }
 
   destroySink(nanoappDataFlow, unregistration.endpoint);
-
-  DynamicVector<Endpoint> &sinkIdsWithMetadataRegions =
-      nanoappDataFlow->sinkIdsWithMetadataRegions;
-  for (size_t i = 0; i < sinkIdsWithMetadataRegions.size(); ++i) {
-    if (sinkIdsWithMetadataRegions[i] == unregistration.endpoint) {
-      sinkIdsWithMetadataRegions.erase(i);
-      break;
-    }
-  }
 }
 
 void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
@@ -1755,10 +1745,10 @@ void DataFlowManager::removeSink(NanoappDataFlowSink &sink, uint64_t appId) {
 void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
                                   Endpoint endpoint) {
   std::visit(
-      [&endpoint](auto &&producer) {
+      [&endpoint, nanoappDataFlow](auto &&producer) {
         if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
                                       std::monostate>) {
-          producer.getConsumerManager().pruneConsumers(
+          auto result = producer.getConsumerManager().pruneConsumers(
               [&endpoint](const android::contexthub::data_flow::RemoteEndpointId
                               &matchId) {
                 return matchId.aidlId.hubId ==
@@ -1766,11 +1756,25 @@ void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
                        matchId.aidlId.endpointId ==
                            static_cast<int64_t>(endpoint.endpointId);
               });
+          if (!result.ok()) {
+            LOGE("Failed to prune endpoint (%" PRIx64 ", %" PRIx64
+                 ") from data flow %" PRIx32 ": %s",
+                 endpoint.messageHubId, endpoint.endpointId,
+                 nanoappDataFlow->properties.dataFlowId, result.status().str());
+          }
         }
       },
       nanoappDataFlow->producer);
 
-  decrementSinkMetadataRegionRefCount(endpoint);
+  DynamicVector<Endpoint> &sinkIdsWithMetadataRegions =
+      nanoappDataFlow->sinkIdsWithMetadataRegions;
+  for (size_t i = 0; i < sinkIdsWithMetadataRegions.size(); ++i) {
+    if (sinkIdsWithMetadataRegions[i] == endpoint) {
+      sinkIdsWithMetadataRegions.erase(i);
+      decrementSinkMetadataRegionRefCount(endpoint);
+      break;
+    }
+  }
 
   UniquePtr<chreDataFlowSinkInfo> event = MakeUnique<chreDataFlowSinkInfo>();
   if (event == nullptr) {
@@ -1792,7 +1796,7 @@ void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
 void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
   DynamicVector<Endpoint> sinkEndpoints;
   std::visit(
-      [&sinkEndpoints](auto &&producer) -> void {
+      [&sinkEndpoints, dataFlow](auto &&producer) -> void {
         if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
                                       std::monostate>) {
           producer.stop();
@@ -1803,7 +1807,7 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
             // contract.
             FATAL_ERROR_OOM();
           }
-          producer.getConsumerManager().pruneConsumers(
+          auto result = producer.getConsumerManager().pruneConsumers(
               [&sinkEndpoints](const RemoteEndpointId &endpointId) -> bool {
                 sinkEndpoints.emplace_back(endpointId.aidlId.hubId,
                                            endpointId.aidlId.endpointId);
@@ -1813,6 +1817,10 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
                 // destroyed.
                 return false;
               });
+          if (!result.ok()) {
+            LOGE("Failed to prune endpoints from data flow %" PRIx32 ": %s",
+                 dataFlow->properties.dataFlowId, result.status().str());
+          }
         }
       },
       dataFlow->producer);

@@ -788,9 +788,9 @@ class ProducerBase {
    *
    * @param match A predicate that returns true iff the consumer should be
    * removed.
-   * @return pw::OkStatus() on success.
+   * @return On success, the number of pruned consumers.
    */
-  pw::Status pruneConsumers(
+  pw::Result<size_t> pruneConsumers(
       const pw::Function<bool(const RemoteEndpointId &id)> &match);
 
   /**
