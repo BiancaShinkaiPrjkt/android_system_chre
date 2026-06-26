@@ -261,14 +261,23 @@ bool EventLoop::startNanoapp(UniquePtr<Nanoapp> &&nanoapp) {
       LOG_OOM();
     } else {
       mCurrentApp = newNanoapp;
-      success = newNanoapp->start();
+      bool nanoappStarted = newNanoapp->start();
+      success = nanoappStarted;
       mCurrentApp = nullptr;
+      if (success &&
+          findNanoappInstanceIdByAppId(newNanoapp->getAppId(),
+                                       &existingInstanceId) &&
+          existingInstanceId != newNanoapp->getInstanceId()) {
+        LOGE("App with ID 0x%016" PRIx64
+             " already exists as instance ID 0x%" PRIx16,
+             newNanoapp->getAppId(), existingInstanceId);
+        success = false;
+      }
       if (!success) {
         LOGE("Nanoapp 0x%" PRIx16 " failed to start",
              newNanoapp->getInstanceId());
         unloadNanoapp(newNanoapp->getInstanceId(),
-                      /*allowSystemNanoappUnload=*/true,
-                      /*nanoappStarted=*/false);
+                      /*allowSystemNanoappUnload=*/true, nanoappStarted);
       } else {
         notifyAppStatusChange(CHRE_EVENT_NANOAPP_STARTED, *newNanoapp);
 
