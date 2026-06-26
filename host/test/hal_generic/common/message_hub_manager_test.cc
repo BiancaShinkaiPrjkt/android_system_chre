@@ -199,6 +199,8 @@ class MessageHubManagerTest : public ::testing::Test {
   void reinit(HostHubDownCb cb) {
     auto deathRecipient = std::make_unique<NiceMock<MockDeathRecipient>>();
     mDeathRecipient = deathRecipient.get();
+    ON_CALL(*deathRecipient, isRemote(_))
+        .WillByDefault(Return(true));
     ON_CALL(*deathRecipient, linkCallback(_, _))
         .WillByDefault(Return(pw::OkStatus()));
     ON_CALL(*deathRecipient, unlinkCallback(_, _))
@@ -250,6 +252,8 @@ class MessageHubManagerTest : public ::testing::Test {
                 (const std::shared_ptr<IEndpointCallback> &,
                  DeathRecipientCookie *),
                 (override));
+    MOCK_METHOD(bool, isRemote,
+                (const std::shared_ptr<IEndpointCallback> &), (override));
   };
 
   std::shared_ptr<MockDataFlowManager> mDataFlowManager;
@@ -284,6 +288,25 @@ TEST_F(MessageHubManagerTest, CreateAndUnregisterHostHub) {
 
   EXPECT_CALL(*mDeathRecipient, unlinkCallback(MatchSp(mHostHubCb), cookie))
       .WillOnce(Return(pw::OkStatus()));
+  mHostHub->unregister();
+  EXPECT_EQ(mHostHub->unregister(), pw::Status::Aborted());
+  EXPECT_THAT(mManager->getHostHub(kHub1Id), IsNull());
+}
+
+TEST_F(MessageHubManagerTest, CreateAndUnregisterLocalHostHub) {
+  mHostHubCb = SharedRefBase::make<MockEndpointCallback>();
+  EXPECT_CALL(*mDeathRecipient, isRemote(MatchSp(mHostHubCb)))
+      .WillOnce(Return(false));
+  EXPECT_CALL(*mDeathRecipient, linkCallback(_, _)).Times(0);
+
+  auto statusOrHub = mManager->createHostHub(mHostHubCb, kHub1Info, 0, 0);
+  ASSERT_TRUE(statusOrHub.ok());
+
+  mHostHub = *statusOrHub;
+  EXPECT_EQ(mHostHub->id(), kHub1Id);
+  EXPECT_EQ(mHostHub, mManager->getHostHub(kHub1Id));
+
+  EXPECT_CALL(*mDeathRecipient, unlinkCallback(_, _)).Times(0);
   mHostHub->unregister();
   EXPECT_EQ(mHostHub->unregister(), pw::Status::Aborted());
   EXPECT_THAT(mManager->getHostHub(kHub1Id), IsNull());
