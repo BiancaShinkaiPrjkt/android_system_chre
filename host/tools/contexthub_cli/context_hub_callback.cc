@@ -25,7 +25,7 @@ namespace {
 
 using internal::ToString;
 
-const std::string kClientName{"ChreAidlHalClient"};
+const std::string kClientName{"ContextHubCli"};
 
 std::string parseTransactionId(int32_t transactionId) {
   switch (transactionId) {
