@@ -730,3 +730,55 @@ TEST(WifiConvert, NanRangingParams) {
       .macAddress = {0x1, 0x2, 0x3, 0x4, 0x5, 0x6}};
   validateNanRangingParams(params);
 }
+
+TEST(WifiConvert, ScanResultEncodeClamp) {
+  chreWifiScanResult chreAp = {.ssidLen = CHRE_WIFI_SSID_MAX_LEN + 1};
+
+  chreWifiScanEvent chreEvent = {
+      .version = CHRE_WIFI_SCAN_EVENT_VERSION,
+      .resultCount = 1,
+      .results = &chreAp,
+  };
+
+  ChppWifiScanEventWithHeader *chppWithHeader = nullptr;
+  size_t outputSize = 0;
+  bool result =
+      chppWifiScanEventFromChre(&chreEvent, &chppWithHeader, &outputSize);
+  ASSERT_TRUE(result);
+  ASSERT_NE(chppWithHeader, nullptr);
+
+  ChppWifiScanEvent *chppEvent = &chppWithHeader->payload;
+  const ChppWifiScanResult *chppAp =
+      (const ChppWifiScanResult *)((const uint8_t *)chppEvent +
+                                   chppEvent->results.offset);
+  EXPECT_EQ(chppAp->ssidLen, CHRE_WIFI_SSID_MAX_LEN);
+  chppFree(chppWithHeader);
+}
+
+TEST(WifiConvert, ScanResultDecodeReject) {
+  chreWifiScanResult chreAp = {.ssidLen = 4};
+
+  chreWifiScanEvent chreEvent = {
+      .version = CHRE_WIFI_SCAN_EVENT_VERSION,
+      .resultCount = 1,
+      .results = &chreAp,
+  };
+
+  ChppWifiScanEventWithHeader *chppWithHeader = nullptr;
+  size_t outputSize = 0;
+  bool result =
+      chppWifiScanEventFromChre(&chreEvent, &chppWithHeader, &outputSize);
+  ASSERT_TRUE(result);
+  ASSERT_NE(chppWithHeader, nullptr);
+
+  ChppWifiScanEvent *chppEvent = &chppWithHeader->payload;
+  ChppWifiScanResult *chppAp =
+      (ChppWifiScanResult *)((uint8_t *)chppEvent + chppEvent->results.offset);
+  chppAp->ssidLen = CHRE_WIFI_SSID_MAX_LEN + 1;  // Set invalid OOB length
+
+  size_t decodeSize = outputSize - sizeof(struct ChppAppHeader);
+  chreWifiScanEvent *decodedEvent =
+      chppWifiScanEventToChre(chppEvent, decodeSize);
+  EXPECT_EQ(decodedEvent, nullptr);
+  chppFree(chppWithHeader);
+}
