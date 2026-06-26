@@ -37,7 +37,7 @@ vendor hubs) uses **session-based messaging** APIs defined under
 
 Session-based messaging provides reliable bidirectional connection sessions,
 structured lifecycle callbacks, and dynamic endpoint discovery by ID or service
-descriptor (supporting custom messaging protocols, AIDL, and Pigweed RPC).
+descriptor (supporting custom messaging protocols and Pigweed RPC).
 
 The recommended flow for Java nanoapp client code using session-based
 messaging is as follows:
