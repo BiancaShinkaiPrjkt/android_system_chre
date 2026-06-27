@@ -48,6 +48,7 @@ include apps/test/chqts/build/general_test/general_test.mk
 
 # Test static nanoapps common
 include apps/test/common/chre_api_test/chre_api_static_test.mk
+include apps/test/common/chre_api_test_sensors/chre_api_test_sensors.mk
 include apps/test/common/chre_audio_concurrency_test/chre_audio_concurrency_test.mk
 include apps/test/common/chre_cross_validator_sensor/chre_cross_validator_sensor.mk
 include apps/test/common/chre_cross_validator_wifi/chre_cross_validator_wifi.mk

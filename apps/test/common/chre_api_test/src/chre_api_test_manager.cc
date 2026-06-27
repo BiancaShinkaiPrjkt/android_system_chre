@@ -180,6 +180,14 @@ pw::Status ChreApiTestService::ChreWwanGetCapabilities(
              : pw::Status::InvalidArgument();
 }
 
+pw::Status ChreApiTestService::ChreSensorGetCapabilities(
+    const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  return validateInputAndCallChreSensorGetCapabilities(request, response)
+             ? pw::OkStatus()
+             : pw::Status::InvalidArgument();
+}
+
 pw::Status ChreApiTestService::ChreSensorFindDefault(
     const chre_rpc_ChreSensorFindDefaultInput &request,
     chre_rpc_ChreSensorFindDefaultOutput &response) {

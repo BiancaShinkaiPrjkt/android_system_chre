@@ -186,16 +186,8 @@ static void chppProcessDiscoverAllResponse(
             " services",
             matchedClients, appState->registeredClientCount, serviceCount);
 
-  // Notify any clients waiting on discovery completion
-  chppMutexLock(&appState->discoveryMutex);
-  appState->isDiscoveryComplete = true;
-  appState->matchedClientCount = matchedClients;
-  appState->discoveredServiceCount = discoveredServiceCount;
-  chppConditionVariableSignal(&appState->discoveryCv);
-  chppMutexUnlock(&appState->discoveryMutex);
-
   // Notify clients of match
-  for (uint8_t i = 0; i < appState->discoveredServiceCount; i++) {
+  for (uint8_t i = 0; i < discoveredServiceCount; i++) {
     uint8_t clientIndex = appState->clientIndexOfServiceIndex[i];
     if (clientIndex != CHPP_CLIENT_INDEX_NONE) {
       // Discovered service has a matched client
@@ -212,6 +204,14 @@ static void chppProcessDiscoverAllResponse(
       }
     }
   }
+
+  // Notify any clients waiting on discovery completion
+  chppMutexLock(&appState->discoveryMutex);
+  appState->isDiscoveryComplete = true;
+  appState->matchedClientCount = matchedClients;
+  appState->discoveredServiceCount = discoveredServiceCount;
+  chppConditionVariableSignal(&appState->discoveryCv);
+  chppMutexUnlock(&appState->discoveryMutex);
 }
 
 /**

@@ -1,6 +1,7 @@
 #
 # CHRE API Test Sensors Nanoapp Makefile
 #
+
 # Environment Checks ###########################################################
 ifeq ($(CHRE_PREFIX),)
   ifneq ($(ANDROID_BUILD_TOP),)
@@ -12,6 +13,10 @@ ifeq ($(CHRE_PREFIX),)
   endif
 endif
 
+# Makefile Includes ############################################################
+
+include chre_api_test_sensors.mk
+
 # Nanoapp Configuration ########################################################
 
 NANOAPP_NAME = chre_api_test_sensors
@@ -19,16 +24,10 @@ NANOAPP_ID = 0x476f6f6754000017
 NANOAPP_NAME_STRING = \"CHRE\ API\ Test\ Sensors\"
 NANOAPP_VERSION = 0x00000001
 
-NANOAPP_PATH = $(CHRE_PREFIX)/apps/test/common/chre_api_test_sensors
-
-# Source Code ##################################################################
-
-COMMON_SRCS += $(NANOAPP_PATH)/src/chre_api_test_sensors.cc
-
 # Compiler Flags ###############################################################
 
 # Defines
-COMMON_CFLAGS += -DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_INFO
+COMMON_CFLAGS += -DLOG_TAG=\"[ChreApiTestSensors]\"
 
 # Makefile Includes ############################################################
 

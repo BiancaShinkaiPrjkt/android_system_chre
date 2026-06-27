@@ -85,6 +85,12 @@ class ChreApiTestService final
                                      chre_rpc_Capabilities &response);
 
   /**
+   * Returns the Sensor capabilities.
+   */
+  pw::Status ChreSensorGetCapabilities(const google_protobuf_Empty &request,
+                                       chre_rpc_Capabilities &response);
+
+  /**
    * Finds the default sensor and returns the handle in the output.
    */
   pw::Status ChreSensorFindDefault(
@@ -332,6 +338,9 @@ class ChreApiTestService final
       chre_rpc_Status &response);
 
   bool validateInputAndCallChreWwanGetCapabilities(
+      const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
+
+  bool validateInputAndCallChreSensorGetCapabilities(
       const google_protobuf_Empty &request, chre_rpc_Capabilities &response);
 
   bool validateInputAndCallChreBleStartScanAsync(
