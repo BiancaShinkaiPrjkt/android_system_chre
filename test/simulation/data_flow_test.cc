@@ -1694,5 +1694,38 @@ TEST_F(DataFlowTest, SinkMetadataRegionInvalidated) {
 // TODO(b/457453613): Test invalid message data when creating a sink.
 // TODO(b/457453613): Test nanoapp -> nanoapp data flows.
 
+class StoppingNanoappDataFlowTestApp : public TestNanoapp {
+ public:
+  inline static std::atomic<uint32_t> sFreeCallbackCount{0};
+
+  explicit StoppingNanoappDataFlowTestApp(TestNanoappInfo info = {})
+      : TestNanoapp(info) {}
+
+  void end() override {
+    sFreeCallbackCount = 0;
+    uint32_t dataFlowId = 0;
+    uint32_t createResult = chreDataFlowCreateAsync(
+        0, 1000, 1000, 0, 4, 4, 1, 10, "test", &dataFlowId);
+    EXPECT_EQ(createResult, CHRE_STATUS_FAILED_PRECONDITION);
+
+    uint32_t reserveResult = chreDataFlowSourceReserve(1, 4, nullptr, nullptr);
+    EXPECT_EQ(reserveResult, CHRE_STATUS_FAILED_PRECONDITION);
+
+    static uint8_t buffer[10];
+    uint32_t addSinkResult = chreDataFlowSourceAddSinkOverSessionAsync(
+        1, 1, 1, nullptr, buffer, sizeof(buffer), 1, 0, 0,
+        [](void *, size_t) { sFreeCallbackCount++; });
+    EXPECT_EQ(addSinkResult, CHRE_STATUS_FAILED_PRECONDITION);
+    EXPECT_EQ(sFreeCallbackCount.load(), 1);
+  }
+};
+
+TEST_F(DataFlowTest, StoppingNanoappRejectsDataFlowOperations) {
+  uint64_t appId = loadNanoapp(MakeUnique<StoppingNanoappDataFlowTestApp>(
+      TestNanoappInfo{.name = "STOPPING_DF_TEST", .id = 0x99aa}));
+  unloadNanoapp(appId);
+  EXPECT_EQ(StoppingNanoappDataFlowTestApp::sFreeCallbackCount.load(), 1);
+}
+
 }  // namespace
 }  // namespace chre
