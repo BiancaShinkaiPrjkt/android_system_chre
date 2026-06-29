@@ -12,11 +12,11 @@ COMMON_CFLAGS += -DCHRE_ASSERTIONS_ENABLED
 
 # Source Code ##################################################################
 
-STATIC_TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/src/endpoint_echo_test_manager.cc
-STATIC_TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/src/endpoint_echo_test.cc
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_manager.cc
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_sink.cc
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_source.cc
+TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/src/endpoint_echo_test_manager.cc
+TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/src/endpoint_echo_test.cc
+TEST_NANOAPP_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_manager.cc
+TEST_NANOAPP_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_sink.cc
+TEST_NANOAPP_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_source.cc
 
 # Protobuf Sources #############################################################
 

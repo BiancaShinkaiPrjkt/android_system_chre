@@ -10,10 +10,10 @@ CHRE_PREFIX_EXTERNAL = $(ANDROID_BUILD_TOP)/external
 
 # Source Code ##################################################################
 
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH)/src/chre_api_test_manager.cc
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH)/src/chre_api_test_service.cc
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH)/src/chre_api_test.cc
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH2)/src/chre_api_test2.cc
+TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH)/src/chre_api_test_manager.cc
+TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH)/src/chre_api_test_service.cc
+TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH)/src/chre_api_test.cc
+TEST_NANOAPP_SRCS += $(CHRE_API_TEST_PATH2)/src/chre_api_test2.cc
 
 
 # Protobuf Sources #############################################################

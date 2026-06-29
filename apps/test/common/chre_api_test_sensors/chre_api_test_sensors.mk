@@ -26,7 +26,7 @@ PW_RPC_SRCS += $(ANDROID_BUILD_TOP)/external/protobuf/src/google/protobuf/empty.
 PW_RPC_SRCS += $(NANOAPP_PATH)/rpc/chre_api_test_sensors.proto
 
 ifeq ($(CHRE_LOAD_STATIC_TEST_NANOAPPS), true)
-STATIC_TEST_NANOAPP_SRCS += $(CHRE_API_TEST_SENSORS_SRCS)
+TEST_NANOAPP_SRCS += $(CHRE_API_TEST_SENSORS_SRCS)
 else
 COMMON_SRCS += $(CHRE_API_TEST_SENSORS_SRCS)
 
