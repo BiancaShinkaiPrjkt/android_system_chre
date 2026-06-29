@@ -619,8 +619,10 @@ void ChreMessageHubManager::handleMessageFreeCallback(uint16_t /* type */,
                                                       void * /* extraData */) {
   EventLoop *eventLoop = getCurrentEventLoop();
   CHRE_ASSERT(eventLoop != nullptr);
-  auto *mutex = getMultiThreadingApiMutex();
-  mutex->unlock();
+  // Temporarily unlock the mutex to avoid deadlocks while invoking nanoapp's
+  // free function.
+  GlobalApiUnlockGuard lock;
+  // getAndRemoveFreeCallbackRecord is protected by its own lock.
   std::optional<CallbackAllocator<MessageFreeCallbackData>::CallbackRecord>
       record = EventLoopManagerSingleton::get()
                    ->getChreMessageHubManager()
@@ -637,7 +639,6 @@ void ChreMessageHubManager::handleMessageFreeCallback(uint16_t /* type */,
   eventLoop->invokeMessageFreeFunction(record->metadata.nanoappId,
                                        record->metadata.freeCallback,
                                        record->message, record->messageSize);
-  mutex->lock();
 }
 
 void ChreMessageHubManager::onSessionStateChanged(
