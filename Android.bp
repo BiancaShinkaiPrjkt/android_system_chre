@@ -1463,20 +1463,6 @@ java_library_static {
 }
 
 java_library_static {
-    name: "chre_api_test_sensors_proto_java_lite",
-    host_supported: true,
-    proto: {
-        type: "lite",
-        include_dirs: ["external/protobuf/src"],
-    },
-    srcs: [
-        ":libprotobuf-internal-protos",
-        "apps/test/common/chre_api_test_sensors/rpc/chre_api_test_sensors.proto",
-    ],
-    sdk_version: "current",
-}
-
-java_library_static {
     name: "endpoint_echo_test_proto_java_lite",
     host_supported: true,
     proto: {
