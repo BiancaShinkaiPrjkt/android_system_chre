@@ -538,6 +538,18 @@ DRAM_REGION_FUNCTION void HostLinkBase::chreIpiHandler(unsigned int /*id*/,
     return;
   }
 
+  uint32_t maxMsgSize = MIN(kChreIpiRecvBufferSize, gChreSubregionRecvSize);
+  if (msg.size == 0 || msg.size > maxMsgSize) {
+    LOGE(
+        "Message size %u is invalid (kChreIpiRecvBufferSize: %u, "
+        "gChreSubregionRecvSize: %zu), skip message",
+        msg.size, static_cast<uint32_t>(kChreIpiRecvBufferSize),
+        gChreSubregionRecvSize);
+    gChreIpiAckToHost[0] = IPI_NO_MEMORY;
+    gChreIpiAckToHost[1] = 0;
+    return;
+  }
+
   // Mapping the physical address of share memory for SCP
   uint32_t srcAddr =
       ap_to_scp(reinterpret_cast<uint32_t>(gChreSubregionRecvAddr));
