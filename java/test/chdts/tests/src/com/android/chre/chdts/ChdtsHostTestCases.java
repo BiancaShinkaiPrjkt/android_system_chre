@@ -583,6 +583,16 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
         }
     }
 
+    // TODO(b/526651672): Add support to test other sensor types (gyroscope, geomagnetic, pressure,
+    // light, proximity, etc.)
+    @Test
+    public void testContextHubSensorConfigureAsyncTest() throws Exception {
+        if (meetsMinApiLevelRequirements(CINNAMON_BUN)
+                && hasSensor(SENSOR_FEATURE_NAME_ACCELEROMETER)) {
+            runTest("GtsContextHubSensorConfigureAsyncTest");
+        }
+    }
+
     @Test
     public void testContextHubStress() throws Exception {
         if (mStressTestDurationSeconds != null) {
