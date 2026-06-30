@@ -250,8 +250,13 @@ bool PlatformNanoappBase::reserveBuffer(uint64_t appId, uint32_t appVersion,
 
   DramAccessGuard dramAccessGuard;
 
-  size_t requiredSize = roundUpToNanoappLoadAlignment(
-      CHRE_NANOAPP_LOAD_ALIGNMENT - 1 + appBinaryLen);
+  size_t padding = CHRE_NANOAPP_LOAD_ALIGNMENT - 1;
+  if (appBinaryLen > SIZE_MAX - padding) {
+    LOGE("Nanoapp size %zu causes integer overflow", appBinaryLen);
+    return false;
+  }
+
+  size_t requiredSize = roundUpToNanoappLoadAlignment(padding + appBinaryLen);
   mAppBinaryAllocatedMemory = memoryAllocDram(requiredSize);
   if (mAppBinaryAllocatedMemory == nullptr) {
     LOG_OOM();
