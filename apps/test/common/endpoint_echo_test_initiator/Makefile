@@ -28,6 +28,10 @@ NANOAPP_VERSION = 0x00000001
 
 # Defines
 COMMON_CFLAGS += -DLOG_TAG=\"[EndpointEchoTestInitiator]\"
+COMMON_CFLAGS += -DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_DEBUG
+COMMON_CFLAGS += -DCHRE_ASSERTIONS_ENABLED
+
+COMMON_SRCS += $(TEST_NANOAPP_SRCS)
 
 # Makefile Includes ############################################################
 

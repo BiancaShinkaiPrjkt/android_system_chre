@@ -58,6 +58,7 @@ UniquePtr<Nanoapp> initializeStaticNanoappChreCrossValidatorWwan();
 UniquePtr<Nanoapp> initializeStaticNanoappChreReliableMessageTest();
 UniquePtr<Nanoapp> initializeStaticNanoappChreSettingsTest();
 UniquePtr<Nanoapp> initializeStaticNanoappEndpointEchoTest();
+UniquePtr<Nanoapp> initializeStaticNanoappEndpointEchoTestInitiator();
 UniquePtr<Nanoapp> initializeStaticNanoappPermissionTest();
 UniquePtr<Nanoapp> initializeStaticNanoappPingTest();
 UniquePtr<Nanoapp> initializeStaticNanoappRpcServiceTest();

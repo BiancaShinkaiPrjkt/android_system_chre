@@ -24,16 +24,14 @@ NANOAPP_ID = 0x476f6f6754000012
 NANOAPP_NAME_STRING = \"Endpoint\ Echo\ Test\"
 NANOAPP_VERSION = 0x00000001
 
-# Source Code ##################################################################
-
-COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_manager.cc
-COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_sink.cc
-COMMON_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_source.cc
-
 # Compiler Flags ###############################################################
 
 # Defines
 COMMON_CFLAGS += -DLOG_TAG=\"[EndpointEchoTest]\"
+COMMON_CFLAGS += -DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_DEBUG
+COMMON_CFLAGS += -DCHRE_ASSERTIONS_ENABLED
+
+COMMON_SRCS += $(TEST_NANOAPP_SRCS)
 
 # Makefile Includes ############################################################
 

@@ -4,27 +4,26 @@
 
 # Nanoapp Configuration ########################################################
 
-NANOAPP_PATH = $(CHRE_PREFIX)/apps/test/common/endpoint_echo_test
+ENDPOINT_ECHO_TEST_PATH = $(CHRE_PREFIX)/apps/test/common/endpoint_echo_test
 
 # Source Code ##################################################################
 
-COMMON_SRCS += $(NANOAPP_PATH)/src/endpoint_echo_test_manager.cc
-COMMON_SRCS += $(NANOAPP_PATH)/src/endpoint_echo_test.cc
+ENDPOINT_ECHO_TEST_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/src/endpoint_echo_test_manager.cc
+ENDPOINT_ECHO_TEST_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/src/endpoint_echo_test.cc
 
-# Utilities ####################################################################
+# Utilities
+ENDPOINT_ECHO_TEST_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_manager.cc
+ENDPOINT_ECHO_TEST_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_sink.cc
+ENDPOINT_ECHO_TEST_SRCS += $(CHRE_PREFIX)/util/nanoapp/data_flow_source.cc
 
 # Compiler Flags ###############################################################
 
-# Defines
-COMMON_CFLAGS += -DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_DEBUG
-COMMON_CFLAGS += -DCHRE_ASSERTIONS_ENABLED
-
 # Includes
-COMMON_CFLAGS += -I$(NANOAPP_PATH)/inc
-
-# Permission declarations ######################################################
+COMMON_CFLAGS += -I$(ENDPOINT_ECHO_TEST_PATH)/inc
 
 # PW RPC protos ################################################################
 
-PW_RPC_SRCS = $(NANOAPP_PATH)/rpc/endpoint_echo_test.proto
+PW_RPC_SRCS += $(ENDPOINT_ECHO_TEST_PATH)/rpc/endpoint_echo_test.proto
 PW_RPC_SRCS += $(ANDROID_BUILD_TOP)/external/protobuf/src/google/protobuf/empty.proto
+
+TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_SRCS)
