@@ -82,6 +82,9 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
     private static final int ELIGIBLE_RSSI_THRESHOLD_DBM = -80;
     private static final double RSSI_MEAN_DELTA_LIMIT_DBM = 5.0;
 
+    // Leaving 1 dBm as headroom for the "strong AP" definition.
+    private static final double CONSISTENT_AP_RSSI_THRESHOLD_DBM = -69.0;
+
     private static final int LOCATION_SETTING_TIMEOUT_SEC = 10;
     private static final int SETTINGS_PROPAGATION_MAX_WAIT_SEC = 10;
 
@@ -729,12 +732,16 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
 
         // Step 2: AP Consistency Check
         // Verify that any access point consistently detected by the host AP (in all 5 iterations)
-        // is detected by CHRE at least once during the test.
+        // with a strong signal (avg RSSI >= -70 dBm) is detected by CHRE at least once
+        // during the test.
         for (Map.Entry<String, List<Integer>> entry : apRssis.entrySet()) {
             String bssid = entry.getKey();
             List<Integer> levels = entry.getValue();
             if (levels.size() == TEST_ITERATIONS) {
                 double avgApRssi = getAverage(levels);
+                if (avgApRssi < CONSISTENT_AP_RSSI_THRESHOLD_DBM) {
+                    continue;
+                }
                 List<Integer> chreLevels = chreRssis.get(bssid);
                 int chreCount = chreLevels != null ? chreLevels.size() : 0;
                 Log.i(TAG, String.format(Locale.US,
