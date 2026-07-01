@@ -14,7 +14,12 @@ Configures realistic Nearby BLE scan filters and starts background scanning. Acc
 *   **Nearby Presence Filter**: Configures a Nearby Presence V0 filter (intent set to `1` / Presence).
 *   **Hardware Offload**: Once received, the nanoapp automatically configures the Bluetooth controller with hardware filters for the Fast Pair Service UUID (`0xFE2C`) and Presence Service UUID (`0xFCF1`). This allows the main Application Processor (AP) to sleep while the controller filters advertisements in hardware.
 
-### 2. `stop_scan`
+### 2. `monitor_results [duration_s] [expand]`
+Synchronously listens on the Context Hub IPC channel for matching BLE advertisement reports (`MESSAGE_FILTER_RESULTS` / message type `3`) transmitted by the Nearby nanoapp and formats them to console output.
+*   **Duration (`duration_s`)**: Optional integer specifying listen duration in seconds. Defaults to `0` (indefinite monitoring until `Ctrl+C`).
+*   **Payload Expansion (`expand`)**: Optional keyword `'expand'` prints entire un-truncated hexadecimal payloads for service data and data elements (default truncates payloads longer than 16 bytes).
+
+### 3. `stop_scan`
 Clears all active scan filters in the nanoapp.
 *   **Behavior**: Sends an empty filter list (`filter_count = 0`). The nanoapp interprets this as the host no longer being interested in BLE events and disables the hardware BLE scan to save power.
 
@@ -23,7 +28,7 @@ Clears all active scan filters in the nanoapp.
 ## Build & Deploy Instructions
 
 ### 1. Set Up the Build Environment
-Before building, initialize the Android build environment and select your target product (e.g., `blazer-trunk_staging-userdebug` for Pixel 10 Pro):
+Before building, initialize the Android build environment and select your target product:
 ```bash
 source build/envsetup.sh
 lunch <target_product>
@@ -67,6 +72,10 @@ Plugin [1] /vendor/lib64/contexthub_cli_plugins/libnearby_plugin.so
     start_scan [latency_ms]
       Configure realistic Nearby BLE filters and start scanning.
       Optional latency_ms sets batching delay (default: 10000).
+    monitor_results [duration_s] [expand]
+      Listen for and print live BLE scan results from nanoapp.
+      Optional duration_s sets listen time in seconds (default: 0 = indefinite).
+      Optional keyword 'expand' outputs un-truncated payloads (default: truncated at 16B).
     stop_scan
       Clear filters and stop scanning.
 ```
@@ -105,7 +114,32 @@ CHRE    : HCI Command Complete for OpCode 2041 status=0 nextState=7 (Set Scan Pa
 CHRE    : HCI Command Complete for OpCode 2042 status=0 nextState=8 (LE Scan Enabled -> ACTIVE)
 ```
 
-### 3. Stop Scanning
+### 3. Monitor Scan Results
+Run `monitor_results` to listen for and format incoming matching BLE advertisements reported by the Nearby nanoapp (`MESSAGE_FILTER_RESULTS` / message type `3`):
+```bash
+# Listen indefinitely with default 16-byte payload truncation
+adb shell /vendor/bin/contexthub_cli runPlugin 1 monitor_results
+
+# Listen for 30 seconds with default 16-byte truncation
+adb shell /vendor/bin/contexthub_cli runPlugin 1 monitor_results 30
+
+# Listen for 30 seconds with full un-truncated hexadecimal payloads
+adb shell /vendor/bin/contexthub_cli runPlugin 1 monitor_results 30 expand
+```
+**Expected Terminal Output:**
+```
+Monitoring Nearby BLE scan results for 30 seconds... [Truncated at 16B]
+Received bulk report (2 results):
+  Filter ID: 0 | Type: FastPair | RSSI: -65 dBm | TxPower: -12 dBm
+    MAC: 11:22:33:44:55:66
+    Service Data (6 bytes): [FE 2C 00 01 02 03]
+  Filter ID: 1 | Type: Presence | RSSI: -72 dBm
+    MAC: AA:BB:CC:DD:EE:FF
+    Service Data (32 bytes): [FC F1 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E ... (+ 16 more bytes)]
+Finished monitoring.
+```
+
+### 4. Stop Scanning
 Run the `stop_scan` command:
 ```bash
 adb shell /vendor/bin/contexthub_cli runPlugin 1 stop_scan

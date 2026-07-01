@@ -16,14 +16,18 @@
 
 #include "ble_filter.pb.h"
 #include "filter.pb.h"
+#include "pb_decode.h"
 #include "pb_encode.h"
 #include "plugin_interface.h"
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <string>
 #include <vector>
 
 namespace android::chre::contexthub_cli::nearby {
@@ -66,6 +70,12 @@ class NearbyPlugin : public IEndpointPlugin {
         << "    Optional latency_ms sets batching delay in milliseconds "
            "(default: "
         << kDefaultLatencyMs << " ms).\n"
+        << "  monitor_results [duration_s] [expand]\n"
+        << "    Listen for and print live BLE scan results from nanoapp.\n"
+        << "    Optional duration_s sets listen time in seconds "
+           "(default: 0 = indefinite).\n"
+        << "    Optional keyword 'expand' outputs un-truncated payloads "
+           "(default: truncated at 16B).\n"
         << "  stop_scan\n"
         << "    Clear filters and stop scanning.\n";
   }
@@ -95,6 +105,44 @@ class NearbyPlugin : public IEndpointPlugin {
         }
       }
       return executeStartScan(context, latencyMs);
+    } else if (std::strcmp(command.name, "monitor_results") == 0) {
+      if (command.argumentCount > 2) {
+        std::cerr << "Too many arguments for monitor_results. Usage: "
+                     "monitor_results [duration_s] [expand]"
+                  << std::endl;
+        return false;
+      }
+      uint32_t durationSec = 0;  // Default 0 = indefinite
+      bool expand = false;
+      bool durationSet = false;
+      for (int i = 0; i < command.argumentCount; i++) {
+        const char *arg = command.arguments[i];
+        if (std::strcmp(arg, "expand") == 0) {
+          if (expand) {
+            std::cerr << "Duplicate keyword 'expand' provided." << std::endl;
+            return false;
+          }
+          expand = true;
+        } else {
+          if (durationSet) {
+            std::cerr << "Multiple duration arguments provided. Only one "
+                         "duration_s is allowed."
+                      << std::endl;
+            return false;
+          }
+          const char *parseStart = (arg[0] == '+') ? arg + 1 : arg;
+          auto [ptr, ec] =
+              std::from_chars(parseStart, arg + std::strlen(arg), durationSec);
+          if (ec != std::errc() || *ptr != '\0') {
+            std::cerr << "Invalid argument for monitor_results: " << arg
+                      << ". Expected integer duration_s or keyword 'expand'."
+                      << std::endl;
+            return false;
+          }
+          durationSet = true;
+        }
+      }
+      return executeMonitorResults(context, durationSec, expand);
     } else if (std::strcmp(command.name, "stop_scan") == 0) {
       if (command.argumentCount > 0) {
         std::cerr << "stop_scan does not accept any arguments." << std::endl;
@@ -292,6 +340,160 @@ class NearbyPlugin : public IEndpointPlugin {
       return true;
     }
     return false;
+  }
+
+  static void formatHexBuffer(std::ostream &os, const uint8_t *data, size_t len,
+                              bool expand, const char *separator = " ",
+                              bool brackets = true) {
+    if (brackets) os << "[";
+    size_t limit = (expand || len <= 16) ? len : 16;
+    auto oldFlags = os.flags();
+    auto oldFill = os.fill();
+    os << std::hex << std::uppercase << std::setfill('0');
+    for (size_t i = 0; i < limit; i++) {
+      if (i > 0) os << separator;
+      os << std::setw(2) << static_cast<int>(data[i]);
+    }
+    os.flags(oldFlags);
+    os.fill(oldFill);
+    if (!expand && len > 16) {
+      os << " ... (+ " << (len - 16) << " more bytes)";
+    }
+    if (brackets) os << "]";
+  }
+
+  static void printSingleResult(std::ostream &os,
+                                const nearby_BleFilterResult &res,
+                                bool expand) {
+    os << "  Filter ID: " << res.id;
+    if (res.has_result_type) {
+      const char *typeStr = "Unknown";
+      if (res.result_type ==
+          nearby_BleFilterResult_ResultType_RESULT_PRESENCE) {
+        typeStr = "Presence";
+      } else if (res.result_type ==
+                 nearby_BleFilterResult_ResultType_RESULT_FAST_PAIR) {
+        typeStr = "FastPair";
+      }
+      os << " | Type: " << typeStr;
+    }
+    if (res.has_rssi) os << " | RSSI: " << res.rssi << " dBm";
+    if (res.has_tx_power) os << " | TxPower: " << res.tx_power << " dBm";
+    os << "\n";
+
+    if (res.has_bluetooth_address) {
+      os << "    MAC: ";
+      formatHexBuffer(os, res.bluetooth_address, sizeof(res.bluetooth_address),
+                      /*expand=*/true, /*separator=*/":", /*brackets=*/false);
+      os << "\n";
+    }
+
+    if (res.has_ble_service_data) {
+      const uint8_t *dataPtr = res.ble_service_data;
+      size_t validLen = sizeof(res.ble_service_data);
+      if (res.has_result_type &&
+          res.result_type ==
+              nearby_BleFilterResult_ResultType_RESULT_FAST_PAIR &&
+          res.ble_service_data[0] > 0 &&
+          res.ble_service_data[0] < sizeof(res.ble_service_data)) {
+        validLen = res.ble_service_data[0];
+        dataPtr = res.ble_service_data + 1;
+      }
+      os << "    Service Data (" << validLen << " bytes): ";
+      formatHexBuffer(os, dataPtr, validLen, expand);
+      os << "\n";
+    }
+
+    for (pb_size_t i = 0; i < res.data_element_count; i++) {
+      const auto &de = res.data_element[i];
+      os << "    Data Element [key=" << de.key << "] (" << de.value_length
+         << " bytes): ";
+      formatHexBuffer(os, de.value, de.value_length, expand);
+      os << "\n";
+    }
+  }
+
+  struct DecodeCallbackArg {
+    bool expand;
+    std::vector<nearby_BleFilterResult> results;
+  };
+
+  static bool filterResultDecodeCallback(pb_istream_t *stream,
+                                         const pb_field_t * /*field*/,
+                                         void **arg) {
+    auto *cbArg = static_cast<DecodeCallbackArg *>(*arg);
+    nearby_BleFilterResult res = nearby_BleFilterResult_init_zero;
+    if (!pb_decode(stream, nearby_BleFilterResult_fields, &res)) {
+      return false;
+    }
+    cbArg->results.push_back(res);
+    return true;
+  }
+
+  static void decodeAndPrintResults(const uint8_t *buffer, size_t size,
+                                    bool expand) {
+    DecodeCallbackArg cbArg = {.expand = expand, .results = {}};
+    nearby_BleFilterResults bulk = nearby_BleFilterResults_init_zero;
+    bulk.result.funcs.decode = filterResultDecodeCallback;
+    bulk.result.arg = &cbArg;
+
+    pb_istream_t stream = pb_istream_from_buffer(buffer, size);
+    if (pb_decode(&stream, nearby_BleFilterResults_fields, &bulk) &&
+        !cbArg.results.empty()) {
+      std::cout << "Received bulk report (" << cbArg.results.size()
+                << " results):\n";
+      for (const auto &res : cbArg.results) {
+        printSingleResult(std::cout, res, expand);
+      }
+      return;
+    }
+
+    nearby_BleFilterResult single = nearby_BleFilterResult_init_zero;
+    stream = pb_istream_from_buffer(buffer, size);
+    if (pb_decode(&stream, nearby_BleFilterResult_fields, &single)) {
+      std::cout << "Received single result:\n";
+      printSingleResult(std::cout, single, expand);
+      return;
+    }
+
+    std::cerr << "Failed to decode MESSAGE_FILTER_RESULTS payload (" << size
+              << " bytes)." << std::endl;
+  }
+
+  bool executeMonitorResults(IPluginContext *context, uint32_t durationSec,
+                             bool expand) {
+    bool indefinite = (durationSec == 0);
+    std::cout << "Monitoring Nearby BLE scan results "
+              << (indefinite
+                      ? "indefinitely (press Ctrl+C to stop)..."
+                      : ("for " + std::to_string(durationSec) + " seconds..."))
+              << (expand ? " [Full payload expansion]" : " [Truncated at 16B]")
+              << std::endl;
+
+    auto startTime = std::chrono::steady_clock::now();
+    int64_t totalDurationMs = static_cast<int64_t>(durationSec) * 1000;
+
+    while (true) {
+      int64_t remainingMs = 1000;
+      if (!indefinite) {
+        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - startTime)
+                           .count();
+        remainingMs = totalDurationMs - elapsed;
+        if (remainingMs <= 0) break;
+      }
+
+      PluginMessage msg;
+      uint32_t waitMs =
+          static_cast<uint32_t>(std::min<int64_t>(remainingMs, 1000));
+      if (context->receiveMessage(msg, waitMs)) {
+        if (msg.messageType == lbs_FilterMessageType_MESSAGE_FILTER_RESULTS) {
+          decodeAndPrintResults(msg.messageBody, msg.messageBodySize, expand);
+        }
+      }
+    }
+    std::cout << "Finished monitoring." << std::endl;
+    return true;
   }
 };
 
