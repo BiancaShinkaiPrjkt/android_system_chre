@@ -17,8 +17,8 @@ endif
 
 ENDPOINT_ECHO_TEST_INITIATOR_PATH = $(CHRE_PREFIX)/apps/test/common/endpoint_echo_test_initiator
 
-STATIC_TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/src/endpoint_echo_test_initiator_manager.cc
-STATIC_TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/src/endpoint_echo_test_initiator.cc
+TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/src/endpoint_echo_test_initiator_manager.cc
+TEST_NANOAPP_SRCS += $(ENDPOINT_ECHO_TEST_INITIATOR_PATH)/src/endpoint_echo_test_initiator.cc
 
 # Utilities ####################################################################
 

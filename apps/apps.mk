@@ -66,5 +66,5 @@ include apps/test/common/proto/test_common_protos.mk
 include apps/test/chqts/build/shared_include.mk
 include apps/test/common/shared_common.mk
 
-TARGET_VARIANT_HP_SRCS += $(STATIC_TEST_NANOAPP_SRCS)
+TARGET_VARIANT_HP_SRCS += $(TEST_NANOAPP_SRCS)
 endif

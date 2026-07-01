@@ -8,8 +8,8 @@ CROSS_VALIDATOR_WWAN_PATH = $(CHRE_PREFIX)/apps/test/common/chre_cross_validator
 
 # Source Code ##################################################################
 
-STATIC_TEST_NANOAPP_SRCS += $(CROSS_VALIDATOR_WWAN_PATH)/src/chre_cross_validator_wwan.cc
-STATIC_TEST_NANOAPP_SRCS += $(CROSS_VALIDATOR_WWAN_PATH)/src/chre_cross_validator_wwan_manager.cc
+TEST_NANOAPP_SRCS += $(CROSS_VALIDATOR_WWAN_PATH)/src/chre_cross_validator_wwan.cc
+TEST_NANOAPP_SRCS += $(CROSS_VALIDATOR_WWAN_PATH)/src/chre_cross_validator_wwan_manager.cc
 
 # Includes
 COMMON_CFLAGS += -I$(CROSS_VALIDATOR_WWAN_PATH)/inc

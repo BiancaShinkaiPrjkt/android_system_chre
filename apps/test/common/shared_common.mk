@@ -9,7 +9,7 @@ TEST_SHARED_PATH = $(CHRE_PREFIX)/apps/test/common/shared
 
 # Source Code ##################################################################
 
-STATIC_TEST_NANOAPP_SRCS += $(TEST_SHARED_PATH)/src/send_message.cc
+TEST_NANOAPP_SRCS += $(TEST_SHARED_PATH)/src/send_message.cc
 
 # Compiler Flags ###############################################################
 

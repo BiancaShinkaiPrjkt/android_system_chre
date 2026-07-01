@@ -4,4 +4,4 @@
 
 # Common Source Files ##########################################################
 
-STATIC_TEST_NANOAPP_SRCS += apps/test/chqts/src/echo_message/echo_message.cc
+TEST_NANOAPP_SRCS += apps/test/chqts/src/echo_message/echo_message.cc
