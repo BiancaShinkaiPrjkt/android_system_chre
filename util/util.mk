@@ -4,8 +4,7 @@
 
 # Location of various Pigweed modules  #########################################
 
-PIGWEED_DIR = $(ANDROID_BUILD_TOP)/external/pigweed
-PIGWEED_CHRE_DIR = $(ANDROID_BUILD_TOP)/system/chre/external/pigweed
+include $(CHRE_PREFIX)/build/pigweed.mk
 
 # Common Compiler Flags ########################################################
 
@@ -13,42 +12,6 @@ PIGWEED_CHRE_DIR = $(ANDROID_BUILD_TOP)/system/chre/external/pigweed
 COMMON_CFLAGS += -I$(CHRE_PREFIX)/core/include
 COMMON_CFLAGS += -I$(CHRE_PREFIX)/util/include
 GOOGLETEST_CFLAGS += -I$(CHRE_PREFIX)/util/tests/include
-
-# Pigweed ######################################################################
-
-COMMON_CFLAGS += -I$(PIGWEED_CHRE_DIR)/pw_log_nanoapp/public_overrides
-COMMON_CFLAGS += -I$(PIGWEED_CHRE_DIR)/pw_assert_nanoapp/public_overrides
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_allocator/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_allocator/block/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_assert/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_bytes/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_containers/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_function/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_intrusive_ptr/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_log/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_memory/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1/public_overrides
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1_adapter/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v2/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_numeric/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_polyfill/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_preprocessor/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_result/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_span/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_status/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_stream/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_toolchain/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/third_party/fuchsia/repo/sdk/lib/fit/include
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/third_party/fuchsia/repo/sdk/lib/stdcompat/include
-
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/allocator.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block_allocator.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block/basic.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/fragmentation.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/managed_ptr.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_containers/intrusive_item.cc
 
 # Common Source Files ##########################################################
 
