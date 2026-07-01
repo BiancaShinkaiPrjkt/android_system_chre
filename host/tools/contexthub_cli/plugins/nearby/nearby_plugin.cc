@@ -19,6 +19,7 @@
 #include "pb_encode.h"
 #include "plugin_interface.h"
 
+#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -52,14 +53,19 @@ class NearbyPlugin : public IEndpointPlugin {
     return &config;
   }
 
+  static constexpr uint32_t kDefaultLatencyMs = 10000;  // 10s default latency
+
   /**
    * @brief Prints help information for the supported commands.
    */
   void printHelp() const override {
     std::cout
         << "Supported commands:\n"
-        << "  start_scan\n"
+        << "  start_scan [latency_ms]\n"
         << "    Configure realistic Nearby BLE filters and start scanning.\n"
+        << "    Optional latency_ms sets batching delay in milliseconds "
+           "(default: "
+        << kDefaultLatencyMs << " ms).\n"
         << "  stop_scan\n"
         << "    Clear filters and stop scanning.\n";
   }
@@ -70,8 +76,30 @@ class NearbyPlugin : public IEndpointPlugin {
   bool executeCommand(const Command &command,
                       IPluginContext *context) override {
     if (std::strcmp(command.name, "start_scan") == 0) {
-      return executeStartScan(context);
+      if (command.argumentCount > 1) {
+        std::cerr << "Too many arguments for start_scan. Expected at most 1 "
+                     "argument (latency_ms)."
+                  << std::endl;
+        return false;
+      }
+      uint32_t latencyMs = kDefaultLatencyMs;
+      if (command.argumentCount == 1) {
+        const char *arg = command.arguments[0];
+        const char *parseStart = (arg[0] == '+') ? arg + 1 : arg;
+        auto [ptr, ec] =
+            std::from_chars(parseStart, arg + std::strlen(arg), latencyMs);
+        if (ec != std::errc() || *ptr != '\0') {
+          std::cerr << "Invalid latency_ms argument: " << arg
+                    << ". Must be a non-negative integer." << std::endl;
+          return false;
+        }
+      }
+      return executeStartScan(context, latencyMs);
     } else if (std::strcmp(command.name, "stop_scan") == 0) {
+      if (command.argumentCount > 0) {
+        std::cerr << "stop_scan does not accept any arguments." << std::endl;
+        return false;
+      }
       return executeStopScan(context);
     }
     return false;
@@ -176,7 +204,7 @@ class NearbyPlugin : public IEndpointPlugin {
   /**
    * @brief Configures realistic Nearby BLE filters and starts scanning.
    */
-  bool executeStartScan(IPluginContext *context) {
+  bool executeStartScan(IPluginContext *context, uint32_t latencyMs) {
     nearby_BleFilters filters = nearby_BleFilters_init_zero;
 
     // Verify that the generated struct has enough capacity for our 2 Nearby
@@ -193,7 +221,7 @@ class NearbyPlugin : public IEndpointPlugin {
     filters.filter[0].has_id = true;
     filters.filter[0].id = 0;
     filters.filter[0].has_latency_ms = true;
-    filters.filter[0].latency_ms = 10000;  // 10s batching latency
+    filters.filter[0].latency_ms = latencyMs;
 
     // Verify that the generated struct has enough capacity for the DataElement.
     size_t maxDataElements = std::size(filters.filter[0].data_element);
@@ -230,7 +258,7 @@ class NearbyPlugin : public IEndpointPlugin {
     filters.filter[1].has_id = true;
     filters.filter[1].id = 1;
     filters.filter[1].has_latency_ms = true;
-    filters.filter[1].latency_ms = 10000;  // 10s batching latency
+    filters.filter[1].latency_ms = latencyMs;
     filters.filter[1].has_intent = true;
     filters.filter[1].intent = 1;  // Presence intent
     // Note: data_element_count for Filter 1 is implicitly 0 due to init_zero.
