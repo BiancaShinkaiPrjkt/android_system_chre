@@ -1,0 +1,237 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "data_flow/allocators/bitmap_buddy_allocator.h"
+
+#include <cstddef>
+#include <cstdint>
+
+#include "gtest/gtest.h"
+#include "pw_allocator/layout.h"
+#include "pw_bytes/span.h"
+
+using ::pw::allocator::Layout;
+
+namespace android::contexthub::data_flow {
+namespace {
+
+constexpr size_t kMinBlockSize = 256;
+constexpr size_t kNumLevels =
+    5;  // Levels 0 to 4 (Leaves = 16 blocks, total capacity = 4096 bytes)
+constexpr size_t kCapacity = kMinBlockSize << (kNumLevels - 1);
+
+class BitmapBuddyAllocatorTest : public ::testing::Test {
+ protected:
+  alignas(kMinBlockSize) uint8_t mBuffer[kCapacity];
+};
+
+TEST_F(BitmapBuddyAllocatorTest, SingleAllocationAndDeallocation) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+  EXPECT_NE(ptr, nullptr);
+  EXPECT_GE(ptr, mBuffer);
+  EXPECT_LT(ptr, mBuffer + sizeof(mBuffer));
+
+  allocator.Deallocate(ptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, MultipleAllocations) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr1 = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+  void *ptr2 = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+
+  EXPECT_NE(ptr1, nullptr);
+  EXPECT_NE(ptr2, nullptr);
+  EXPECT_NE(ptr1, ptr2);
+
+  allocator.Deallocate(ptr1);
+  allocator.Deallocate(ptr2);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, FullCapacityAllocation) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(kCapacity, kMinBlockSize));
+  EXPECT_NE(ptr, nullptr);
+
+  // Second allocation should fail
+  void *ptr2 = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+  EXPECT_EQ(ptr2, nullptr);
+
+  allocator.Deallocate(ptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, SplittingAndCoalescing) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  // Allocate all 16 min blocks
+  void *ptrs[16];
+  for (size_t i = 0; i < 16; ++i) {
+    ptrs[i] = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+    EXPECT_NE(ptrs[i], nullptr);
+  }
+
+  // Next allocation should fail
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
+
+  // Deallocate all blocks
+  for (size_t i = 0; i < 16; ++i) {
+    allocator.Deallocate(ptrs[i]);
+  }
+
+  // After coalescing, we should be able to allocate the full capacity again
+  void *fullPtr = allocator.Allocate(Layout(kCapacity, kMinBlockSize));
+  EXPECT_NE(fullPtr, nullptr);
+  allocator.Deallocate(fullPtr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, AlignmentHandling) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(kMinBlockSize, 512));
+  EXPECT_NE(ptr, nullptr);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % 512, 0U);
+
+  allocator.Deallocate(ptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, HigherLevelsBitmaskScanning) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  // Allocate half capacity (level 1, size 2048)
+  void *halfPtr1 = allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  EXPECT_NE(halfPtr1, nullptr);
+
+  // Allocate quarter capacity (level 2, size 1024)
+  void *quarterPtr = allocator.Allocate(Layout(kCapacity / 4, kMinBlockSize));
+  EXPECT_NE(quarterPtr, nullptr);
+
+  // Allocate remaining quarter capacity in two eighth capacity blocks (level 3,
+  // size 512 each)
+  void *eighthPtr1 = allocator.Allocate(Layout(kCapacity / 8, kMinBlockSize));
+  void *eighthPtr2 = allocator.Allocate(Layout(kCapacity / 8, kMinBlockSize));
+  EXPECT_NE(eighthPtr1, nullptr);
+  EXPECT_NE(eighthPtr2, nullptr);
+
+  // Further allocations should fail
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
+
+  allocator.Deallocate(halfPtr1);
+  allocator.Deallocate(quarterPtr);
+  allocator.Deallocate(eighthPtr1);
+  allocator.Deallocate(eighthPtr2);
+}
+
+TEST_F(BitmapBuddyAllocatorTest,
+       PotentialFreeNodeValidationWithAllocatedAncestor) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  // Allocate half capacity (level 1, 2048 bytes), which occupies the first half
+  // of mBuffer
+  void *halfPtr = allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  EXPECT_NE(halfPtr, nullptr);
+  EXPECT_EQ(halfPtr, mBuffer);
+
+  // Allocate 8 min blocks (256 bytes each)
+  void *ptrs[8];
+  for (size_t i = 0; i < 8; ++i) {
+    ptrs[i] = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+    EXPECT_NE(ptrs[i], nullptr);
+    // Verify every allocated block is in the SECOND half of mBuffer
+    EXPECT_GE(ptrs[i], mBuffer + (kCapacity / 2));
+  }
+
+  // Deallocate the first half
+  allocator.Deallocate(halfPtr);
+
+  // Verify we can re-allocate the first half
+  void *reallocHalfPtr =
+      allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  EXPECT_NE(reallocHalfPtr, nullptr);
+
+  allocator.Deallocate(reallocHalfPtr);
+  for (size_t i = 0; i < 8; ++i) {
+    allocator.Deallocate(ptrs[i]);
+  }
+}
+
+/// The following unit tests were adapted from the testcases for
+/// pw::allocator::BuddyAllocator.
+
+TEST_F(BitmapBuddyAllocatorTest, AllocateSmall) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(16, 1));
+  EXPECT_NE(ptr, nullptr);
+  allocator.Deallocate(ptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, AllocateExcessiveSize) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(kCapacity * 2, 1));
+  EXPECT_EQ(ptr, nullptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, AllocateExcessiveAlignment) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(kMinBlockSize, kCapacity * 2));
+  EXPECT_EQ(ptr, nullptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, CoalesceRightThenLeftDeallocation) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  void *p1 = allocator.Allocate(Layout(512, kMinBlockSize));
+  void *p2 = allocator.Allocate(Layout(512, kMinBlockSize));
+  ASSERT_NE(p1, nullptr);
+  ASSERT_NE(p2, nullptr);
+
+  // Free order: Right (p2) then Left (p1)
+  allocator.Deallocate(p2);
+  allocator.Deallocate(p1);
+
+  // Verify coalescing into 1024 block
+  void *p3 = allocator.Allocate(Layout(1024, kMinBlockSize));
+  EXPECT_NE(p3, nullptr);
+  allocator.Deallocate(p3);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, InvalidDeallocation) {
+  BitmapBuddyAllocator<kNumLevels> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
+
+  allocator.Deallocate(nullptr);
+  allocator.Deallocate(reinterpret_cast<void *>(0x12345678));
+  allocator.Deallocate(mBuffer + 1);
+}
+
+}  // namespace
+}  // namespace android::contexthub::data_flow

@@ -12,6 +12,7 @@ COMMON_CFLAGS += -I$(CHRE_PREFIX)/platform/include
 
 # Common Source Files ##########################################################
 
+COMMON_SRCS += $(CHRE_PREFIX)/data_flow/bitmap_buddy_allocator.cc
 COMMON_SRCS += $(CHRE_PREFIX)/data_flow/queue.cc
 COMMON_SRCS += $(CHRE_PREFIX)/data_flow/data_flow_allocator.cc
 

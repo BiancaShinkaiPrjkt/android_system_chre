@@ -20,7 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "pw_allocator/allocator.h"
+#include "pw_allocator/abstract_allocator.h"
 #include "pw_allocator/buddy_allocator.h"
 #include "pw_allocator/layout.h"
 #include "pw_bytes/span.h"
@@ -64,7 +64,7 @@ namespace android::contexthub::data_flow {
  * fragmentation-free memory sharing among multiple concurrent dataflows in
  * resource-constrained CHRE environments.
  */
-class DataFlowAllocator : public ::pw::Allocator {
+class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
  public:
   /**
    * Configuration for a dataflow allocation calculated by the cost model.

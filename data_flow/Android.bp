@@ -33,6 +33,7 @@ cc_library {
         "-Werror",
     ],
     srcs: [
+        "bitmap_buddy_allocator.cc",
         "host/*.cc",
         "data_flow_allocator.cc",
         "queue.cc",
@@ -78,6 +79,11 @@ cc_library {
 cc_test_host {
     name: "contexthub_data_flow_unit_tests",
     srcs: [
+        "bitmap_buddy_allocator.cc",
+        "data_flow_allocator.cc",
+        "host/*.cc",
+        "queue.cc",
+        "test/bitmap_buddy_allocator_test.cc",
         "test/host/notification_manager_test.cc",
         "test/host/region_manager_test.cc",
         "test/queue_test.cc",

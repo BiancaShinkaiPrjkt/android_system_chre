@@ -51,7 +51,8 @@ DataFlowAllocator::MetadataBlockHeader::MetadataBlockHeader()
     : allocatedCount(0), totalCount(kSlotsPerBlock) {}
 
 DataFlowAllocator::DataFlowAllocator(pw::ByteSpan region)
-    : pw::Allocator(pw::allocator::Capabilities()), mBuddyAllocator(region) {
+    : pw::allocator::AbstractAllocator(pw::allocator::Capabilities()),
+      mBuddyAllocator(region) {
   PW_ASSERT(region.size() >= 256);
   PW_LOG_INFO("Initialized DataFlowAllocator managing %zu bytes",
               region.size());
