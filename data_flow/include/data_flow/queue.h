@@ -229,9 +229,15 @@ class ConsumerManager {
    */
   pw::Result<uint32_t> addConsumer(const RemoteEndpointId &id,
                                    ConsumerPolicyBuilder &policyBuilder,
-                                   const AllocatorRegion *region = nullptr) {
-    return mProducer->addConsumer(id, region ? *region : mProducer->mRegion,
-                                  policyBuilder.build());
+                                   const PoolRegion *region = nullptr) {
+    if (region == nullptr) {
+      PoolRegion defaultRegion = {
+          mProducer->mRegion, mProducer->mDefaultConsumerDescPool.has_value()
+                                  ? &*mProducer->mDefaultConsumerDescPool
+                                  : nullptr};
+      return mProducer->addConsumer(id, defaultRegion, policyBuilder.build());
+    }
+    return mProducer->addConsumer(id, *region, policyBuilder.build());
   }
 
   /**

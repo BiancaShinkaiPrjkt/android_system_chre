@@ -36,6 +36,7 @@
 #include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue.h"
 #include "data_flow/untyped_queue.h"
+#include "pw_allocator/typed_pool.h"
 
 #include <cinttypes>
 
@@ -44,10 +45,13 @@ namespace chre {
 using ::android::contexthub::data_flow::AllocatorRegion;
 using ::android::contexthub::data_flow::ConsumerPolicyBuilder;
 using ::android::contexthub::data_flow::DataFlowAllocator;
+using ::android::contexthub::data_flow::getSinkMetadataLayout;
+using ::android::contexthub::data_flow::PoolRegion;
 using ::android::contexthub::data_flow::Region;
 using ::android::contexthub::data_flow::RemoteEndpointId;
 using ::android::contexthub::data_flow::RemoteNotifyArgs;
 using ::android::contexthub::data_flow::ScopedMemoryAccess;
+using ::android::contexthub::data_flow::SinkMetadata;
 using ::android::contexthub::data_flow::UntypedConsumer;
 using ::android::contexthub::data_flow::UntypedProducer;
 using ::android::contexthub::data_flow::VariableDataConsumer;
@@ -1506,22 +1510,16 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
           ->getSharedDataRegionManager()
           .sinkOnHubRequiresSeparateMetadataRegion(hubId);
   if (!separateMetadataRegion) {
-    android::contexthub::data_flow::AllocatorRegion primaryRegion;
-    primaryRegion.base = foundDataFlow->region.base;
-    primaryRegion.size = foundDataFlow->region.size;
-    primaryRegion.allocator = foundDataFlow->allocator;
     return completeSinkRegistration(std::move(registration), policyBuilder,
-                                    primaryRegion, *foundDataFlow);
+                                    /*sinkMetadataRegion=*/std::nullopt,
+                                    *foundDataFlow);
   } else if (auto *existingSinkRegion =
                  findSinkMetadataRegion(Endpoint(hubId, endpointId));
              existingSinkRegion) {
     registration.sinkMetadataRegionId = existingSinkRegion->regionId;
-    android::contexthub::data_flow::AllocatorRegion sinkRegion;
-    sinkRegion.base = existingSinkRegion->region.base;
-    sinkRegion.size = existingSinkRegion->region.size;
-    sinkRegion.allocator = existingSinkRegion->allocator;
-    status = completeSinkRegistration(std::move(registration), policyBuilder,
-                                      sinkRegion, *foundDataFlow);
+    status =
+        completeSinkRegistration(std::move(registration), policyBuilder,
+                                 existingSinkRegion->region, *foundDataFlow);
     if (status == CHRE_STATUS_OK) {
       EventLoopManagerSingleton::get()
           ->getSharedDataRegionManager()
@@ -1580,14 +1578,15 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
     const android::contexthub::data_flow::Region &region,
     android::contexthub::data_flow::MemoryAccess *memoryAccess) {
   LOGI(
-      "DataFlowManager: Getting or creating allocator for sink metadata "
+      "DataFlowManager: Getting or creating pool for sink metadata "
       "regionId %" PRId32 " at base %p",
       regionId, reinterpret_cast<void *>(region.base));
-  auto *allocator = createAllocator(regionId, region, memoryAccess);
-  if (allocator == nullptr) {
-    LOGE(
-        "Failed to get or create allocator for sink metadata regionId %" PRId32,
-        regionId);
+
+  auto *pool = createPool(regionId, region, memoryAccess);
+
+  if (pool == nullptr) {
+    LOGE("Failed to get or create pool for sink metadata regionId %" PRId32,
+         regionId);
     FATAL_ERROR_OOM();
     return false;
   }
@@ -1606,8 +1605,10 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       FATAL_ERROR_OOM();
       return false;
     }
-    sinkMetadataRegion->region = region;
-    sinkMetadataRegion->allocator = allocator;
+    sinkMetadataRegion->region = {
+        {.base = region.base, .size = region.size},
+        .pool = pool,
+    };
     sinkMetadataRegion->sinkId = sinkId;
     sinkMetadataRegion->regionId = regionId;
 
@@ -1628,8 +1629,7 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
             registration.registration.sinkId, toChreStatus(status));
         continue;
       }
-      android::contexthub::data_flow::AllocatorRegion sinkRegion{
-          region, sinkMetadataRegion->allocator};
+      const PoolRegion &sinkRegion = sinkMetadataRegion->region;
       registration.registration.sinkMetadataRegionId = regionId;
       if (completeSinkRegistration(std::move(registration.registration),
                                    registration.policyBuilder, sinkRegion,
@@ -1664,9 +1664,9 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
 uint32_t DataFlowManager::completeSinkRegistration(
     DataFlowSinkRegistration &&registration,
     ConsumerPolicyBuilder &policyBuilder,
-    const AllocatorRegion &sinkMetadataRegion, NanoappDataFlow &dataFlow) {
+    std::optional<PoolRegion> sinkMetadataRegion, NanoappDataFlow &dataFlow) {
   auto returnStatus = toChreStatus(std::visit(
-      [&registration, &sinkMetadataRegion,
+      [&registration, sinkMetadataRegion,
        &policyBuilder](auto &&producer) -> pw::Status {
         if constexpr (std::is_same_v<std::decay_t<decltype(producer)>,
                                      std::monostate>) {
@@ -1681,7 +1681,10 @@ uint32_t DataFlowManager::completeSinkRegistration(
           registration.metadataOffset = producer.getQueueOffset();
           auto result =
               producer.getConsumerManager()
-                  .addConsumer(remoteId, policyBuilder, &sinkMetadataRegion)
+                  .addConsumer(remoteId, policyBuilder,
+                               sinkMetadataRegion.has_value()
+                                   ? &*sinkMetadataRegion
+                                   : nullptr)
                   .or_else([&registration](pw::Status status) {
                     LOGE("Failed to add consumer with hub ID 0x%" PRIx64
                          " and endpoint ID 0x%" PRIx64 ": %s",
@@ -1922,8 +1925,7 @@ DataFlowManager::SinkMetadataRegion *DataFlowManager::findSinkMetadataRegion(
   return nullptr;
 }
 
-android::contexthub::data_flow::DataFlowAllocator *
-DataFlowManager::createAllocator(
+pw::Allocator *DataFlowManager::createAllocator(
     int32_t regionId, const android::contexthub::data_flow::Region &region,
     android::contexthub::data_flow::MemoryAccess *memoryAccess) {
   auto &sharedRegionManager =
@@ -1933,16 +1935,45 @@ DataFlowManager::createAllocator(
     android::contexthub::data_flow::ScopedMemoryAccess memAccessScope(
         memoryAccess);
     auto newAllocator =
-        mAllocator
-            .MakeUnique<android::contexthub::data_flow::DataFlowAllocator>(
-                pw::span<std::byte>(reinterpret_cast<std::byte *>(region.base),
-                                    region.size));
+        MakeUnique<android::contexthub::data_flow::DataFlowAllocator>(
+            pw::span<std::byte>(reinterpret_cast<std::byte *>(region.base),
+                                region.size));
     if (newAllocator != nullptr) {
       allocator = newAllocator.get();
       sharedRegionManager.setAllocator(regionId, std::move(newAllocator));
+      LOGI("Created allocator for regionId %" PRId32 " at %p", regionId,
+           allocator);
     }
+  } else {
+    LOGI("Allocator for regionId %" PRId32 " already exists at %p", regionId,
+         allocator);
   }
   return allocator;
+}
+
+pw::allocator::Pool *DataFlowManager::createPool(
+    int32_t regionId, const android::contexthub::data_flow::Region &region,
+    android::contexthub::data_flow::MemoryAccess *memoryAccess) {
+  auto &sharedRegionManager =
+      EventLoopManagerSingleton::get()->getSharedDataRegionManager();
+  auto *pool = sharedRegionManager.getPool(regionId);
+  if (pool == nullptr) {
+    android::contexthub::data_flow::ScopedMemoryAccess memAccessScope(
+        memoryAccess);
+    auto newPool =
+        MakeUnique<pw::allocator::TypedPool<SinkMetadata>>(pw::span<std::byte>(
+            reinterpret_cast<std::byte *>(region.base), region.size));
+    if (newPool != nullptr) {
+      pool = newPool.get();
+      sharedRegionManager.setPool(regionId, std::move(newPool));
+      LOGI("Created sink metadata pool for regionId %" PRId32 " at %p",
+           regionId, pool);
+    }
+  } else {
+    LOGI("Sink metadata pool for regionId %" PRId32 " already exists at %p",
+         regionId, pool);
+  }
+  return pool;
 }
 
 }  // namespace chre

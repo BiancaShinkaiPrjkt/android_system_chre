@@ -19,6 +19,7 @@
 
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
 
+#include <optional>
 #include <variant>
 
 #include "chre/core/event_loop.h"
@@ -34,6 +35,8 @@
 #include "data_flow/queue.h"
 #include "data_flow/untyped_queue.h"
 #include "pw_allocator/allocator.h"
+#include "pw_allocator/allocator_as_pool.h"
+#include "pw_allocator/pool.h"
 #include "pw_allocator/unique_ptr.h"
 #include "pw_containers/intrusive_list.h"
 #include "pw_containers/vector.h"
@@ -602,7 +605,7 @@ class DataFlowManager : public NonCopyable {
     android::contexthub::data_flow::Region region;
 
     //! The allocator constructed on top of the allocated region. Shared.
-    android::contexthub::data_flow::DataFlowAllocator *allocator;
+    pw::Allocator *allocator;
 
     //! The memory access object for the data flow region. May be nullptr even
     //! if the data flow is active.
@@ -621,8 +624,7 @@ class DataFlowManager : public NonCopyable {
   //! A region tracking struct for dedicated sink metadata regions.
   struct SinkMetadataRegion
       : public pw::IntrusiveList<SinkMetadataRegion>::Item {
-    android::contexthub::data_flow::Region region;
-    android::contexthub::data_flow::DataFlowAllocator *allocator;
+    android::contexthub::data_flow::PoolRegion region;
     chre::message::Endpoint sinkId;
     int32_t regionId;
   };
@@ -783,7 +785,20 @@ class DataFlowManager : public NonCopyable {
    *
    * @return The allocator, or nullptr if creation failed.
    */
-  android::contexthub::data_flow::DataFlowAllocator *createAllocator(
+  pw::Allocator *createAllocator(
+      int32_t regionId, const android::contexthub::data_flow::Region &region,
+      android::contexthub::data_flow::MemoryAccess *memoryAccess = nullptr);
+
+  /**
+   * Gets the pool for the given region, or creates it if it does
+   * not exist.
+   *
+   * @param regionId The ID of the region.
+   * @param region The region for which to get or create the pool.
+   *
+   * @return The pool, or nullptr if creation failed.
+   */
+  pw::allocator::Pool *createPool(
       int32_t regionId, const android::contexthub::data_flow::Region &region,
       android::contexthub::data_flow::MemoryAccess *memoryAccess = nullptr);
 
@@ -867,7 +882,8 @@ class DataFlowManager : public NonCopyable {
   uint32_t completeSinkRegistration(
       message::DataFlowSinkRegistration &&registration,
       android::contexthub::data_flow::ConsumerPolicyBuilder &policyBuilder,
-      const android::contexthub::data_flow::AllocatorRegion &sinkMetadataRegion,
+      std::optional<android::contexthub::data_flow::PoolRegion>
+          sinkMetadataRegion,
       NanoappDataFlow &dataFlow);
 
   //! Helper function to send a CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE.

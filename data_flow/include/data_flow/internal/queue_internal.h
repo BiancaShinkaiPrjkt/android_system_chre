@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #if __has_include(<aidl/android/hardware/contexthub/SharedDataRegion.h>)
 #include <aidl/android/hardware/contexthub/SharedDataRegion.h>
@@ -27,6 +28,7 @@
 
 #include "chre/platform/atomic_ref.h"
 #include "data_flow/queue_defs.h"
+#include "pw_allocator/allocator_as_pool.h"
 #include "pw_allocator/layout.h"
 #include "pw_bytes/span.h"
 #include "pw_containers/intrusive_list.h"
@@ -186,12 +188,12 @@ struct ConsumerPolicy {
 
 /** Node for tracking a consumer descriptor in multiple containers. */
 struct ConsumerNode : public ConsumerListNode {
-  AllocatorRegion region;  // The region the descriptor was allocated from.
+  PoolRegion region;       // The region the descriptor was allocated from.
   RemoteEndpointId id;     // The consumer's id.
   ConsumerDesc *desc;      // The descriptor in shared memory.
   ConsumerPolicy policy;   // The consumer's policy.
 
-  ConsumerNode(const RemoteEndpointId &_id, const AllocatorRegion &_region,
+  ConsumerNode(const RemoteEndpointId &_id, const PoolRegion &_region,
                ConsumerDesc *_desc, ConsumerPolicy _policy)
       : region(_region), id(_id), desc(_desc), policy(_policy) {}
 };
@@ -272,6 +274,11 @@ class ProducerBase {
         mShouldNotSkipFromNextBlock = other.mShouldNotSkipFromNextBlock;
         mShouldNotSkipFromCurrBlock = other.mShouldNotSkipFromCurrBlock;
         mRecheckAvailable = other.mRecheckAvailable;
+        mDefaultConsumerDescPool.reset();
+        if (mRegion.allocator != nullptr) {
+          mDefaultConsumerDescPool.emplace(*mRegion.allocator,
+                                           getSinkMetadataLayout());
+        }
       }
       other.mState = State::kMovedFrom;
     }
@@ -685,7 +692,7 @@ class ProducerBase {
    * initialize a Consumer instance.
    */
   pw::Result<uint32_t> addConsumer(const RemoteEndpointId &id,
-                                   const AllocatorRegion &region,
+                                   const PoolRegion &region,
                                    ConsumerPolicy policy);
 
   /**
@@ -805,6 +812,8 @@ class ProducerBase {
   // The additional available capacity that must be present when
   // opportunistically releasing blocks back to the allocator.
   uint32_t kOpportunisticBlockUnlinkingSlack;
+
+  std::optional<pw::allocator::AllocatorAsPool> mDefaultConsumerDescPool;
 
   ProducerDesc *mDesc;
   ShadowBlockNode *mTailBlock;  // The block containing the write index.

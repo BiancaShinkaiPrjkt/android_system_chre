@@ -26,6 +26,8 @@
 #endif  // __has_include(<aidl/android/hardware/contexthub/SharedDataRegion.h>)
 
 #include "pw_allocator/allocator.h"
+#include "pw_allocator/layout.h"
+#include "pw_allocator/pool.h"
 #include "pw_function/function.h"
 
 namespace android::contexthub::data_flow {
@@ -56,6 +58,10 @@ struct LocalNotifyArgs {
 using AidlEndpointId = ::aidl::android::hardware::contexthub::SharedDataRegion::
     EndpointIdFixedSize;
 static_assert(sizeof(AidlEndpointId) == 16);
+
+/** The type of the Data Flow sink metadata. */
+using SinkMetadata = ::aidl::android::hardware::contexthub::SharedDataRegion::
+    DataFlowSinkMetadata;
 
 /** Union of endpoint types to allow for different endpoint id types. */
 union RemoteEndpointId {
@@ -99,6 +105,27 @@ struct Region {
 struct AllocatorRegion : public Region {
   pw::Allocator *allocator;
 };
+
+/**
+ * Represents a shared memory region that can be allocated from using a Pool.
+ *
+ * The underlying pw::allocator::Pool is configured to allocate fixed-size
+ * blocks matching a specific layout. In this codebase, it is primarily used
+ * to allocate consumer descriptors (matching getSinkMetadataLayout()).
+ */
+struct PoolRegion : public Region {
+  pw::allocator::Pool *pool;
+};
+
+/**
+ * @return The layout of the sink metadata (ConsumerDesc) allocated in the
+ * metadata region.
+ */
+constexpr ::pw::allocator::Layout getSinkMetadataLayout() {
+  return ::pw::allocator::Layout::Of<
+      ::aidl::android::hardware::contexthub::SharedDataRegion::
+          DataFlowSinkMetadata>();
+}
 
 /** Details of the data flow extracted from a Queue's metadata. */
 struct QueueInfo {

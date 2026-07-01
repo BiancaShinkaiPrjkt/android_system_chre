@@ -19,15 +19,17 @@
 #if defined(CHRE_DATA_FLOW_SUPPORT_ENABLED)
 
 #include <cstdint>
+#include <variant>
+
 #include "chre/platform/mutex.h"
 #include "chre/platform/platform_shared_data_region_manager.h"
 #include "chre/util/non_copyable.h"
+#include "chre/util/unique_ptr.h"
 #include "data_flow/queue.h"
+#include "pw_allocator/allocator.h"
+#include "pw_allocator/pool.h"
 #include "pw_containers/vector.h"
 #include "pw_status/status.h"
-
-#include "data_flow/data_flow_allocator.h"
-#include "pw_allocator/unique_ptr.h"
 
 namespace chre {
 
@@ -101,19 +103,31 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    * @param regionId The ID of the region.
    * @param allocator The allocator to set.
    */
-  void setAllocator(
-      int32_t regionId,
-      pw::UniquePtr<android::contexthub::data_flow::DataFlowAllocator>
-          allocator);
+  void setAllocator(int32_t regionId, UniquePtr<pw::Allocator> allocator);
 
   /**
    * Gets the allocator for the region.
    *
    * @param regionId The ID of the region.
-   * @return The allocator, or nullptr if not set.
+   * @return The allocator, or nullptr if not set or if it is a pool.
    */
-  android::contexthub::data_flow::DataFlowAllocator *getAllocator(
-      int32_t regionId);
+  pw::Allocator *getAllocator(int32_t regionId);
+
+  /**
+   * Sets the pool for the region.
+   *
+   * @param regionId The ID of the region.
+   * @param pool The pool to set.
+   */
+  void setPool(int32_t regionId, UniquePtr<pw::allocator::Pool> pool);
+
+  /**
+   * Gets the pool for the region.
+   *
+   * @param regionId The ID of the region.
+   * @return The pool, or nullptr if not set or if it is an allocator.
+   */
+  pw::allocator::Pool *getPool(int32_t regionId);
 
   /**
    * Delivers the result of the allocation of a shared data region on behalf of
@@ -160,7 +174,9 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   struct RegionRefCounter {
     int32_t regionId;
     size_t refCount;
-    pw::UniquePtr<android::contexthub::data_flow::DataFlowAllocator> allocator;
+    std::variant<std::monostate, UniquePtr<pw::Allocator>,
+                 UniquePtr<pw::allocator::Pool>>
+        allocator;
   };
 
   //! Lock for the regions vector

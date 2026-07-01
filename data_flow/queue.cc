@@ -526,7 +526,9 @@ ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
       kOpportunisticBlockUnlinkingSlack(blockCapacity / 2),
       mMinBlockCountTarget(minBlockCount),
       mMaxBlockCountTarget(maxBlockCount),
-      mBlockCount(minBlockCount) {}
+      mBlockCount(minBlockCount) {
+  mDefaultConsumerDescPool.emplace(*mRegion.allocator, getSinkMetadataLayout());
+}
 
 pw::Result<BlockHeader *> ProducerBase::blockFromOffset(const char *methodName,
                                                         const char *fieldName,
@@ -1164,12 +1166,12 @@ void ProducerBase::notifyConsumer(ConsumerDesc &desc) {
 }
 
 pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
-                                               const AllocatorRegion &region,
+                                               const PoolRegion &region,
                                                ConsumerPolicy policy) {
   PW_TRY(checkActive());
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   // Attempt to allocate a ConsumerDesc in the given region.
-  auto *desc = region.allocator->New<internal::ConsumerDesc>();
+  auto *desc = region.pool->New<internal::ConsumerDesc>();
   if (!desc) {
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerDesc");
     return pw::Status::ResourceExhausted();
@@ -1178,7 +1180,7 @@ pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
   auto *node =
       mLocalAllocator->New<internal::ConsumerNode>(id, region, desc, policy);
   if (!node) {
-    region.allocator->Deallocate(desc);
+    region.pool->Deallocate(desc);
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerNode");
     return pw::Status::ResourceExhausted();
   }
@@ -1290,7 +1292,7 @@ void ProducerBase::eraseConsumerNode(ConsumerList::iterator &node) {
   // TODO(b/449573761): Remove the consumer from any other containers it
   // may be present in.
   // Delete the descriptor and node.
-  nodePtr->region.allocator->Delete(nodePtr->desc);
+  nodePtr->region.pool->Delete(nodePtr->desc);
   mLocalAllocator->Delete(nodePtr);
 }
 
