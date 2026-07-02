@@ -20,8 +20,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "pw_allocator/capability.h"
 #include "pw_assert/assert.h"
+#include "pw_bytes/bit.h"
 #include "pw_bytes/span.h"
 #include "pw_result/result.h"
 #include "pw_status/status.h"
@@ -29,22 +29,6 @@
 namespace android::contexthub::data_flow {
 
 namespace {
-
-/**
- * Finds the position of the first set bit in the provided integer using bitwise
- * operations.
- */
-inline size_t countTrailingZeros64(uint64_t v) {
-  if (v == 0) return 64;
-  size_t n = 0;
-  for (size_t shift = 32; shift > 0; shift /= 2) {
-    if ((v & ((1ULL << shift) - 1)) == 0) {
-      n += shift;
-      v >>= shift;
-    }
-  }
-  return n;
-}
 
 /** Returns a bitmask over the range [startBit, endBit]. */
 inline uint64_t getBitmask(size_t startBit, size_t endBit) {
@@ -69,8 +53,8 @@ GenericBitmapBuddyAllocator::GenericBitmapBuddyAllocator(
   PW_ASSERT(numLevels > 0);
   PW_ASSERT(mapStorage.size() >= ((1ULL << numLevels) + 63) / 64);
   PW_ASSERT(freeCountsStorage.size() >= numLevels);
-  PW_ASSERT((reinterpret_cast<uintptr_t>(region.data()) & (minBlockSize - 1)) ==
-            0);
+  PW_ASSERT((reinterpret_cast<uintptr_t>(region.data()) &
+             (getMaxAlignment() - 1)) == 0);
 
   // All nodes are initialized to 1 (free or descended from a whole free or
   // allocated node).
@@ -80,10 +64,14 @@ GenericBitmapBuddyAllocator::GenericBitmapBuddyAllocator(
   mFreeCounts[0] = 1;
 }
 
+size_t GenericBitmapBuddyAllocator::getMaxAlignment() const {
+  return std::max(alignof(std::max_align_t), kMinBlockSize);
+}
+
 void *GenericBitmapBuddyAllocator::DoAllocate(Layout layout) {
   const auto kMaxBlockSize = kMinBlockSize << (kNumLevels - 1);
   if (layout.size() == 0 || layout.size() > kMaxBlockSize ||
-      layout.alignment() > kMaxBlockSize) {
+      layout.alignment() > getMaxAlignment()) {
     return nullptr;
   }
 
@@ -162,13 +150,7 @@ void GenericBitmapBuddyAllocator::setState(size_t node, NodeState state) {
 }
 
 size_t GenericBitmapBuddyAllocator::getLevel(size_t node) const {
-  size_t level = 0;
-  size_t temp = node;
-  while (temp > 1) {
-    temp /= 2;
-    level++;
-  }
-  return level;
+  return cpp20::bit_width(node) - 1;
 }
 
 size_t GenericBitmapBuddyAllocator::getBlockOffsetAtNode(size_t node) const {
@@ -181,6 +163,8 @@ size_t GenericBitmapBuddyAllocator::scanLevelForFreeNode(size_t level) const {
   size_t node = 1ULL << level;
   size_t endNode = (1ULL << (level + 1)) - 1;
   while (node <= endNode) {
+    // Find the word containing the starting node, masking it for bits within
+    // the given level.
     size_t wordIdx = node / 64;
     size_t bitStart = node % 64;
     size_t lastNodeInWord = wordIdx * 64 + 63;
@@ -189,11 +173,15 @@ size_t GenericBitmapBuddyAllocator::scanLevelForFreeNode(size_t level) const {
     uint64_t mask = getBitmask(bitStart, bitEnd);
     uint64_t word = mMap[wordIdx] & mask;
 
-    // Mask the word for bits in this level and find the first candidate node.
-    // Validate the candidate node, skipping the subtree of any allocated
-    // anscestor and re-trying.
+    // Find and validate a candidate free node. On failure, skip the subtree of
+    // its allocated ancestor and retry as long as there are more candidate
+    // nodes in the current word.
     do {
-      size_t firstSetBit = countTrailingZeros64(word);
+      if (word == 0) {
+        node = endNodeInWord + 1;
+        break;  // Skip this word if there are no more candidate free nodes.
+      }
+      size_t firstSetBit = cpp20::countr_zero(word);
       node = wordIdx * 64 + firstSetBit;
       size_t ancestor = findAllocatedAncestor(node);
       if (ancestor == 0) {

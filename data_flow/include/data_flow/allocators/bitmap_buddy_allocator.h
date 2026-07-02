@@ -41,7 +41,8 @@ class GenericBitmapBuddyAllocator : public pw::allocator::AbstractAllocator {
   /**
    * Constructs the allocator with external tracking storage.
    *
-   * @param region The managed memory region. Must be aligned to minBlockSize
+   * @param region The managed memory region. Must be aligned to the maximum of
+   * minBlockSize and alignof(std::max_align_t).
    * @param minBlockSize The minimum allocation unit (must be a power of 2)
    * @param numLevels Number of levels (buckets) in the tree. Max capacity =
    * minBlockSize << (numLevels - 1)
@@ -53,6 +54,9 @@ class GenericBitmapBuddyAllocator : public pw::allocator::AbstractAllocator {
   GenericBitmapBuddyAllocator(pw::ByteSpan region, size_t minBlockSize,
                               size_t numLevels, pw::span<uint64_t> mapStorage,
                               pw::span<uint32_t> freeCountsStorage);
+
+  /** Returns the maximum guaranteed alignment for allocations. */
+  size_t getMaxAlignment() const;
 
  protected:
   void *DoAllocate(Layout layout) override;

@@ -29,9 +29,10 @@ namespace android::contexthub::data_flow {
 namespace {
 
 constexpr size_t kMinBlockSize = 256;
-constexpr size_t kNumLevels =
-    5;  // Levels 0 to 4 (Leaves = 16 blocks, total capacity = 4096 bytes)
+// Levels 0 to 9 (Leaves = 512 blocks, total capacity = 131072 bytes)
+constexpr size_t kNumLevels = 10;
 constexpr size_t kCapacity = kMinBlockSize << (kNumLevels - 1);
+constexpr size_t kNumMinBlocks = kCapacity / kMinBlockSize;
 
 class BitmapBuddyAllocatorTest : public ::testing::Test {
  protected:
@@ -83,9 +84,9 @@ TEST_F(BitmapBuddyAllocatorTest, SplittingAndCoalescing) {
   BitmapBuddyAllocator<kNumLevels> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
-  // Allocate all 16 min blocks
-  void *ptrs[16];
-  for (size_t i = 0; i < 16; ++i) {
+  // Allocate all 512 min blocks
+  void *ptrs[kNumMinBlocks];
+  for (size_t i = 0; i < kNumMinBlocks; ++i) {
     ptrs[i] = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
     EXPECT_NE(ptrs[i], nullptr);
   }
@@ -94,7 +95,7 @@ TEST_F(BitmapBuddyAllocatorTest, SplittingAndCoalescing) {
   EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
 
   // Deallocate all blocks
-  for (size_t i = 0; i < 16; ++i) {
+  for (size_t i = 0; i < kNumMinBlocks; ++i) {
     allocator.Deallocate(ptrs[i]);
   }
 
@@ -104,15 +105,19 @@ TEST_F(BitmapBuddyAllocatorTest, SplittingAndCoalescing) {
   allocator.Deallocate(fullPtr);
 }
 
-TEST_F(BitmapBuddyAllocatorTest, AlignmentHandling) {
+TEST_F(BitmapBuddyAllocatorTest, RejectAlignmentAboveMaximum) {
   BitmapBuddyAllocator<kNumLevels> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
-  void *ptr = allocator.Allocate(Layout(kMinBlockSize, 512));
+  const size_t kMaxAlignment = allocator.getMaxAlignment();
+  EXPECT_EQ(kMaxAlignment, kMinBlockSize);
+  void *ptr = allocator.Allocate(Layout(kMinBlockSize, kMaxAlignment));
   EXPECT_NE(ptr, nullptr);
-  EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % 512, 0U);
-
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % kMaxAlignment, 0U);
   allocator.Deallocate(ptr);
+
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMaxAlignment << 1)),
+            nullptr);
 }
 
 TEST_F(BitmapBuddyAllocatorTest, HigherLevelsBitmaskScanning) {
