@@ -218,11 +218,16 @@ bool AudioRequestManager::doConfigureSource(uint16_t instanceId,
     }
   }
 
-  if (success &&
-      (EventLoopManagerSingleton::get()->getSettingManager().getSettingEnabled(
-          Setting::MICROPHONE))) {
-    scheduleNextAudioDataEvent(handle);
-    updatePlatformHandleEnabled(handle, lastNumRequests);
+  if (success) {
+    if (EventLoopManagerSingleton::get()->getSettingManager().getSettingEnabled(
+            Setting::MICROPHONE)) {
+      scheduleNextAudioDataEvent(handle);
+      updatePlatformHandleEnabled(handle, lastNumRequests);
+    } else if (enable) {
+      LOGW("Audio request from instanceId %" PRIu16 " for handle %" PRIu32
+           " deferred until mic setting is enabled",
+           instanceId, handle);
+    }
   }
 
   return success;
