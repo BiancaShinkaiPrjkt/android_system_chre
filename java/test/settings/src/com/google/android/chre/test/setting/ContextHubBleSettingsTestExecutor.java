@@ -94,6 +94,13 @@ public class ContextHubBleSettingsTestExecutor {
                         + (" isAirplaneModeOn=" + mInitialAirplaneMode));
         mSettingsUtil.setAirplaneMode(false /* enable */);
         mExecutor.init();
+
+        // Wait for the initial setting sync to complete before test modifies settings.
+        try {
+            Thread.sleep(2000);
+        } catch (InterruptedException e) {
+            assertWithMessage(e.getMessage()).fail();
+        }
     }
 
     public void runBleScanningTest() throws InterruptedException {
