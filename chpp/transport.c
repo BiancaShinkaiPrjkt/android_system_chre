@@ -1795,16 +1795,22 @@ bool chppWorkThreadHandleSignal(struct ChppTransportState *context,
  */
 static void chppWorkHandleTimeout(struct ChppTransportState *context) {
   const uint64_t currentTimeNs = chppGetCurrentTimeNs();
+
+  chppMutexLock(&context->mutex);
   const bool isTxTimeout = chppHavePendingTxPayload(context) &&
                            (currentTimeNs - context->txStatus.lastTxTimeNs >=
                             CHPP_TRANSPORT_TX_TIMEOUT_NS);
   const bool isResetting = context->resetState == CHPP_RESET_STATE_RESETTING;
+  const uint64_t lastTxTimeNs = context->txStatus.lastTxTimeNs;
+  const size_t txAttempts = context->txStatus.txAttempts;
+  const uint64_t resetTimeNs = context->resetTimeNs;
+  chppMutexUnlock(&context->mutex);
 
   // Call chppTransportDoWork for both TX and request timeouts.
   if (isTxTimeout) {
     CHPP_LOGE("ACK timeout. Tx t=%" PRIu64 ", attempt %zu, isResetting=%d",
-              context->txStatus.lastTxTimeNs / CHPP_NSEC_PER_MSEC,
-              context->txStatus.txAttempts, isResetting);
+              lastTxTimeNs / CHPP_NSEC_PER_MSEC,
+              txAttempts, isResetting);
     chppTransportDoWork(context, /*resendPayload=*/true);
   } else {
     const uint64_t requestTimeoutNs =
@@ -1816,16 +1822,20 @@ static void chppWorkHandleTimeout(struct ChppTransportState *context) {
     }
   }
 
-  // (currentTimeNs < context->resetTimeNs) should never happen,
+  // (currentTimeNs < resetTimeNs) should never happen,
   // but just in case, treat it as if
-  // (currentTimeNs >= context->resetTimeNs) &&
-  // (currentTimeNs - context->resetTimeNs >= CHPP_TRANSPORT_RESET_TIMEOUT_NS)
-  if (isResetting && ((currentTimeNs < context->resetTimeNs) ||
-                      (currentTimeNs - context->resetTimeNs >=
+  // (currentTimeNs >= resetTimeNs) &&
+  // (currentTimeNs - resetTimeNs >= CHPP_TRANSPORT_RESET_TIMEOUT_NS)
+  if (isResetting && ((currentTimeNs < resetTimeNs) ||
+                      (currentTimeNs - resetTimeNs >=
                        CHPP_TRANSPORT_RESET_TIMEOUT_NS))) {
+
+    chppMutexLock(&context->mutex);
     if (context->resetCount + 1 < CHPP_TRANSPORT_MAX_RESET) {
       CHPP_LOGE("RESET-ACK timeout; retrying");
       context->resetCount++;
+      chppMutexUnlock(&context->mutex);
+
       chppReset(context, CHPP_TRANSPORT_ATTR_RESET,
                 CHPP_TRANSPORT_ERROR_TIMEOUT);
     } else {
@@ -1834,6 +1844,7 @@ static void chppWorkHandleTimeout(struct ChppTransportState *context) {
       context->resetState = CHPP_RESET_STATE_PERMANENT_FAILURE;
       chppClearTxDatagramQueue(context);
       context->txStatus.packetCodeToSend = 0;
+      chppMutexUnlock(&context->mutex);
     }
   }
 
