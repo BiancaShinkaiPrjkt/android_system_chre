@@ -468,7 +468,7 @@ static enum ChppAppErrorCode chppMsgServiceSendMessage(
   UNUSED_VAR(requestHeader);
   enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
 
-  if (len < sizeof(struct ChppMsgDataParameters)) {
+  if (len < offsetof(struct ChppMsgDataParameters, data)) {
     error = CHPP_APP_ERROR_INVALID_ARG;
   } else {
     struct ChppMsgDataParameters *parameters =
@@ -481,12 +481,14 @@ static enum ChppAppErrorCode chppMsgServiceSendMessage(
     }
     static ChrePalPwAllocator allocator(
         messageServiceContext->service.appContext->systemApi);
-    pw::UniquePtr<std::byte[]> messageData =
-        allocator.MakeUnique<std::byte[]>(parameters->size);
-    if (messageData == nullptr) {
-      return CHPP_APP_ERROR_OOM;
+    pw::UniquePtr<std::byte[]> messageData;
+    if (parameters->size > 0) {
+      messageData = allocator.MakeUnique<std::byte[]>(parameters->size);
+      if (messageData == nullptr) {
+        return CHPP_APP_ERROR_OOM;
+      }
+      memcpy(messageData.get(), parameters->data, parameters->size);
     }
-    memcpy(messageData.get(), parameters->data, parameters->size);
 
     if (!messageServiceContext->api->sendMessage(
             std::move(messageData), parameters->messageType,
@@ -683,9 +685,10 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
     pw::UniquePtr<std::byte[]> &&data, uint32_t messageType,
     uint32_t messagePermissions, uint16_t sessionId) {
   CHPP_LOGI("%s: size %zu, session %" PRIu8, __func__, data.size(), sessionId);
+  size_t payloadSize = data.size() > 0 ? data.size() - 1 : 0;
   struct ChppMsgOnMessageReceivedNotification *notification =
       chppAllocServiceNotificationTypedArray(
-          struct ChppMsgOnMessageReceivedNotification, data.size() - 1,
+          struct ChppMsgOnMessageReceivedNotification, payloadSize,
           params.data);
 
   if (notification == NULL) {
@@ -701,11 +704,14 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
     notification->params.messagePermissions = messagePermissions;
     notification->params.sessionId = sessionId;
     notification->params.size = static_cast<uint32_t>(data.size());
-    memcpy(notification->params.data, data.get(), data.size());
+    if (data.size() > 0) {
+      memcpy(notification->params.data, data.get(), data.size());
+    }
 
     chppEnqueueTxDatagramOrFail(
         gMsgServiceContext.service.appContext->transportContext, notification,
-        sizeof(*notification) + notification->params.size - 1);
+        offsetof(struct ChppMsgOnMessageReceivedNotification, params.data) +
+            notification->params.size);
   }
 }
 

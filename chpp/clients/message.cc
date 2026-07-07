@@ -625,9 +625,10 @@ static bool chppMsgClientSendMessage(pw::UniquePtr<std::byte[]> &&message,
                                      uint64_t fromEndpointId) {
   bool result = false;
 
+  size_t payloadSize = message.size() > 0 ? message.size() - 1 : 0;
   struct ChppMsgSendMessageRequest *request = chppAllocClientRequestTypedArray(
-      &gMsgClientContext.client, struct ChppMsgSendMessageRequest,
-      message.size() - 1, params.data);
+      &gMsgClientContext.client, struct ChppMsgSendMessageRequest, payloadSize,
+      params.data);
 
   if (request == NULL) {
     CHPP_LOG_OOM();
@@ -638,12 +639,15 @@ static bool chppMsgClientSendMessage(pw::UniquePtr<std::byte[]> &&message,
     request->params.messagePermissions = messagePermissions;
     request->params.sessionId = sessionId;
     request->params.size = static_cast<uint32_t>(message.size());
-    memcpy(request->params.data, message.get(), message.size());
+    if (message.size() > 0) {
+      memcpy(request->params.data, message.get(), message.size());
+    }
 
     result = chppClientSendTimestampedRequestOrFail(
         &gMsgClientContext.client,
         &gMsgClientContext.outReqStates[CHPP_MESSAGE_SEND_MESSAGE], request,
-        sizeof(*request) + request->params.size - 1,
+        offsetof(struct ChppMsgSendMessageRequest, params.data) +
+            request->params.size,
         CHRE_MESSAGE_ASYNC_RESULT_TIMEOUT_NS);
   }
 
@@ -725,7 +729,7 @@ static enum ChppAppErrorCode chppMsgOnMessageReceivedNotification(
     struct ChppMsgClientState *clientContext, uint8_t *buf, size_t len) {
   CHPP_LOGI("%s: received data len=%" PRIuSIZE, __func__, len);
   UNUSED_VAR(clientContext);
-  if (len < sizeof(struct ChppMsgDataParameters)) {
+  if (len < offsetof(struct ChppMsgDataParameters, data)) {
     return CHPP_APP_ERROR_INVALID_ARG;
   }
 
@@ -738,12 +742,14 @@ static enum ChppAppErrorCode chppMsgOnMessageReceivedNotification(
     return CHPP_APP_ERROR_INVALID_ARG;
   }
   static ChrePalPwAllocator allocator(gSystemApi);
-  pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUnique<std::byte[]>(parameters->size);
-  if (messageData == nullptr) {
-    return CHPP_APP_ERROR_OOM;
+  pw::UniquePtr<std::byte[]> messageData;
+  if (parameters->size > 0) {
+    messageData = allocator.MakeUnique<std::byte[]>(parameters->size);
+    if (messageData == nullptr) {
+      return CHPP_APP_ERROR_OOM;
+    }
+    memcpy(messageData.get(), parameters->data, parameters->size);
   }
-  memcpy(messageData.get(), parameters->data, parameters->size);
 
   gCallbacks->onMessageReceived(std::move(messageData), parameters->messageType,
                                 parameters->messagePermissions,
