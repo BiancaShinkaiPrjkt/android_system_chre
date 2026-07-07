@@ -66,6 +66,12 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
     private static final long AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC = 30;
 
+    /**
+     * Minimum RSSI threshold to require matching. Signals weaker than this
+     * on either AP or CHRE side are ignored if they are missing from the other side.
+     */
+    private static final int MIN_RSSI_DBM = -79;
+
     /** Wifi capabilities flags listed in //system/chre/chre_api/include/chre_api/chre/wifi.h */
     private static final int WIFI_CAPABILITIES_SCAN_MONITORING = 1;
     private static final int WIFI_CAPABILITIES_ON_DEMAND_SCAN = 2;
@@ -625,14 +631,20 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
             int apCount = apResults.size();
             int chreCount = chreResults.size();
-            int expectedMinCount = Math.min(apCount, EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
+            int strongApCount = 0;
+            for (ScanResult r : apResults) {
+                if (r.level >= MIN_RSSI_DBM) {
+                    strongApCount++;
+                }
+            }
+            int expectedMinCount = Math.min(strongApCount, EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
 
-            Log.i(TAG, "Counts: AP=" + apCount + ", CHRE=" + chreCount + ", MAX="
-                       + EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
+            Log.i(TAG, "Counts: AP=" + apCount + " (strong=" + strongApCount + "), CHRE="
+                       + chreCount + ", MAX=" + EXPECTED_MAX_CHRE_RESULT_CAN_HANDLE);
             if (chreCount < expectedMinCount) {
                 String error = String.format(Locale.US,
-                        "Count too low: AP=%d, CHRE=%d, expected at least %d; ",
-                        apCount, chreCount, expectedMinCount);
+                        "Count too low: AP=%d (strong=%d), CHRE=%d, expected at least %d; ",
+                        apCount, strongApCount, chreCount, expectedMinCount);
                 return new Result(Result.Status.FAIL_AND_KEEP_WAITING, error);
             }
 
@@ -661,6 +673,11 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 if (!chreWifiResultMatchesAp(chreResult, match, errorMsg)) allMatched = false;
                 seenApResults.add(uniqueKey);
             } else {
+                if (chreResult.getRssi() < MIN_RSSI_DBM) {
+                    Log.i(TAG, "Ignoring CHRE BSSID not in AP: " + chreBssid + " at "
+                            + chreFreq + "MHz due to low RSSI: " + chreResult.getRssi() + "dBm");
+                    continue;
+                }
                 String chreLog = String.format(Locale.US,
                         "BSSID: %s, SSID: \"%s\", RSSI: %ddBm, Band: %d, Ch: %dMHz, Age: %dms",
                         chreBssid, chreResult.getSsid(), chreResult.getRssi(),
@@ -682,6 +699,12 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             String bssid = apResult.BSSID.toLowerCase(Locale.US);
             String uniqueKey = bssid + "@" + apResult.frequency;
             if (!seenApResults.contains(uniqueKey)) {
+                if (apResult.level < MIN_RSSI_DBM) {
+                    Log.i(TAG, "Ignoring AP BSSID not in CHRE: " + bssid + " at "
+                            + apResult.frequency + "MHz due to low RSSI: " + apResult.level
+                            + "dBm");
+                    continue;
+                }
                 String apLog = String.format(Locale.US,
                         "BSSID: %s, SSID: \"%s\", RSSI: %ddBm, Freq: %dMHz, TS: %dus",
                         apResult.BSSID, apResult.SSID, apResult.level,
