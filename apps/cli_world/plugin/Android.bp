@@ -17,7 +17,6 @@
 cc_library_shared {
     name: "libcli_world_plugin_ping",
     vendor: true,
-    cpp_std: "c++20",
     srcs: [
         "cli_world_plugin_ping.cc",
     ],
@@ -43,7 +42,6 @@ cc_library_shared {
 cc_library_shared {
     name: "libcli_world_plugin_stream",
     vendor: true,
-    cpp_std: "c++20",
     srcs: [
         "cli_world_plugin_stream.cc",
     ],
@@ -72,7 +70,6 @@ cc_library_shared {
 cc_library_shared {
     name: "libcli_world_plugin_rpc",
     vendor: true,
-    cpp_std: "c++20",
     srcs: [
         "cli_world_plugin_rpc.cc",
     ],

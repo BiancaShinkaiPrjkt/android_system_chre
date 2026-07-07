@@ -27,7 +27,6 @@ cc_library {
     name: "contexthub_data_flow",
     vendor_available: true,
     host_supported: true,
-    cpp_std: "c++20",
     cflags: [
         "-Wall",
         "-Werror",
