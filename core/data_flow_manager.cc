@@ -33,8 +33,10 @@
 #include "chre/util/system/message_common.h"
 #include "chre/util/system/message_router.h"
 #include "chre/util/unique_ptr.h"
+#include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue.h"
 #include "data_flow/untyped_queue.h"
+#include "pw_allocator/typed_pool.h"
 
 #include <cinttypes>
 
@@ -42,17 +44,24 @@ namespace chre {
 
 using ::android::contexthub::data_flow::AllocatorRegion;
 using ::android::contexthub::data_flow::ConsumerPolicyBuilder;
+using ::android::contexthub::data_flow::DataFlowAllocator;
+using ::android::contexthub::data_flow::getSinkMetadataLayout;
+using ::android::contexthub::data_flow::PoolRegion;
 using ::android::contexthub::data_flow::Region;
 using ::android::contexthub::data_flow::RemoteEndpointId;
 using ::android::contexthub::data_flow::RemoteNotifyArgs;
 using ::android::contexthub::data_flow::ScopedMemoryAccess;
+using ::android::contexthub::data_flow::SinkMetadata;
 using ::android::contexthub::data_flow::UntypedConsumer;
 using ::android::contexthub::data_flow::UntypedProducer;
 using ::android::contexthub::data_flow::VariableDataConsumer;
 using ::android::contexthub::data_flow::VariableDataProducer;
+using ::android::contexthub::data_flow::internal::BlockHeader;
 using ::android::contexthub::data_flow::internal::ElementConfig;
 using ::android::contexthub::data_flow::internal::fromOffset;
 using ::android::contexthub::data_flow::internal::Queue;
+using ::android::contexthub::data_flow::internal::VariableDataBlockHeader;
+using ::android::contexthub::data_flow::internal::VariableElementHeader;
 using message::DataFlowAlert;
 using message::DataFlowId;
 using message::DataFlowSinkRegistration;
@@ -100,7 +109,12 @@ uint32_t DataFlowManager::createDataFlowAsync(
     }
   }
 
-  BlockConfig config = calculateBlockConfig(minElementCount, maxElementCount);
+  auto configResult = calculateBlockConfig(minElementCount, maxElementCount,
+                                           elementSize, alignment);
+  if (!configResult.ok()) {
+    return CHRE_STATUS_INVALID_ARGUMENT;
+  }
+  BlockConfig config = *configResult;
   uint32_t sizeFactor =
       elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE ? 1 : elementSize;
   if (config.blockCapacity > UINT32_MAX / sizeFactor ||
@@ -112,8 +126,7 @@ uint32_t DataFlowManager::createDataFlowAsync(
   }
   uint32_t minCapacity =
       config.blockCapacity * config.minBlockCount * sizeFactor;
-  uint32_t regionSizeRequest =
-      config.blockCapacity * config.maxBlockCount * sizeFactor;
+  uint32_t regionSizeRequest = config.minRequiredBytes;
   pw::Result<uintptr_t> maybeCookie =
       EventLoopManagerSingleton::get()
           ->getSharedDataRegionManager()
@@ -709,7 +722,7 @@ uint32_t DataFlowManager::variableSinkGetHeadSize(Nanoapp *nanoapp,
 
 void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
     uintptr_t cookie, pw::Status status, int32_t regionId,
-    const android::contexthub::data_flow::AllocatorRegion &region,
+    const android::contexthub::data_flow::Region &region,
     android::contexthub::data_flow::MemoryAccess *memoryAccess) {
   validateContext();
   NanoappDataFlow *foundDataFlow = nullptr;
@@ -723,7 +736,7 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
   }
   if (foundDataFlow == nullptr) {
     if (!handleAllocateSinkMetadataRegionAsyncResult(cookie, status, regionId,
-                                                     region)) {
+                                                     region, memoryAccess)) {
       LOGE("Received async allocation result with cookie: %" PRIuPTR
            " and status: %s",
            cookie, status.str());
@@ -734,9 +747,25 @@ void DataFlowManager::handleAllocateDataFlowRegionAsyncResult(
   if (status.ok()) {
     foundDataFlow->regionId = regionId;
     foundDataFlow->cookie = std::nullopt;
-    foundDataFlow->allocatorRegion = region;
+    foundDataFlow->region = region;
     foundDataFlow->memoryAccess = memoryAccess;
-    status = createProducer(*foundDataFlow);
+
+    LOGI(
+        "DataFlowManager: Getting or creating allocator for data flow regionId "
+        "%" PRId32 " at base %p",
+        regionId, reinterpret_cast<void *>(region.base));
+    auto *allocator = createAllocator(regionId, region, memoryAccess);
+    if (allocator == nullptr) {
+      LOGE("Failed to get or create allocator for data flow regionId %" PRId32,
+           regionId);
+      LOG_OOM();
+      status = pw::Status::ResourceExhausted();
+    }
+    foundDataFlow->allocator = allocator;
+    foundDataFlow->memoryAccess = memoryAccess;
+    if (status.ok()) {
+      status = createProducer(*foundDataFlow);
+    }
   }
 
   auto event = MakeUnique<chreDataFlowCreatedInfo>();
@@ -998,12 +1027,12 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
   validateContext();
   for (auto iter = mSinks.begin(); iter != mSinks.end();) {
     NanoappDataFlowSink &sink = *iter;
-    ++iter;
     if (sink.sourceHubId == dataFlowId.hubId &&
         sink.dataFlowId == dataFlowId.id) {
       auto event = MakeUnique<chreDataFlowStoppedInfo>();
       if (event == nullptr) {
         FATAL_ERROR_OOM();
+        ++iter;
         continue;
       }
 
@@ -1013,7 +1042,26 @@ void DataFlowManager::onDataFlowStopped(const DataFlowId &dataFlowId) {
           CHRE_EVENT_DATA_FLOW_STOPPED, event.release(), freeEventDataCallback,
           sink.nanoappInstanceId);
 
+      auto nextIter = iter;
+      ++nextIter;
+
+      // Disable the consumer before destroying the sink. Since the producer
+      // has stopped, the shared memory may no longer be valid, and disabling
+      // the consumer prevents it from accessing the memory during destruction.
+      std::visit(
+          [](auto &&consumer) {
+            if constexpr (!std::is_same_v<std::decay_t<decltype(consumer)>,
+                                          std::monostate>) {
+              consumer.disable();
+            }
+          },
+          sink.consumer);
+
       deleteItemFromList(mSinks, sink);
+
+      iter = nextIter;
+    } else {
+      ++iter;
     }
   }
 }
@@ -1135,25 +1183,32 @@ uint32_t DataFlowManager::buildConsumerPolicy(
   return CHRE_STATUS_OK;
 }
 
-DataFlowManager::BlockConfig DataFlowManager::calculateBlockConfig(
-    uint32_t minElementCount, uint32_t maxElementCount) {
-  constexpr size_t kMinBlockCount = 1;
-  constexpr size_t kMaxBlockCountTarget = 4;
+pw::Result<DataFlowManager::BlockConfig> DataFlowManager::calculateBlockConfig(
+    uint32_t minElementCount, uint32_t maxElementCount, size_t elementSize,
+    size_t alignment) {
+  size_t calcElementSize;
+  ::pw::allocator::Layout blockHeaderLayout;
 
-  size_t blockCapacity = maxElementCount / kMaxBlockCountTarget;
-  if (maxElementCount % kMaxBlockCountTarget != 0) {
-    blockCapacity += kMaxBlockCountTarget;
-  }
-  if (blockCapacity < minElementCount) {
-    blockCapacity = minElementCount;
-  }
-
-  size_t maxBlockCount = maxElementCount / blockCapacity;
-  if (maxElementCount % blockCapacity != 0) {
-    ++maxBlockCount;
+  if (elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) {
+    calcElementSize = 1;
+    blockHeaderLayout = ::pw::allocator::Layout::Of<VariableDataBlockHeader>();
+  } else {
+    calcElementSize = elementSize;
+    blockHeaderLayout = ::pw::allocator::Layout::Of<BlockHeader>();
   }
 
-  return {blockCapacity, kMinBlockCount, maxBlockCount};
+  auto configResult = DataFlowAllocator::calculateConfig(
+      calcElementSize, alignment, minElementCount, maxElementCount,
+      blockHeaderLayout);
+
+  if (!configResult.ok()) {
+    LOGE("Cost model planning failed: %s", configResult.status().str());
+    return configResult.status();
+  }
+
+  const auto &config = *configResult;
+  return BlockConfig{config.blockCapacity, config.minBlockCount,
+                     config.maxBlockCount, config.minRequiredBytes};
 }
 
 Nanoapp *DataFlowManager::getNanoapp(uint64_t hubId, uint64_t endpointId,
@@ -1253,11 +1308,15 @@ pw::Status DataFlowManager::createProducer(NanoappDataFlow &dataFlow) {
           },
   };
 
+  android::contexthub::data_flow::AllocatorRegion allocatorRegion;
+  allocatorRegion.base = dataFlow.region.base;
+  allocatorRegion.size = dataFlow.region.size;
+  allocatorRegion.allocator = dataFlow.allocator;
+
   if (dataFlow.properties.elementSize == 0) {
     pw::Result<VariableDataProducer> producer =
         VariableDataProducer::createRemote(
-            dataFlow.allocatorRegion,
-            dataFlow.properties.blockConfig.blockCapacity,
+            allocatorRegion, dataFlow.properties.blockConfig.blockCapacity,
             dataFlow.properties.blockConfig.maxBlockCount,
             dataFlow.properties.blockConfig.minBlockCount, mDataNotifier,
             std::move(notifyArgs), dataFlow.memoryAccess);
@@ -1268,7 +1327,7 @@ pw::Status DataFlowManager::createProducer(NanoappDataFlow &dataFlow) {
     dataFlow.producer = std::move(*producer);
   } else {
     pw::Result<UntypedProducer> producer = UntypedProducer::createRemote(
-        dataFlow.allocatorRegion, dataFlow.properties.blockConfig.blockCapacity,
+        allocatorRegion, dataFlow.properties.blockConfig.blockCapacity,
         dataFlow.properties.elementSize, dataFlow.properties.alignment,
         dataFlow.properties.blockConfig.maxBlockCount,
         dataFlow.properties.blockConfig.minBlockCount, mDataNotifier,
@@ -1452,7 +1511,7 @@ uint32_t DataFlowManager::sourceAddSinkAsyncCommon(
           .sinkOnHubRequiresSeparateMetadataRegion(hubId);
   if (!separateMetadataRegion) {
     return completeSinkRegistration(std::move(registration), policyBuilder,
-                                    foundDataFlow->allocatorRegion,
+                                    /*sinkMetadataRegion=*/std::nullopt,
                                     *foundDataFlow);
   } else if (auto *existingSinkRegion =
                  findSinkMetadataRegion(Endpoint(hubId, endpointId));
@@ -1516,7 +1575,22 @@ uint32_t DataFlowManager::allocateSinkMetadataRegionAsync(
 
 bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
     uintptr_t cookie, pw::Status status, int32_t regionId,
-    const AllocatorRegion &region) {
+    const android::contexthub::data_flow::Region &region,
+    android::contexthub::data_flow::MemoryAccess *memoryAccess) {
+  LOGI(
+      "DataFlowManager: Getting or creating pool for sink metadata "
+      "regionId %" PRId32 " at base %p",
+      regionId, reinterpret_cast<void *>(region.base));
+
+  auto *pool = createPool(regionId, region, memoryAccess);
+
+  if (pool == nullptr) {
+    LOGE("Failed to get or create pool for sink metadata regionId %" PRId32,
+         regionId);
+    FATAL_ERROR_OOM();
+    return false;
+  }
+
   for (PendingSinkRegionAllocation &pendingAlloc :
        mPendingSinkRegionAllocations) {
     if (pendingAlloc.cookie != cookie) {
@@ -1531,7 +1605,10 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
       FATAL_ERROR_OOM();
       return false;
     }
-    sinkMetadataRegion->region = region;
+    sinkMetadataRegion->region = {
+        {.base = region.base, .size = region.size},
+        .pool = pool,
+    };
     sinkMetadataRegion->sinkId = sinkId;
     sinkMetadataRegion->regionId = regionId;
 
@@ -1552,9 +1629,10 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
             registration.registration.sinkId, toChreStatus(status));
         continue;
       }
+      const PoolRegion &sinkRegion = sinkMetadataRegion->region;
       registration.registration.sinkMetadataRegionId = regionId;
       if (completeSinkRegistration(std::move(registration.registration),
-                                   registration.policyBuilder, region,
+                                   registration.policyBuilder, sinkRegion,
                                    *dataFlow) == CHRE_STATUS_OK) {
         EventLoopManagerSingleton::get()
             ->getSharedDataRegionManager()
@@ -1586,9 +1664,9 @@ bool DataFlowManager::handleAllocateSinkMetadataRegionAsyncResult(
 uint32_t DataFlowManager::completeSinkRegistration(
     DataFlowSinkRegistration &&registration,
     ConsumerPolicyBuilder &policyBuilder,
-    const AllocatorRegion &sinkMetadataRegion, NanoappDataFlow &dataFlow) {
+    std::optional<PoolRegion> sinkMetadataRegion, NanoappDataFlow &dataFlow) {
   auto returnStatus = toChreStatus(std::visit(
-      [&registration, &sinkMetadataRegion,
+      [&registration, sinkMetadataRegion,
        &policyBuilder](auto &&producer) -> pw::Status {
         if constexpr (std::is_same_v<std::decay_t<decltype(producer)>,
                                      std::monostate>) {
@@ -1603,7 +1681,10 @@ uint32_t DataFlowManager::completeSinkRegistration(
           registration.metadataOffset = producer.getQueueOffset();
           auto result =
               producer.getConsumerManager()
-                  .addConsumer(remoteId, policyBuilder, &sinkMetadataRegion)
+                  .addConsumer(remoteId, policyBuilder,
+                               sinkMetadataRegion.has_value()
+                                   ? &*sinkMetadataRegion
+                                   : nullptr)
                   .or_else([&registration](pw::Status status) {
                     LOGE("Failed to add consumer with hub ID 0x%" PRIx64
                          " and endpoint ID 0x%" PRIx64 ": %s",
@@ -1745,6 +1826,23 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
       .getMessageHub()
       .reportDataFlowStopped(stopped);
 
+  // Disable all connected sinks synchronously before the region is deallocated.
+  // This prevents the sinks from accessing the deallocated memory during their
+  // asynchronous destruction.
+  for (NanoappDataFlowSink &sink : mSinks) {
+    if (sink.sourceHubId == ChreMessageHubManager::kChreMessageHubId &&
+        sink.dataFlowId == dataFlow->properties.dataFlowId) {
+      std::visit(
+          [](auto &&consumer) {
+            if constexpr (!std::is_same_v<std::decay_t<decltype(consumer)>,
+                                          std::monostate>) {
+              consumer.disable();
+            }
+          },
+          sink.consumer);
+    }
+  }
+
   // Clean up the data flow and deallocate regions as appropriate.
   int32_t regionId = dataFlow->regionId;
   auto sinksWithMetadataRegions =
@@ -1825,6 +1923,57 @@ DataFlowManager::SinkMetadataRegion *DataFlowManager::findSinkMetadataRegion(
     }
   }
   return nullptr;
+}
+
+pw::Allocator *DataFlowManager::createAllocator(
+    int32_t regionId, const android::contexthub::data_flow::Region &region,
+    android::contexthub::data_flow::MemoryAccess *memoryAccess) {
+  auto &sharedRegionManager =
+      EventLoopManagerSingleton::get()->getSharedDataRegionManager();
+  auto *allocator = sharedRegionManager.getAllocator(regionId);
+  if (allocator == nullptr) {
+    android::contexthub::data_flow::ScopedMemoryAccess memAccessScope(
+        memoryAccess);
+    auto newAllocator =
+        MakeUnique<android::contexthub::data_flow::DataFlowAllocator>(
+            pw::span<std::byte>(reinterpret_cast<std::byte *>(region.base),
+                                region.size));
+    if (newAllocator != nullptr) {
+      allocator = newAllocator.get();
+      sharedRegionManager.setAllocator(regionId, std::move(newAllocator));
+      LOGI("Created allocator for regionId %" PRId32 " at %p", regionId,
+           allocator);
+    }
+  } else {
+    LOGI("Allocator for regionId %" PRId32 " already exists at %p", regionId,
+         allocator);
+  }
+  return allocator;
+}
+
+pw::allocator::Pool *DataFlowManager::createPool(
+    int32_t regionId, const android::contexthub::data_flow::Region &region,
+    android::contexthub::data_flow::MemoryAccess *memoryAccess) {
+  auto &sharedRegionManager =
+      EventLoopManagerSingleton::get()->getSharedDataRegionManager();
+  auto *pool = sharedRegionManager.getPool(regionId);
+  if (pool == nullptr) {
+    android::contexthub::data_flow::ScopedMemoryAccess memAccessScope(
+        memoryAccess);
+    auto newPool =
+        MakeUnique<pw::allocator::TypedPool<SinkMetadata>>(pw::span<std::byte>(
+            reinterpret_cast<std::byte *>(region.base), region.size));
+    if (newPool != nullptr) {
+      pool = newPool.get();
+      sharedRegionManager.setPool(regionId, std::move(newPool));
+      LOGI("Created sink metadata pool for regionId %" PRId32 " at %p",
+           regionId, pool);
+    }
+  } else {
+    LOGI("Sink metadata pool for regionId %" PRId32 " already exists at %p",
+         regionId, pool);
+  }
+  return pool;
 }
 
 }  // namespace chre

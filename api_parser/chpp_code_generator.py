@@ -315,9 +315,12 @@ class CodeGenerator:
                             'Nested variable-length arrays is not currently supported ({} '
                             'in {})'.format(member_info['name'], chre_type))
 
-                    out.append('  encodedSize += {}->{} * sizeof({});\n'.format(
+                    out.append('  if ({}->{} != NULL) {{\n'.format(
+                        parameter_name, member_info['name']))
+                    out.append('    encodedSize += {}->{} * sizeof({});\n'.format(
                         parameter_name, annotation['length_field'],
                         self._get_member_type(member_info, True)))
+                    out.append('  }\n')
                 elif annotation['annotation'] == 'string':
                     out.append('  if ({}->{} != NULL) {{'.format(
                         parameter_name, annotation['field']))
@@ -403,20 +406,25 @@ class CodeGenerator:
         variable_name = member_info['name']
         chpp_type = self._get_member_type(member_info, True)
 
-        if member_info['is_nested_type']:
-            out.append('\n  {} *{} = ({} *) &payload[*vlaOffset];\n'.format(
-                chpp_type, variable_name, chpp_type))
-
-        out.append('  out->{}.length = (uint16_t)(in->{} * {});\n'.format(
-            member_info['name'], annotation['length_field'],
+        out.append('\n')
+        out.append('  if (in->{} == NULL) {{\n'.format(variable_name))
+        out.append('    out->{}.length = 0;\n'.format(variable_name))
+        out.append('  } else {\n')
+        out.append('    out->{}.length = (uint16_t)(in->{} * {});\n'.format(
+            variable_name, annotation['length_field'],
             self._get_chpp_member_sizeof_call(member_info)))
+        out.append('  }\n')
+
+        if member_info['is_nested_type']:
+            out.append('\n  {} *{} = (out->{}.length == 0) ? NULL : ({} *) &payload[*vlaOffset];\n'.format(
+                chpp_type, variable_name, variable_name, chpp_type))
 
         out.append('  CHPP_ASSERT((size_t)(*vlaOffset + out->{}.length) <= payloadSize);\n'.format(
-            member_info['name']))
+            variable_name))
 
         out.append('  if (out->{}.length > 0 &&\n'
                    '      *vlaOffset + out->{}.length <= payloadSize) {{\n'.format(
-                       member_info['name'], member_info['name']))
+                       variable_name, variable_name))
 
         if member_info['is_nested_type']:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
@@ -425,16 +433,16 @@ class CodeGenerator:
                 self._get_assignment_statement_for_field(member_info, in_vla_loop=True)))
             out.append('    }\n')
         else:
-            out.append('memcpy(&payload[*vlaOffset], in->{}, in->{} * sizeof({}));\n'.format(
-                member_info['name'], annotation['length_field'], chpp_type))
+            out.append('    memcpy(&payload[*vlaOffset], in->{}, in->{} * sizeof({}));\n'.format(
+                variable_name, annotation['length_field'], chpp_type))
 
         out.append(
-            '    out->{}.offset = *vlaOffset;\n'.format(member_info['name']))
+            '    out->{}.offset = *vlaOffset;\n'.format(variable_name))
         out.append(
-            '    *vlaOffset += out->{}.length;\n'.format(member_info['name']))
+            '    *vlaOffset += out->{}.length;\n'.format(variable_name))
 
         out.append('  } else {\n')
-        out.append('    out->{}.offset = 0;\n'.format(member_info['name']))
+        out.append('    out->{}.offset = 0;\n'.format(variable_name))
         out.append('  }\n')
 
         return out
@@ -599,7 +607,7 @@ class CodeGenerator:
                 elif annotation['annotation'] == 'var_len_array':
                     if decode_mode:
                         out.extend(self._gen_vla_decoding(
-                            member_info, annotation))
+                            member_info, annotation, chre_type))
                     else:
                         out.extend(self._gen_vla_encoding(
                             member_info, annotation))
@@ -788,7 +796,7 @@ class CodeGenerator:
 
         return out
 
-    def _gen_vla_decoding(self, member_info, annotation):
+    def _gen_vla_decoding(self, member_info, annotation, parent_struct_type):
         out = []
 
         variable_name = member_info['name']
@@ -799,18 +807,28 @@ class CodeGenerator:
         else:
             chre_type = chpp_type
 
+        struct_info = self.api.structs_and_unions[parent_struct_type]
+        vla_count = 0
+        for member in struct_info['members']:
+            for ann in member['annotations']:
+                if ann['annotation'] == 'var_len_array' and ann['length_field'] == annotation['length_field']:
+                    vla_count += 1
+
         out.append('\n')
+        # Always move check before length == 0 check in CL 1 (since all VLAs are mandatory)
+        out.append('  if (in->{}.offset + in->{}.length > inSize ||\n'.format(
+            variable_name, variable_name))
+        out.append('      in->{}.length != in->{} * sizeof({})) {{\n'.format(
+            variable_name, annotation['length_field'], chpp_type))
+        out.append('    return false;\n')
+        out.append('  }\n\n')
+
         out.append('  if (in->{}.length == 0) {{\n'.format(variable_name))
         out.append('    out->{} = NULL;\n'.format(variable_name))
+        if vla_count == 1:
+            out.append('    out->{} = 0;\n'.format(annotation['length_field']))
         out.append('  }\n')
         out.append('  else {\n')
-        out.append('    if (in->{}.offset + in->{}.length > inSize ||\n'.format(
-            variable_name, variable_name))
-        out.append('        in->{}.length != in->{} * sizeof({})) {{\n'.format(
-            variable_name, annotation['length_field'], chpp_type))
-
-        out.append('      return false;\n')
-        out.append('    }\n\n')
 
         if member_info['is_nested_type']:
             out.append(
@@ -837,7 +855,7 @@ class CodeGenerator:
                 annotation['length_field'], chre_type))
 
         out.append('    out->{} = {}Out;\n'.format(variable_name, variable_name))
-        out.append('  }\n\n')
+        out.append('  }\n')
 
         return out
 

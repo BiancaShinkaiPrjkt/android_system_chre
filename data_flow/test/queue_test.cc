@@ -32,6 +32,7 @@
 #include "data_flow/untyped_queue.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "pw_allocator/allocator_as_pool.h"
 #include "pw_allocator/first_fit.h"
 #include "pw_bytes/span.h"
 #include "pw_log/log.h"
@@ -494,10 +495,11 @@ TEST_F(QueueTest, ConsumerManagerAddConsumerSeparateRegionSuccess) {
 
   std::vector<std::byte> storage(1024);
   pw::allocator::FirstFitAllocator<> allocator(storage);
-  AllocatorRegion region = {
-      {.base = reinterpret_cast<uintptr_t>(storage.data()),
-       .size = static_cast<uint32_t>(storage.size())},
-      .allocator = &allocator};
+  pw::allocator::AllocatorAsPool adapter(
+      allocator, pw::allocator::Layout::Of<internal::ConsumerDesc>());
+  PoolRegion region = {{.base = reinterpret_cast<uintptr_t>(storage.data()),
+                        .size = static_cast<uint32_t>(storage.size())},
+                       .pool = &adapter};
   ConsumerPolicyBuilder policyBuilder;
   pw::Result<uint32_t> result =
       consumerManager.addConsumer(getId(0), policyBuilder, &region);

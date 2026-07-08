@@ -86,6 +86,12 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
     ::pw::allocator::Layout blockLayout;
 
     /**
+     * The optimized number of elements that fit in a single data block.
+     * The queue should use this value as its block capacity.
+     */
+    size_t blockCapacity = 0;
+
+    /**
      * The minimum number of blocks the queue should pre-allocate to satisfy
      * its minimum capacity requirement.
      */
@@ -96,6 +102,12 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
      * The queue should not expand beyond this limit.
      */
     size_t maxBlockCount = 0;
+
+    /**
+     * The minimum memory space (in bytes) required to support this
+     * configuration (includes all allocator and block overhead).
+     */
+    size_t minRequiredBytes = 0;
   };
 
   // Fixed size for all metadata slots, also serves as the threshold
@@ -165,6 +177,7 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
       ~static_cast<size_t>(alignof(std::max_align_t) - 1);
 
   static constexpr size_t kMetadataBlockSize = 1024;
+
   static constexpr size_t kMinBlockSize = BackingAllocator::kMinOuterSize;
   static constexpr size_t kMaxBlocksPerDataFlow = 64;
   static constexpr size_t kSlotsPerBlock =

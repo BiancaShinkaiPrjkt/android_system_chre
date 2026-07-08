@@ -391,4 +391,21 @@ TEST(WwanConvert, EncodeDecodeTwoCells) {
   chppFree(chre);
 }
 
+TEST(WwanConvert, DecodeCellsLengthZeroValInfoCountNonZero) {
+  const ChppWwanCellInfoResult chpp = {
+      .version = CHRE_WWAN_CELL_INFO_RESULT_VERSION,
+      .errorCode = 0,
+      .cellInfoCount = 2,
+      .reserved = 0,
+      .cookie = 0,
+      .cells.offset = 0,
+      .cells.length = 0,
+  };
+
+  size_t outputSize = sizeof(struct ChppWwanCellInfoResult);
+  chreWwanCellInfoResult *chre =
+      chppWwanCellInfoResultToChre(&chpp, outputSize);
+  EXPECT_EQ(chre, nullptr);
+}
+
 }  // namespace

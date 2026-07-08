@@ -19,6 +19,7 @@
 
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
 
+#include <optional>
 #include <variant>
 
 #include "chre/core/event_loop.h"
@@ -30,9 +31,13 @@
 #include "chre/util/system/message_common.h"
 #include "chre_api/chre/data_flow.h"
 #include "chre_api/chre/msg.h"
+#include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue.h"
 #include "data_flow/untyped_queue.h"
 #include "pw_allocator/allocator.h"
+#include "pw_allocator/allocator_as_pool.h"
+#include "pw_allocator/pool.h"
+#include "pw_allocator/unique_ptr.h"
 #include "pw_containers/intrusive_list.h"
 #include "pw_containers/vector.h"
 #include "pw_status/status.h"
@@ -507,7 +512,7 @@ class DataFlowManager : public NonCopyable {
    */
   void handleAllocateDataFlowRegionAsyncResult(
       uintptr_t cookie, pw::Status status, int32_t regionId,
-      const android::contexthub::data_flow::AllocatorRegion &region,
+      const android::contexthub::data_flow::Region &region,
       android::contexthub::data_flow::MemoryAccess *memoryAccess);
 
   /**
@@ -564,6 +569,7 @@ class DataFlowManager : public NonCopyable {
     size_t blockCapacity;
     size_t minBlockCount;
     size_t maxBlockCount;
+    size_t minRequiredBytes;
   };
 
   //! The properties of a data flow provided during creation.
@@ -596,7 +602,10 @@ class DataFlowManager : public NonCopyable {
     std::optional<uintptr_t> cookie;
 
     //! The region that is allocated for this data flow.
-    android::contexthub::data_flow::AllocatorRegion allocatorRegion;
+    android::contexthub::data_flow::Region region;
+
+    //! The allocator constructed on top of the allocated region. Shared.
+    pw::Allocator *allocator;
 
     //! The memory access object for the data flow region. May be nullptr even
     //! if the data flow is active.
@@ -615,7 +624,7 @@ class DataFlowManager : public NonCopyable {
   //! A region tracking struct for dedicated sink metadata regions.
   struct SinkMetadataRegion
       : public pw::IntrusiveList<SinkMetadataRegion>::Item {
-    android::contexthub::data_flow::AllocatorRegion region;
+    android::contexthub::data_flow::PoolRegion region;
     chre::message::Endpoint sinkId;
     int32_t regionId;
   };
@@ -721,9 +730,13 @@ class DataFlowManager : public NonCopyable {
   //! Calculates the block configuration for a data flow.
   //! @param minElementCount The minimum element count of the data flow.
   //! @param maxElementCount The maximum element count of the data flow.
-  //! @return The block configuration for the data flow.
-  static BlockConfig calculateBlockConfig(uint32_t minElementCount,
-                                          uint32_t maxElementCount);
+  //! @param elementSize The size of each element.
+  //! @param alignment The alignment of each element.
+  //! @return The block configuration for the data flow, or error.
+  static pw::Result<BlockConfig> calculateBlockConfig(uint32_t minElementCount,
+                                                      uint32_t maxElementCount,
+                                                      size_t elementSize,
+                                                      size_t alignment);
 
   //! Helper function to get a nanoapp from a hub ID and endpoint ID.
   //!
@@ -762,6 +775,32 @@ class DataFlowManager : public NonCopyable {
   //! @param dataFlow The active data flow for which to create a producer.
   //! @return pw::OkStatus() on success.
   pw::Status createProducer(NanoappDataFlow &dataFlow);
+
+  /**
+   * Gets the allocator for the given region ID, or creates a new one if it does
+   * not exist.
+   *
+   * @param regionId The ID of the region.
+   * @param region The region for which to get or create the allocator.
+   *
+   * @return The allocator, or nullptr if creation failed.
+   */
+  pw::Allocator *createAllocator(
+      int32_t regionId, const android::contexthub::data_flow::Region &region,
+      android::contexthub::data_flow::MemoryAccess *memoryAccess = nullptr);
+
+  /**
+   * Gets the pool for the given region, or creates it if it does
+   * not exist.
+   *
+   * @param regionId The ID of the region.
+   * @param region The region for which to get or create the pool.
+   *
+   * @return The pool, or nullptr if creation failed.
+   */
+  pw::allocator::Pool *createPool(
+      int32_t regionId, const android::contexthub::data_flow::Region &region,
+      android::contexthub::data_flow::MemoryAccess *memoryAccess = nullptr);
 
   //! Creates the consumer for the given data flow sink.
   //! @param sink The data flow sink for which to create a consumer.
@@ -830,7 +869,8 @@ class DataFlowManager : public NonCopyable {
   //! @return true if the pending registration was found, false otherwise.
   bool handleAllocateSinkMetadataRegionAsyncResult(
       uintptr_t cookie, pw::Status status, int32_t regionId,
-      const android::contexthub::data_flow::AllocatorRegion &region);
+      const android::contexthub::data_flow::Region &region,
+      android::contexthub::data_flow::MemoryAccess *memoryAccess);
 
   //! Helper function to complete the given sink registration, allocating sink
   //! metadata, sending the message to MessageRouter, and notifying the nanoapp.
@@ -842,7 +882,8 @@ class DataFlowManager : public NonCopyable {
   uint32_t completeSinkRegistration(
       message::DataFlowSinkRegistration &&registration,
       android::contexthub::data_flow::ConsumerPolicyBuilder &policyBuilder,
-      const android::contexthub::data_flow::AllocatorRegion &sinkMetadataRegion,
+      std::optional<android::contexthub::data_flow::PoolRegion>
+          sinkMetadataRegion,
       NanoappDataFlow &dataFlow);
 
   //! Helper function to send a CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE.

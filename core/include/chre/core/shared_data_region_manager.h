@@ -19,10 +19,15 @@
 #if defined(CHRE_DATA_FLOW_SUPPORT_ENABLED)
 
 #include <cstdint>
+#include <variant>
+
 #include "chre/platform/mutex.h"
 #include "chre/platform/platform_shared_data_region_manager.h"
 #include "chre/util/non_copyable.h"
+#include "chre/util/unique_ptr.h"
 #include "data_flow/queue.h"
+#include "pw_allocator/allocator.h"
+#include "pw_allocator/pool.h"
 #include "pw_containers/vector.h"
 #include "pw_status/status.h"
 
@@ -93,6 +98,38 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   bool decrementAllocatedRegionRefCount(int32_t regionId);
 
   /**
+   * Sets the allocator for the region.
+   *
+   * @param regionId The ID of the region.
+   * @param allocator The allocator to set.
+   */
+  void setAllocator(int32_t regionId, UniquePtr<pw::Allocator> allocator);
+
+  /**
+   * Gets the allocator for the region.
+   *
+   * @param regionId The ID of the region.
+   * @return The allocator, or nullptr if not set or if it is a pool.
+   */
+  pw::Allocator *getAllocator(int32_t regionId);
+
+  /**
+   * Sets the pool for the region.
+   *
+   * @param regionId The ID of the region.
+   * @param pool The pool to set.
+   */
+  void setPool(int32_t regionId, UniquePtr<pw::allocator::Pool> pool);
+
+  /**
+   * Gets the pool for the region.
+   *
+   * @param regionId The ID of the region.
+   * @return The pool, or nullptr if not set or if it is an allocator.
+   */
+  pw::allocator::Pool *getPool(int32_t regionId);
+
+  /**
    * Delivers the result of the allocation of a shared data region on behalf of
    * a nanoapp that will be the source of a data flow in that region. This sets
    * the reference count of the allocated region to 1.
@@ -107,7 +144,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    */
   void handleAllocateDataFlowRegionAsyncResult(
       uintptr_t cookie, pw::Status status, int32_t regionId,
-      const android::contexthub::data_flow::AllocatorRegion &region,
+      const android::contexthub::data_flow::Region &region,
       android::contexthub::data_flow::MemoryAccess *memoryAccess);
 
   /**
@@ -129,7 +166,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
     uintptr_t cookie;
     pw::Status status;
     int32_t regionId;
-    android::contexthub::data_flow::AllocatorRegion region;
+    android::contexthub::data_flow::Region region;
     android::contexthub::data_flow::MemoryAccess *memoryAccess;
   };
 
@@ -137,6 +174,9 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   struct RegionRefCounter {
     int32_t regionId;
     size_t refCount;
+    std::variant<std::monostate, UniquePtr<pw::Allocator>,
+                 UniquePtr<pw::allocator::Pool>>
+        allocator;
   };
 
   //! Lock for the regions vector
