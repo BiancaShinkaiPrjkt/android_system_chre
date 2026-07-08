@@ -33,10 +33,10 @@
 #include "chre/util/system/message_common.h"
 #include "chre/util/system/message_router.h"
 #include "chre/util/unique_ptr.h"
+#include "data_flow/allocators/non_intrusive_pool.h"
 #include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue.h"
 #include "data_flow/untyped_queue.h"
-#include "pw_allocator/typed_pool.h"
 
 #include <cinttypes>
 
@@ -52,6 +52,7 @@ using ::android::contexthub::data_flow::RemoteEndpointId;
 using ::android::contexthub::data_flow::RemoteNotifyArgs;
 using ::android::contexthub::data_flow::ScopedMemoryAccess;
 using ::android::contexthub::data_flow::SinkMetadata;
+using ::android::contexthub::data_flow::TypedInlineNonIntrusivePool;
 using ::android::contexthub::data_flow::UntypedConsumer;
 using ::android::contexthub::data_flow::UntypedProducer;
 using ::android::contexthub::data_flow::VariableDataConsumer;
@@ -1960,9 +1961,12 @@ pw::allocator::Pool *DataFlowManager::createPool(
   if (pool == nullptr) {
     android::contexthub::data_flow::ScopedMemoryAccess memAccessScope(
         memoryAccess);
-    auto newPool =
-        MakeUnique<pw::allocator::TypedPool<SinkMetadata>>(pw::span<std::byte>(
-            reinterpret_cast<std::byte *>(region.base), region.size));
+    constexpr size_t kMaxSinksPerRegion =
+        kSinkMetadataRegionSize / sizeof(SinkMetadata);
+    auto newPool = MakeUnique<
+        TypedInlineNonIntrusivePool<SinkMetadata, kMaxSinksPerRegion>>(
+        pw::span<std::byte>(reinterpret_cast<std::byte *>(region.base),
+                            region.size));
     if (newPool != nullptr) {
       pool = newPool.get();
       sharedRegionManager.setPool(regionId, std::move(newPool));
