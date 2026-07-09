@@ -80,14 +80,16 @@ class ChreNslNanoappInfo(ctypes.LittleEndianStructure):
 def _find_elf_offset(file_path: Path) -> int | None:
   """Searches for the ELF magic number and returns its offset."""
   elf_magic = b"\x7fELF"
-  # Search within the first 8KB for the header
-  search_limit = 8192
+  # Search within the first 64KB for the header, checking at 1KB intervals
+  # as that's the usual alignment of the authentication header.
+  search_limit = 65536
+  step_size = 1024
   try:
     with open(file_path, "rb") as f:
       data = f.read(search_limit)
-      offset = data.find(elf_magic)
-      if offset != -1:
-        return offset
+      for offset in range(0, len(data), step_size):
+        if data.startswith(elf_magic, offset):
+          return offset
   except IOError:
     return None
   return None
@@ -486,7 +488,13 @@ def process_files(files_to_process: list[Path]):
       # Given there is no standard way signing a nanoapp the simple heuristic
       # logic here is to see if there is any header (elf_offset). 40 is the
       # size of NanoAppBinaryHeader appended at the beginning of a .napp file.
-      is_signed = "Yes" if elf_offset > 40 else "No"
+      if elf_offset > 40:
+        if elf_offset % 1024 == 0:
+          is_signed = f"Yes ({elf_offset // 1024}k)"
+        else:
+          is_signed = f"Yes ({elf_offset}B)"
+      else:
+        is_signed = "No"
       if elf_offset > 0:
         # Extract ELF to a temp file for analysis
         with tempfile.NamedTemporaryFile(
