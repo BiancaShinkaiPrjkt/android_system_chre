@@ -55,11 +55,11 @@ public class ContextHubMicDisableSettingsTestExecutor {
     }
 
     public void runMicDisableSettingsTest() throws InterruptedException {
-        setMicrophoneDisableSetting(false /* disableAccess */);
-        runTest(ChreSettingsTest.TestCommand.Feature.AUDIO, false /* enableFeature */);
-
         setMicrophoneDisableSetting(true /* disableAccess */);
         runTest(ChreSettingsTest.TestCommand.Feature.AUDIO, true /* enableFeature */);
+
+        setMicrophoneDisableSetting(false /* disableAccess */);
+        runTest(ChreSettingsTest.TestCommand.Feature.AUDIO, false /* enableFeature */);
     }
 
     /**

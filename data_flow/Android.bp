@@ -35,6 +35,7 @@ cc_library {
         "bitmap_buddy_allocator.cc",
         "host/*.cc",
         "data_flow_allocator.cc",
+        "non_intrusive_pool.cc",
         "queue.cc",
     ],
     local_include_dirs: ["include"],
@@ -80,6 +81,7 @@ cc_test_host {
     srcs: [
         "bitmap_buddy_allocator.cc",
         "data_flow_allocator.cc",
+        "non_intrusive_pool.cc",
         "host/*.cc",
         "queue.cc",
         "test/bitmap_buddy_allocator_test.cc",
@@ -87,6 +89,7 @@ cc_test_host {
         "test/host/region_manager_test.cc",
         "test/queue_test.cc",
         "test/data_flow_allocator_test.cc",
+        "test/non_intrusive_pool_test.cc",
     ],
     local_include_dirs: ["include"],
     header_libs: [
