@@ -237,10 +237,6 @@ public class ContextHubHostTestUtil {
      * @return true if the device is in the aoc v2 device list.
      */
     private static boolean deviceInAocV2List() {
-        if (isChdts()) {
-            return false;
-        }
-
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v2_list");
         Assert.assertTrue("Could not find aoc v2 device list from dynamic config",
@@ -263,10 +259,6 @@ public class ContextHubHostTestUtil {
      * @return true if the device is in the aoc v3 device list.
      */
     private static boolean deviceInAocV3List() {
-        if (isChdts()) {
-            return false;
-        }
-
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v3_list");
         Assert.assertTrue("Could not find aoc v3 device list from dynamic config",

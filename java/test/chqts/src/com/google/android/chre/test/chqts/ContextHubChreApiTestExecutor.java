@@ -45,6 +45,7 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
 
     public static final long CHRE_API_TEST_NANOAPP_ID = 0x476f6f675400000dL;
     public static final long CHRE_API_TEST2_NANOAPP_ID = 0x476f6f675400000eL;
+    public static final long CHRE_API_TEST_SENSORS_NANOAPP_ID = 0x476f6f6754000017L;
     private final List<NanoAppBinary> mNanoAppBinaries;
     private final AtomicBoolean mChreReset = new AtomicBoolean(false);
     protected final Context mContext = InstrumentationRegistry.getTargetContext();
@@ -124,7 +125,9 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
      * Sets up the RPC client for a given nanoapp ID and adds it to the active clients list.
      */
     private void setUpRpcClient(long nanoAppId) {
-        Service chreApiService = ChreApiTestUtil.getChreApiService();
+        Service chreApiService = (nanoAppId == CHRE_API_TEST_SENSORS_NANOAPP_ID)
+                ? ChreApiTestUtil.getChreApiSensorsService()
+                : ChreApiTestUtil.getChreApiService();
         mRpcClients.add(new ChreRpcClient(
                 mContextHubManager, mContextHub, nanoAppId,
                 List.of(chreApiService), this));
