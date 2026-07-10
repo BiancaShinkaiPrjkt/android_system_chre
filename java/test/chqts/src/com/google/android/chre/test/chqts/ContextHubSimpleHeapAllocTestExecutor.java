@@ -15,6 +15,8 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
@@ -50,17 +52,20 @@ public class ContextHubSimpleHeapAllocTestExecutor extends ContextHubGeneralTest
     @Override
     protected void handleMessageFromNanoApp(long nanoAppId,
             ContextHubTestConstants.MessageType type, byte[] data) {
-        if (type != ContextHubTestConstants.MessageType.CONTINUE) {
-            fail("Unexpected message type " + type);
-            return;
-        }
+        assertWithMessage("Unexpected message type " + type)
+                .that(type)
+                .isEqualTo(ContextHubTestConstants.MessageType.CONTINUE);
 
-        assertTrue("Multiple CONTINUE messages from nanoapp",
-                mFirstMessage);
+        assertWithMessage("Multiple CONTINUE messages from nanoapp")
+                .that(mFirstMessage)
+                .isTrue();
         mFirstMessage = false;
-        assertEquals("Expected 0 bytes data from nanoapp CONTINUE; "
-                        + "got " + data.length + " bytes",
-                0, data.length);
+        assertWithMessage(
+                        "Expected 0 bytes data from nanoapp CONTINUE; got "
+                                + data.length
+                                + " bytes")
+                .that(data.length)
+                .isEqualTo(0);
 
         byte[] emptyData = new byte[0];
         sendMessageToNanoAppOrFail(nanoAppId, ContextHubTestConstants.MessageType.CONTINUE.asInt(),

@@ -15,6 +15,9 @@
  */
 package com.google.android.chre.test.crossvalidator;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.Context;
 import android.hardware.Sensor;
 import android.hardware.SensorEvent;
@@ -36,7 +39,6 @@ import com.google.common.collect.HashBiMap;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
-import org.junit.Assert;
 import org.junit.Assume;
 
 import java.util.ArrayList;
@@ -130,9 +132,8 @@ public class ChreCrossValidatorSensor
             ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary, int apSensorType)
             throws AssertionError {
         super(contextHubManager, contextHubInfo, nanoAppBinary);
-        Assert.assertTrue("Nanoapp given to cross validator is not the designated chre cross"
-                        + " validation nanoapp.",
-                mNanoAppId == NANO_APP_ID);
+        assertWithMessage("Nanoapp given to cross validator is not the designated chre cross"
+                        + " validation nanoapp.").that(mNanoAppId).isEqualTo(NANO_APP_ID);
         setupCommon(apSensorType);
     }
 
@@ -146,16 +147,17 @@ public class ChreCrossValidatorSensor
     private void setupCommon(int apSensorType) {
         mApDatapointsQueue = new ConcurrentLinkedQueue<ApSensorDatapoint>();
         mChreDatapointsQueue = new ConcurrentLinkedQueue<ChreSensorDatapoint>();
-        Assert.assertTrue(String.format("Sensor type %d is not recognized", apSensorType),
-                isSensorTypeValid(apSensorType));
+        assertWithMessage(String.format("Sensor type %d is not recognized", apSensorType))
+                .that(isSensorTypeValid(apSensorType)).isTrue();
         mSensorConfig = SENSOR_TYPE_TO_CONFIG.get(apSensorType);
         mSensorManager =
                 (SensorManager) InstrumentationRegistry.getInstrumentation().getContext()
                         .getSystemService(Context.SENSOR_SERVICE);
-        Assert.assertNotNull("Sensor manager could not be instantiated.", mSensorManager);
+        assertWithMessage("Sensor manager could not be instantiated.")
+                .that(mSensorManager).isNotNull();
 
         List<Sensor> sensorList = mSensorManager.getSensorList(apSensorType);
-        Assert.assertNotNull("Sensor list was null", sensorList);
+        assertWithMessage("Sensor list was null").that(sensorList).isNotNull();
         HashSet<String> names = new HashSet<>();
         for (Sensor sensor : sensorList) {
             if (!names.contains(sensor.getName())) {
@@ -258,7 +260,8 @@ public class ChreCrossValidatorSensor
                 == ChreCrossValidationSensor.MessageType.CHRE_CROSS_VALIDATION_DATA_VALUE) {
             parseSensorDataFromNanoappMessage(message);
         } else {
-            Assert.fail("Received invalid message type from nanoapp " + message.getMessageType());
+            assertWithMessage("Received invalid message type from nanoapp "
+                    + message.getMessageType()).fail();
         }
     }
 
@@ -371,8 +374,10 @@ public class ChreCrossValidatorSensor
         // worked on
         mApDatapointsArray = mApDatapointsQueue.toArray(new ApSensorDatapoint[0]);
         mChreDatapointsArray = mChreDatapointsQueue.toArray(new ChreSensorDatapoint[0]);
-        Assert.assertTrue("Did not find any CHRE datapoints", mChreDatapointsArray.length > 0);
-        Assert.assertTrue("Did not find any AP datapoints", mApDatapointsArray.length > 0);
+        assertWithMessage("Did not find any CHRE datapoints")
+                .that(mChreDatapointsArray.length).isGreaterThan(0);
+        assertWithMessage("Did not find any AP datapoints")
+                .that(mApDatapointsArray.length).isGreaterThan(0);
         alignApAndChreDatapoints();
         // AP and CHRE datapoints will be same size
         for (int i = 0; i < mApDatapointsArray.length; i++) {
@@ -388,7 +393,7 @@ public class ChreCrossValidatorSensor
                     Log.d(TAG, "AP data point[" + j + "]: " + mApDatapointsArray[j]);
                 }
 
-                Assert.fail(datapointsAssertMsg);
+                assertWithMessage(datapointsAssertMsg).fail();
             }
         }
     }
@@ -494,8 +499,9 @@ public class ChreCrossValidatorSensor
      */
     private void collectDataFromAp() {
         mCollectingData.set(true);
-        Assert.assertTrue(mSensorManager.registerListener(
-                this, mSensor, (int) TimeUnit.MILLISECONDS.toMicros(mSamplingIntervalInMs)));
+        assertThat(mSensorManager.registerListener(
+                this, mSensor, (int) TimeUnit.MILLISECONDS.toMicros(mSamplingIntervalInMs)))
+                        .isTrue();
     }
 
     /**
@@ -510,9 +516,9 @@ public class ChreCrossValidatorSensor
     private void sendMessageToNanoApp(NanoAppMessage message) {
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Collect data from CHRE failed with result "
+            assertWithMessage("Collect data from CHRE failed with result "
                     + contextHubTransactionResultToString(result)
-                    + " while trying to send start message.");
+                    + " while trying to send start message.").fail();
         }
     }
 
@@ -527,7 +533,7 @@ public class ChreCrossValidatorSensor
         mAwaitDataLatch.await(getAwaitDataTimeoutInMs(), TimeUnit.MILLISECONDS);
 
         if (mErrorStr.get() != null) {
-            Assert.fail(mErrorStr.get());
+            assertWithMessage(mErrorStr.get()).fail();
         }
         mCollectingData.set(false);
     }
@@ -565,7 +571,8 @@ public class ChreCrossValidatorSensor
             for (int i = 0; i < mChreDatapointsArray.length; i++) {
                 Log.d(TAG, "CHRE[" + i + "] = " + mChreDatapointsArray[i]);
             }
-            Assert.fail("Did not find matching timestamps to align AP and CHRE datapoints");
+            assertWithMessage("Did not find matching timestamps to align AP and CHRE datapoints")
+                    .fail();
         }
         mApDatapointsArray = newApSensorDatapoints.toArray(new ApSensorDatapoint[0]);
         mChreDatapointsArray = newChreSensorDatapoints.toArray(new ChreSensorDatapoint[0]);
@@ -604,11 +611,11 @@ public class ChreCrossValidatorSensor
     private void waitForInfoResponse() throws InterruptedException {
         boolean success = mAwaitDataLatch.await(INFO_RESPONSE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         if (!success) {
-            Assert.fail("Timed out waiting for sensor info response");
+            assertWithMessage("Timed out waiting for sensor info response").fail();
         }
 
         if (mErrorStr.get() != null) {
-            Assert.fail(mErrorStr.get());
+            assertWithMessage(mErrorStr.get()).fail();
         }
 
         // Reset latch for use in waiting for sensor data.
@@ -639,7 +646,7 @@ public class ChreCrossValidatorSensor
      */
     private static boolean datapointValuesAreSimilar(
             ApSensorDatapoint apDp, ChreSensorDatapoint chreDp, float errorMargin) {
-        Assert.assertEquals(apDp.values.length, chreDp.values.length);
+        assertThat(chreDp.values.length).isEqualTo(apDp.values.length);
         for (int i = 0; i < apDp.values.length; i++) {
             if (apDp.sensor.getType() == Sensor.TYPE_PROXIMITY) {
                 // CHRE proximity values are 0 if near and otherwise are far.

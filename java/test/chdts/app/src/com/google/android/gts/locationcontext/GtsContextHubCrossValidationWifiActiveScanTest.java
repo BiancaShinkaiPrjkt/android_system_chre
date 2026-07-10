@@ -16,6 +16,8 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.NanoAppBinary;
 
@@ -23,7 +25,6 @@ import com.google.android.chre.test.chqts.ChreActiveScanValidatorWifi;
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -52,8 +53,9 @@ public class GtsContextHubCrossValidationWifiActiveScanTest extends GtsContextHu
 
     @Test
     public void runTest() throws InterruptedException {
-        Assert.assertNotNull("mCrossValidator is null. setUp() method must not have been called.",
-                             mCrossValidator);
+        assertWithMessage("mCrossValidator is null. setUp() method must not have been called.")
+                .that(mCrossValidator)
+                .isNotNull();
         mCrossValidator.validate();
     }
 

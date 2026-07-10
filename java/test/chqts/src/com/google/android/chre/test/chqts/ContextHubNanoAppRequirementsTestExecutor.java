@@ -16,11 +16,11 @@
 
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.NanoAppBinary;
 
 import com.google.android.utils.chre.ChreApiTestUtil;
-
-import org.junit.Assert;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -151,8 +151,8 @@ public class ContextHubNanoAppRequirementsTestExecutor extends ContextHubChreApi
         ChreApiTest.ChreSensorFindDefaultOutput response =
                 ChreApiTestUtil.callUnaryRpcMethodSync(
                         getRpcClient(), "chre.rpc.ChreApiTestService.ChreSensorFindDefault", input);
-        Assert.assertTrue(
-                "Did not find sensor with type: " + sensorType, response.getFoundSensor());
+        assertWithMessage("Did not find sensor with type: " + sensorType)
+                .that(response.getFoundSensor()).isTrue();
         return response.getSensorHandle();
     }
 
@@ -171,14 +171,12 @@ public class ContextHubNanoAppRequirementsTestExecutor extends ContextHubChreApi
         ChreApiTest.ChreGetSensorInfoOutput response =
                 ChreApiTestUtil.callUnaryRpcMethodSync(
                         getRpcClient(), "chre.rpc.ChreApiTestService.ChreGetSensorInfo", input);
-        Assert.assertTrue(
-                "Failed to get sensor info for sensor with handle: " + sensorHandle,
-                response.getStatus());
-        Assert.assertTrue(
-                "The sensor with handle: "
+        assertWithMessage("Failed to get sensor info for sensor with handle: " + sensorHandle)
+                .that(response.getStatus()).isTrue();
+        assertWithMessage("The sensor with handle: "
                         + sensorHandle
-                        + " does not sample at a fast enough rate.",
-                response.getMinInterval() <= expectedInterval);
+                        + " does not sample at a fast enough rate.")
+                                .that(response.getMinInterval() <= expectedInterval).isTrue();
     }
 
     /**
@@ -206,13 +204,11 @@ public class ContextHubNanoAppRequirementsTestExecutor extends ContextHubChreApi
                 break;
             }
         }
-        Assert.assertTrue(
-                "Did not find an acceptable audio source with a minimum buffer "
+        assertWithMessage("Did not find an acceptable audio source with a minimum buffer "
                         + "size of "
                         + expectedMinBufferSizeNs
                         + " ns and format: "
-                        + format.name(),
-                foundAcceptableAudioSource);
+                        + format.name()).that(foundAcceptableAudioSource).isTrue();
     }
 
     // TODO(b/262043286): Enable this once BLE is available
@@ -257,8 +253,8 @@ public class ContextHubNanoAppRequirementsTestExecutor extends ContextHubChreApi
         ChreApiTest.Capabilities capabilitiesResponse =
                 ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(), function);
         int capabilities = capabilitiesResponse.getCapabilities();
-        Assert.assertTrue(errorMessage + ": " + capability,
-                (capabilities & capability) != 0);
+        assertWithMessage(errorMessage + ": " + capability)
+                .that((capabilities & capability) != 0).isTrue();
     }
     */
 }

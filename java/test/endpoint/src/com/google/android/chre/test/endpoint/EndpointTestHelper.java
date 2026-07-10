@@ -15,7 +15,7 @@
  */
 package com.google.android.chre.test.endpoint;
 
-import org.junit.Assert;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 /** Utility class for context hub endpoint tests. */
 public class EndpointTestHelper {
@@ -45,7 +45,7 @@ public class EndpointTestHelper {
             loadNanoappTask.run();
             waitTask.run();
         } catch (InterruptedException e) {
-            Assert.fail("Interrupted while waiting for endpoint discovery");
+            assertWithMessage("Interrupted while waiting for endpoint discovery").fail();
         } finally {
             unregisterTask.run();
         }

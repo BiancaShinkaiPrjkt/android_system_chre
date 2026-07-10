@@ -15,6 +15,8 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.NanoApp;
 
 import androidx.test.runner.AndroidJUnit4;
@@ -22,7 +24,6 @@ import androidx.test.runner.AndroidJUnit4;
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
@@ -78,18 +79,21 @@ public class GtsContextHubTrivialNanoAppsTest {
 
         int nanoAppHandle = mContextHubManager.loadNanoApp(app);
         if (expectLoad) {
-            Assert.assertTrue("Failed to load " + nanoAppName,
-                              nanoAppHandle != -1);
+            assertWithMessage("Failed to load " + nanoAppName)
+                    .that(nanoAppHandle != -1)
+                    .isTrue();
         } else {
-            Assert.assertTrue("Incorrectly claimed successful load of " + nanoAppName,
-                              nanoAppHandle == -1);
+            assertWithMessage("Incorrectly claimed successful load of " + nanoAppName)
+                    .that(nanoAppHandle == -1)
+                    .isTrue();
             // This test is done, since the nanoapp never loaded.
             return;
         }
 
         int result = mContextHubManager.unloadNanoApp(nanoAppHandle);
-        Assert.assertEquals("Failed to unload nanoapp " + nanoAppName,
-                            0, result);
+        assertWithMessage("Failed to unload nanoapp " + nanoAppName)
+                .that(result)
+                .isEqualTo(0);
     }
 
     /**

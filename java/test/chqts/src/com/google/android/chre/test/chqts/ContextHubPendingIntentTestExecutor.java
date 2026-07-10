@@ -42,8 +42,6 @@ import android.util.Log;
 import com.google.android.utils.chre.ContextHubBroadcastReceiver;
 import com.google.android.utils.chre.ContextHubServiceTestHelper;
 
-import org.junit.Assert;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.TimeUnit;
@@ -119,7 +117,7 @@ public class ContextHubPendingIntentTestExecutor {
      * same.
      * - Unloads the nanoapp and closes the ContextHubClient.
      * - Creates a ContextHubClient associated with a different nanoapp, and checks that Intent
-     * events are not received for the who_am_i nanoapp.
+     *   events are not received for the who_am_i nanoapp.
      */
     public void basicPendingIntentTest(long sampleNanoAppId) {
         createClient(mNanoAppId);
@@ -137,7 +135,7 @@ public class ContextHubPendingIntentTestExecutor {
             assertThat(getIdFromNanoApp()).isEqualTo(hostEndpointId);
             // ContextHubClient.getId() was introduced in Android T. Check version before calling.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Assert.assertEquals(mContextHubClient.getId(), hostEndpointId);
+                assertThat(mContextHubClient.getId()).isEqualTo(hostEndpointId);
             }
         }
 
@@ -203,7 +201,9 @@ public class ContextHubPendingIntentTestExecutor {
 
     public ContextHubClient createClient(long nanoAppId) {
         mContextHubClient = mTestHelper.createClient(mPendingIntent, nanoAppId);
-        Assert.assertNotNull("Failed to register PendingIntent client", mContextHubClient);
+        assertWithMessage("Failed to register PendingIntent client")
+                .that(mContextHubClient)
+                .isNotNull();
         return mContextHubClient;
     }
 

@@ -15,6 +15,9 @@
  */
 package com.google.android.chre.test.permissions;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.Instrumentation;
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.ContextHubClientCallback;
@@ -30,8 +33,6 @@ import androidx.test.InstrumentationRegistry;
 import com.google.android.chre.nanoapp.proto.ChreTestCommon;
 import com.google.android.chre.nanoapp.proto.PermissionTest;
 import com.google.android.utils.chre.ChreTestUtil;
-
-import org.junit.Assert;
 
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -126,28 +127,33 @@ public class ContextHubChrePermissionsTestExecutor extends ContextHubClientCallb
                 new byte[0] /* messageBody */);
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Failed to send message: result = " + result);
+            assertWithMessage("Failed to send message: result = " + result).fail();
         }
 
         NanoAppMessage rcvdMsg = null;
         try {
             rcvdMsg = mMessageQueue.poll(2, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
 
-        Assert.assertNotNull("Timed out waiting for a message", rcvdMsg);
+        assertWithMessage("Timed out waiting for a message").that(rcvdMsg).isNotNull();
         Log.d(TAG, "Got message from nanoapp: " + rcvdMsg);
 
-        Assert.assertEquals(PermissionTest.MessageType.TEST_RESULT_VALUE, rcvdMsg.getMessageType());
+        assertThat(rcvdMsg.getMessageType())
+                .isEqualTo(PermissionTest.MessageType.TEST_RESULT_VALUE);
         ChreTestCommon.TestResult resultProto =
                 ChreTestCommon.TestResult.parseFrom(rcvdMsg.getMessageBody());
         if (resultProto.hasErrorMessage()) {
-            Assert.assertEquals(new String(resultProto.getErrorMessage().toByteArray(),
-                                           StandardCharsets.UTF_8),
-                                ChreTestCommon.TestResult.Code.PASSED, resultProto.getCode());
+            assertWithMessage(
+                            new String(
+                                    resultProto.getErrorMessage().toByteArray(),
+                                    StandardCharsets.UTF_8))
+                    .that(resultProto.getCode())
+                    .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
         } else {
-            Assert.assertEquals(ChreTestCommon.TestResult.Code.PASSED, resultProto.getCode());
+            assertThat(resultProto.getCode())
+                    .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
         }
     }
 
@@ -159,6 +165,6 @@ public class ContextHubChrePermissionsTestExecutor extends ContextHubClientCallb
             ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
         }
         mContextHubClient.close();
-        Assert.assertFalse(mHubResetDuringTest.get());
+        assertThat(mHubResetDuringTest.get()).isFalse();
     }
 }

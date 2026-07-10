@@ -15,7 +15,7 @@
  */
 package com.google.android.chre.test.chqts;
 
-import org.junit.Assert;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 /**
  * These values come from nanoapps/general_test/test_names.h and
@@ -379,8 +379,8 @@ public class ContextHubTestConstants {
                 }
             }
 
-            Assert.fail("Unknown MessageType (" + value + ") from "
-                        + errorMessage);
+            assertWithMessage("Unknown MessageType (" + value + ") from "
+                        + errorMessage).fail();
             // Will never get here.
             return MessageType.INVALID_MESSAGE_TYPE;
         }

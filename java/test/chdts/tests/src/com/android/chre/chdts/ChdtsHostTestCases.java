@@ -16,6 +16,8 @@
 
 package com.android.chre.chdts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import com.android.compatibility.common.util.ApiLevelUtil;
 import com.android.compatibility.common.util.PropertyUtil;
 import com.android.tradefed.config.Option;
@@ -24,7 +26,6 @@ import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.testtype.junit4.DeviceTestRunOptions;
 
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -149,7 +150,8 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
             } catch (NumberFormatException e) { }
         }
 
-        Assert.assertTrue(fullClassName + " failed.", runDeviceTests(deviceTestRunOptions));
+        assertWithMessage(fullClassName + " failed.")
+                .that(runDeviceTests(deviceTestRunOptions)).isTrue();
     }
 
     private boolean hasSensor(String sensorFeatureName) throws Exception {
@@ -168,7 +170,8 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     // --- Tests below ---
     @Test
     public void testContextHubEnabled() throws Exception {
-        Assert.assertTrue("ContextHub feature not found.", mDevice.hasFeature(FEATURE_CONTEXT_HUB));
+        assertWithMessage("ContextHub feature not found.")
+                .that(mDevice.hasFeature(FEATURE_CONTEXT_HUB)).isTrue();
     }
 
     @Test

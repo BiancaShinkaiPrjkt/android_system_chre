@@ -16,14 +16,14 @@
 
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.NanoAppBinary;
 
 import androidx.annotation.NonNull;
 
 import com.google.android.utils.chre.ChreApiTestUtil;
-
-import org.junit.Assert;
 
 import java.util.List;
 import java.util.Objects;
@@ -74,15 +74,25 @@ public class ContextHubHostEndpointInfoTestExecutor extends ContextHubChreApiTes
                         getRpcClient(), "chre.rpc.ChreApiTestService.ChreGetHostEndpointInfo",
                         input);
         if (!success) {
-            Assert.assertFalse(
-                    "Received host endpoint info for not connected id", response.getStatus());
+            assertWithMessage("Received host endpoint info for not connected id")
+                    .that(response.getStatus())
+                    .isFalse();
         } else {
-            Assert.assertTrue("Did not receive host endpoint info", response.getStatus());
-            Assert.assertEquals("Host endpoint Id mismatch", response.getHostEndpointId(), id);
-            Assert.assertTrue("IsNameValid should be true", response.getIsNameValid());
-            Assert.assertFalse("IsTagValid should be false", response.getIsTagValid());
-            Assert.assertEquals("Host endpoint name mismatch", mContext.getPackageName(),
-                    response.getEndpointName());
+            assertWithMessage("Did not receive host endpoint info")
+                    .that(response.getStatus())
+                    .isTrue();
+            assertWithMessage("Host endpoint Id mismatch")
+                    .that(response.getHostEndpointId())
+                    .isEqualTo(id);
+            assertWithMessage("IsNameValid should be true")
+                    .that(response.getIsNameValid())
+                    .isTrue();
+            assertWithMessage("IsTagValid should be false")
+                    .that(response.getIsTagValid())
+                    .isFalse();
+            assertWithMessage("Host endpoint name mismatch")
+                    .that(response.getEndpointName())
+                    .isEqualTo(mContext.getPackageName());
         }
     }
 
@@ -115,18 +125,21 @@ public class ContextHubHostEndpointInfoTestExecutor extends ContextHubChreApiTes
     private void validateChreHostEndpointNotification(int id,
             @NonNull List<ChreApiTest.GeneralEventsMessage> events) throws Exception {
         Objects.requireNonNull(events);
-        Assert.assertEquals(
-                "Should have exactly receive 1 host endpoint notification",
-                1, events.size());
+        assertWithMessage("Should have exactly receive 1 host endpoint notification")
+                .that(events.size())
+                .isEqualTo(1);
         ChreApiTest.ChreHostEndpointNotification hostEndpointNotification =
                 events.get(0).getChreHostEndpointNotification();
-        Assert.assertTrue(events.get(0).getStatus());
-        Assert.assertEquals("Host endpoint Id mismatch", id,
-                hostEndpointNotification.getHostEndpointId());
+        assertWithMessage("Event status should be true")
+                .that(events.get(0).getStatus())
+                .isTrue();
+        assertWithMessage("Host endpoint Id mismatch")
+                .that(hostEndpointNotification.getHostEndpointId())
+                .isEqualTo(id);
 
-        Assert.assertEquals("Not receive HOST_ENDPOINT_NOTIFICATION_TYPE_DISCONNECT",
-                HOST_ENDPOINT_NOTIFICATION_TYPE_DISCONNECT,
-                hostEndpointNotification.getNotificationType());
+        assertWithMessage("Not receive HOST_ENDPOINT_NOTIFICATION_TYPE_DISCONNECT")
+                .that(hostEndpointNotification.getNotificationType())
+                .isEqualTo(HOST_ENDPOINT_NOTIFICATION_TYPE_DISCONNECT);
     }
 
     /**
@@ -148,7 +161,9 @@ public class ContextHubHostEndpointInfoTestExecutor extends ContextHubChreApiTes
                         getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreConfigureHostEndpointNotifications",
                         request);
-        Assert.assertTrue("Failed to configure host endpoint notification", response.getStatus());
+        assertWithMessage("Failed to configure host endpoint notification")
+                .that(response.getStatus())
+                .isTrue();
     }
 
     /**

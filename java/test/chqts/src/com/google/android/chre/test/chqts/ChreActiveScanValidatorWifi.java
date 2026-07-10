@@ -16,6 +16,8 @@
 
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.NanoAppBinary;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiScanner;
@@ -27,7 +29,6 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.SettingsUtil;
 
-import org.junit.Assert;
 import org.junit.Assume;
 
 import java.util.ArrayList;
@@ -228,7 +229,7 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
                 mSettingsUtil.setLocationMode(true, LOCATION_SETTING_TIMEOUT_SEC);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                Assert.fail("Interrupted while enabling location: " + e.getMessage());
+                assertWithMessage("Interrupted while enabling location: " + e.getMessage()).fail();
             }
         }
 
@@ -255,7 +256,7 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            Assert.fail("Interrupted while waiting for settings: " + e.getMessage());
+            assertWithMessage("Interrupted while waiting for settings: " + e.getMessage()).fail();
         }
     }
 
@@ -465,20 +466,20 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
                 getRpcClient(),
                 "chre.rpc.ChreApiTestService.ChreWifiRequestScanAsync",
                 builder.build());
-        Assert.assertTrue(
-                "Failed to initiate CHRE active scan request via RPC", status.getStatus());
+        assertWithMessage("Failed to initiate CHRE active scan request via RPC")
+                .that(status.getStatus()).isTrue();
     }
 
     private void checkNanoappVersion() {
         int version = ChreTestUtil.getNanoAppVersion(mContextHubManager, mContextHub, mNanoAppId);
-        Assert.assertTrue("Nanoapp version must be >= 0.2.0", version >= 0x00020000);
+        assertWithMessage("Nanoapp version must be >= 0.2.0").that(version >= 0x00020000).isTrue();
     }
 
     private void checkWifiCapabilities() {
         Capabilities capabilities =
                 com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
                         getRpcClient(), "chre.rpc.ChreApiTestService.ChreWifiGetCapabilities");
-        Assert.assertNotNull("Failed to get capabilities from CHRE", capabilities);
+        assertWithMessage("Failed to get capabilities from CHRE").that(capabilities).isNotNull();
         mWifiCapabilities.set(capabilities);
         Assume.assumeTrue("CHRE WiFi Active Scan is not supported",
                 (capabilities.getCapabilities() & WIFI_CAPABILITIES_ON_DEMAND_SCAN) != 0);
@@ -508,8 +509,9 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
     private void waitForApScanResults() throws InterruptedException {
         boolean success = mApScanLatch.get().await(
                 AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for AP scan results", success);
-        Assert.assertTrue("AP active scan reported systemic failure", mApWifiScanSuccess.get());
+        assertWithMessage("Timeout waiting for AP scan results").that(success).isTrue();
+        assertWithMessage("AP active scan reported systemic failure")
+                .that(mApWifiScanSuccess.get()).isTrue();
     }
 
     private void handleAsyncResult(dev.chre.rpc.proto.ChreApiTest.ChreAsyncResult result) {
@@ -728,7 +730,7 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
                 MIN_MATCH_RATE * 100));
 
         // Assert that the overall detection rate meets the minimum required match rate
-        Assert.assertTrue("AP Match Rate too low", matchRate >= MIN_MATCH_RATE);
+        assertWithMessage("AP Match Rate too low").that(matchRate >= MIN_MATCH_RATE).isTrue();
 
         // Step 2: AP Consistency Check
         // Verify that any access point consistently detected by the host AP (in all 5 iterations)
@@ -750,8 +752,8 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
                         bssid, bssidToSsid.get(bssid), TEST_ITERATIONS,
                         TEST_ITERATIONS, avgApRssi, chreCount,
                         TEST_ITERATIONS));
-                Assert.assertTrue("Consistent AP " + bssid + " never found in CHRE",
-                        chreCount > 0);
+                assertWithMessage("Consistent AP " + bssid + " never found in CHRE")
+                        .that(chreCount > 0).isTrue();
             }
         }
 
@@ -764,9 +766,8 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
             Log.i(TAG, String.format(Locale.US,
                     "RSSI Delta Stats -> Mean: %.2f dB, StdDev: %.2f dB",
                     meanDelta, stdDevDelta));
-            Assert.assertTrue(
-                    "RSSI Mean Delta out of bounds: " + meanDelta,
-                    Math.abs(meanDelta) <= RSSI_MEAN_DELTA_LIMIT_DBM);
+            assertWithMessage("RSSI Mean Delta out of bounds: " + meanDelta)
+                    .that(Math.abs(meanDelta) <= RSSI_MEAN_DELTA_LIMIT_DBM).isTrue();
         }
     }
 

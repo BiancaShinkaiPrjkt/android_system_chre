@@ -15,6 +15,8 @@
  */
 package com.google.android.chre.test.setting;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.Instrumentation;
 import android.hardware.location.NanoAppBinary;
 
@@ -22,8 +24,6 @@ import androidx.test.InstrumentationRegistry;
 
 import com.google.android.chre.nanoapp.proto.ChreSettingsTest;
 import com.google.android.utils.chre.ChreTestUtil;
-
-import org.junit.Assert;
 
 /**
  * A test to check for behavior when MIC_DISABLE  settings are changed.
@@ -82,7 +82,7 @@ public class ContextHubMicDisableSettingsTestExecutor {
         try {
             Thread.sleep(2000);   // wait for setting to propagate
         } catch (InterruptedException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
     }
 

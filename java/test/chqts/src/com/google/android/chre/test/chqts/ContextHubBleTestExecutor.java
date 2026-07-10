@@ -53,8 +53,6 @@ import com.google.android.utils.chre.ChreApiTestUtil;
 import com.google.common.collect.ImmutableList;
 import com.google.protobuf.ByteString;
 
-import org.junit.Assert;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HexFormat;
@@ -185,7 +183,7 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
 
         @Override
         public void onScanFailed(int errorCode) {
-            Assert.fail("Failed to start a BLE scan on the host");
+            assertWithMessage("Failed to start a BLE scan on the host").fail();
         }
 
         @Override
