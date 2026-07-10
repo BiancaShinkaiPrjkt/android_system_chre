@@ -62,8 +62,10 @@ import dev.chre.rpc.proto.ChreApiTest.Status;
  * across different power modes and DFS settings.
  *
  * Validation checks:
- * 1. Overall AP Match Rate: At least 70% of APs >= -80 dBm must be detected by CHRE.
- * 2. Strong AP Consistency: Reliable APs (avg RSSI >= -70 dBm) must be consistently seen by CHRE.
+ * 1. Overall AP Match Rate: At least MIN_MATCH_RATE of APs >=
+ *    ELIGIBLE_RSSI_THRESHOLD_DBM must be detected by CHRE.
+ * 2. Strong AP Consistency: Reliable APs (avg RSSI >=
+ *    CONSISTENT_AP_RSSI_THRESHOLD_DBM) must be consistently seen by CHRE.
  * 3. RSSI Accuracy: Matched APs must have bounded mean delta and standard deviation.
  */
 public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
@@ -76,7 +78,7 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
     private static final int CHRE_EVENT_WIFI_SCAN_RESULT = 0x0311;
     private static final int CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN = 2;
 
-    private static final int RSSI_VARIANCE_THRESHOLD_DBM = 15;
+    private static final int RSSI_INDIVIDUAL_TOLERANCE_DBM = 15;
 
     private static final int TEST_ITERATIONS = 5;
     private static final double MIN_MATCH_RATE = 0.70;
@@ -628,47 +630,39 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
     /**
      * Correlates the AP and CHRE scan results for a single iteration.
      *
-     * An AP is counted as part of the validation set if its signal strength is >= -80 dBm.
+     * An AP is counted as part of the validation set if its signal strength is >=
+     * ELIGIBLE_RSSI_THRESHOLD_DBM.
      * It is considered a "match" if CHRE also detects the same AP (by BSSID and SSID) and the
-     * difference in RSSI is within the RSSI_VARIANCE_THRESHOLD_DBM (15 dBm) tolerance.
+     * difference in RSSI is within the RSSI_INDIVIDUAL_TOLERANCE_DBM tolerance.
      *
      * @param r The IterationResult containing scan results from both AP and CHRE.
      * @return MatchStats containing the matching statistics for this iteration.
      */
     private MatchStats computeIterationMatchStats(IterationResult iterationResult) {
         MatchStats stats = new MatchStats();
-
+        // Step 1: Count total eligible APs detected by host
+        for (ScanResult scanResult : iterationResult.mApResults) {
+            if (scanResult.level >= ELIGIBLE_RSSI_THRESHOLD_DBM) {
+                stats.mTotal++;
+            }
+        }
+        // Step 2: Identify CHRE matches within tolerance
         for (ChreWifiScanResult chreResult : iterationResult.mChreResults) {
             String chreBssid = bssidBytesToString(
                     chreResult.getBssid().toByteArray()).toLowerCase(Locale.US);
             ScanResult apMatch = findMatchingApResult(chreBssid, iterationResult.mApResults);
-            if (apMatch != null) {
-                if (chreResult.getSsid().equals(apMatch.SSID)) {
+            if (apMatch != null && chreResult.getSsid().equals(apMatch.SSID)) {
+                if (apMatch.level >= ELIGIBLE_RSSI_THRESHOLD_DBM) {
                     int delta = chreResult.getRssi() - apMatch.level;
-
-                    // Match criteria: AP signal strength must be >= ELIGIBLE_RSSI_THRESHOLD_DBM
-                    if (apMatch.level >= ELIGIBLE_RSSI_THRESHOLD_DBM) {
-                        stats.mTotal++; // Count as an AP that should be found by CHRE
-                        // RSSI delta must be within RSSI_VARIANCE_THRESHOLD_DBM tolerance
-                        if (Math.abs(delta) <= RSSI_VARIANCE_THRESHOLD_DBM) {
+                    if (Math.abs(delta) <= RSSI_INDIVIDUAL_TOLERANCE_DBM) {
+                        if (stats.mMatchedApBssids.add(chreBssid)) {
                             stats.mMatched++;
                             stats.mRssiDeltas.add(delta);
-                            stats.mMatchedApBssids.add(chreBssid);
                         }
                     }
                 }
             }
         }
-
-        for (ScanResult scanResult : iterationResult.mApResults) {
-            String apBssid = scanResult.BSSID.toLowerCase(Locale.US);
-            if (!stats.mMatchedApBssids.contains(apBssid)) {
-                if (scanResult.level >= ELIGIBLE_RSSI_THRESHOLD_DBM) {
-                    stats.mTotal++; // Count as a missed AP that should have been found
-                }
-            }
-        }
-
         return stats;
     }
 
@@ -733,9 +727,9 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
         assertWithMessage("AP Match Rate too low").that(matchRate >= MIN_MATCH_RATE).isTrue();
 
         // Step 2: AP Consistency Check
-        // Verify that any access point consistently detected by the host AP (in all 5 iterations)
-        // with a strong signal (avg RSSI >= -70 dBm) is detected by CHRE at least once
-        // during the test.
+        // Verify that any access point consistently detected by the host AP (in all
+        // TEST_ITERATIONS iterations) with a strong signal (avg RSSI >=
+        // CONSISTENT_AP_RSSI_THRESHOLD_DBM) is detected by CHRE at least once during the test.
         for (Map.Entry<String, List<Integer>> entry : apRssis.entrySet()) {
             String bssid = entry.getKey();
             List<Integer> levels = entry.getValue();
