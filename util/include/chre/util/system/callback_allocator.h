@@ -73,6 +73,11 @@ class CallbackAllocator : public pw::Allocator {
   //! found
   std::optional<CallbackRecord> GetAndRemoveCallbackRecord(void *ptr);
 
+  //! Removes all callback records that match the given function
+  //! @param matchFunc The function to match the records
+  template <typename MatchFunc>
+  void RemoveCallbackRecords(MatchFunc matchFunc);
+
  private:
   //! The callback called on deallocation
   Callback mCallback;
