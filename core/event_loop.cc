@@ -154,8 +154,29 @@ void EventLoop::invokeMessageFreeFunction(uint64_t appId,
     LOGE("Couldn't find app 0x%016" PRIx64 " for message free callback", appId);
     return;
   }
+  invokeMessageFreeFunction(nanoapp, freeFunction, message, messageSize);
+}
+
+void EventLoop::invokeMessageFreeCbByInstanceId(
+    uint16_t instanceId, chreMessageFreeFunction *freeFunction, void *message,
+    size_t messageSize) {
+  Nanoapp *nanoapp = findNanoappByInstanceId(instanceId);
+  if (nanoapp == nullptr) {
+    LOGE("Couldn't find app with instanceId 0x%04" PRIx16
+         " for message free callback",
+         instanceId);
+    return;
+  }
+  invokeMessageFreeFunction(nanoapp, freeFunction, message, messageSize);
+}
+
+void EventLoop::invokeMessageFreeFunction(Nanoapp *nanoapp,
+                                          chreMessageFreeFunction *freeFunction,
+                                          void *message, size_t messageSize) {
+  CHRE_ASSERT(nanoapp != nullptr);
   if (freeFunction == nullptr) {
-    LOGW("Null free function for app 0x%016" PRIx64 ". Skipping", appId);
+    LOGW("Null free function for app instanceId 0x%04" PRIx16 ". Skipping",
+         nanoapp->getInstanceId());
     return;
   }
   auto prevCurrentApp = mCurrentApp;

@@ -303,7 +303,7 @@ bool PlatformBtSocket::isInitialized() {
 }
 
 struct SocketSendContext {
-  uint64_t appId;
+  uint16_t instanceId;
   chreBleSocketPacketFreeFunction *freeCallback;
 };
 
@@ -341,18 +341,18 @@ int32_t PlatformBtSocket::sendSocketPacket(
   if (context == nullptr) {
     LOG_OOM();
     if (freeCallback != nullptr) {
-      BleSocketManager::freeSocketPacket(mAppId, const_cast<void *>(data),
+      BleSocketManager::freeSocketPacket(mInstanceId, const_cast<void *>(data),
                                          length, freeCallback);
     }
     return CHRE_BLE_SOCKET_SEND_STATUS_FAILURE;
   }
-  context->appId = mAppId;
+  context->instanceId = mInstanceId;
   context->freeCallback = freeCallback;
 
   // PW requires the deleter's size must not exceed 4 on a 32-bit system hence
   // the parameters are wrapped in a SocketSendContext
   auto deleter = [context](pw::ByteSpan byteSpan) {
-    BleSocketManager::freeSocketPacket(context->appId, byteSpan.data(),
+    BleSocketManager::freeSocketPacket(context->instanceId, byteSpan.data(),
                                        static_cast<uint16_t>(byteSpan.size()),
                                        context->freeCallback);
     // Call after enqueuing free socket packet event on CHRE's event loop queue
@@ -369,7 +369,7 @@ int32_t PlatformBtSocket::sendSocketPacket(
     LOG_OOM();
     memoryFree(context);
     if (freeCallback != nullptr) {
-      BleSocketManager::freeSocketPacket(mAppId, const_cast<void *>(data),
+      BleSocketManager::freeSocketPacket(mInstanceId, const_cast<void *>(data),
                                          length, freeCallback);
     }
     return CHRE_BLE_SOCKET_SEND_STATUS_FAILURE;

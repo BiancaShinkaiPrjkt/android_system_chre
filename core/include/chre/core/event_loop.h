@@ -154,6 +154,21 @@ class EventLoop : public NonCopyable {
                                  void *message, size_t messageSize);
 
   /**
+   * Invokes a message to host free callback supplied by the given nanoapp
+   * (identified by instance ID). Ensures that the calling context is updated
+   * appropriately.
+   *
+   * @param instanceId Identifies the nanoapp that sent this message and
+   * supplied the free callback
+   * @param freeFunction The non-null message free callback given by the nanoapp
+   * @param message Pointer to the message data
+   * @param messageSize Size of the message
+   */
+  void invokeMessageFreeCbByInstanceId(uint16_t instanceId,
+                                       chreMessageFreeFunction *freeFunction,
+                                       void *message, size_t messageSize);
+
+  /**
    * Invokes the Nanoapp's start callback, and if successful, adds it to the
    * set of Nanoapps managed by this EventLoop. This function must only be
    * called from the context of the thread that runs this event loop (i.e. from
@@ -517,6 +532,13 @@ class EventLoop : public NonCopyable {
    * Delivers the next event pending to the Nanoapp.
    */
   void deliverNextEvent(const UniquePtr<Nanoapp> &app, Event *event);
+
+  /**
+   * Internal helper to set mCurrentApp context and invoke the free callback.
+   */
+  void invokeMessageFreeFunction(Nanoapp *nanoapp,
+                                 chreMessageFreeFunction *freeFunction,
+                                 void *message, size_t messageSize);
 
 #if !CHRE_PLATFORM_EVENT_LOOP_ENABLED
   /**
