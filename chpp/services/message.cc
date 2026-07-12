@@ -591,9 +591,11 @@ void ChppMsgEndpointCallbacks::onEndpointReady(uint64_t hubId,
     notification->header.error = CHPP_APP_ERROR_NONE;
 
     notification->header.command = CHPP_MESSAGE_ON_ENDPOINT_READY;
+    notification->params.fromEndpointId =
+        gMsgServiceContext.endpointInfo.endpointId;
     notification->params.hubId = hubId;
     notification->params.endpointId = endpointId;
-
+    notification->params.enable = true;
     chppEnqueueTxDatagramOrFail(
         gMsgServiceContext.service.appContext->transportContext, notification,
         sizeof(*notification));
@@ -618,8 +620,11 @@ void ChppMsgEndpointCallbacks::onServiceReady(uint64_t hubId,
     notification->header.error = CHPP_APP_ERROR_NONE;
 
     notification->header.command = CHPP_MESSAGE_ON_SERVICE_READY;
+    notification->params.fromEndpointId =
+        gMsgServiceContext.endpointInfo.endpointId;
     notification->params.hubId = hubId;
     notification->params.endpointId = endpointId;
+    notification->params.enable = true;
     strncpy(notification->params.serviceDescriptor, serviceDescriptor,
             sizeof(notification->params.serviceDescriptor) - 1);
     notification->params
@@ -700,6 +705,8 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
     notification->header.error = CHPP_APP_ERROR_NONE;
 
     notification->header.command = CHPP_MESSAGE_ON_MESSAGE_RECEIVED;
+    notification->params.fromEndpointId =
+        gMsgServiceContext.endpointInfo.endpointId;
     notification->params.messageType = messageType;
     notification->params.messagePermissions = messagePermissions;
     notification->params.sessionId = sessionId;
