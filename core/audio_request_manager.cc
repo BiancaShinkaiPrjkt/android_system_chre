@@ -181,12 +181,14 @@ bool AudioRequestManager::doConfigureSource(uint16_t instanceId,
                                             uint32_t handle, bool enable,
                                             uint32_t numSamples,
                                             Nanoseconds deliveryInterval) {
+  AudioRequestList &requestList = mAudioRequestLists[handle];
+  requestList.nextAudioRequest = nullptr;
+
   size_t requestIndex;
   size_t requestInstanceIdIndex;
   auto *audioRequest = findAudioRequestByInstanceId(
       handle, instanceId, &requestIndex, &requestInstanceIdIndex);
 
-  AudioRequestList &requestList = mAudioRequestLists[handle];
   size_t lastNumRequests = requestList.requests.size();
 
   bool success = false;
