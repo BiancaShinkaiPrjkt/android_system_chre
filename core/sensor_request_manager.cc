@@ -635,6 +635,10 @@ void SensorRequestManager::logSensorRequestLogsToBuffer(
   for (int8_t i = static_cast<int8_t>(mSensorRequestLogs.size()) - 1; i >= 0;
        i--) {
     const auto &log = mSensorRequestLogs[static_cast<size_t>(i)];
+    if (log.sensorHandle >= mSensors.size()) {
+      LOGE("Invalid sensor handle %" PRIu32 " in sensor request log", log.sensorHandle);
+      continue;
+    }
     const Sensor &sensor = mSensors[log.sensorHandle];
     debugDump.print("  ts=%" PRIu64 " instanceId=0x%" PRIx16
                     " type=%s idx=%" PRIu8 " mask=0x%" PRIx16 " mode=%s",
@@ -661,6 +665,11 @@ void SensorRequestManager::logSensorSamplingStatusLogsToBuffer(
   for (int8_t i = static_cast<int8_t>(mSensorSamplingUpdateLogs.size()) - 1;
        i >= 0; i--) {
     const auto &log = mSensorSamplingUpdateLogs[static_cast<size_t>(i)];
+    if (log.sensorHandle >= mSensors.size()) {
+      LOGE("Invalid sensor handle %" PRIu32 " in sensor sampling status log",
+           log.sensorHandle);
+      continue;
+    }
     const Sensor &sensor = mSensors[log.sensorHandle];
     debugDump.print("  ts=%" PRIu64 " type=%s idx=%" PRIu8 " mask=0x%" PRIx16
                     " enable=%s intervalNs=%" PRIu64 " latencyNs=%" PRIu64,
