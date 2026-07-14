@@ -1226,6 +1226,41 @@ TEST_F(QueueTest, ProducerStop) {
   EXPECT_EQ(consumerManager.getNumConsumers(), 0);
 }
 
+TEST_F(QueueTest, VariableDataBlockCapacityRestriction) {
+  constexpr size_t kHdrSize = sizeof(internal::VariableElementHeader);
+
+  // Capacity that is already a multiple should remain unchanged.
+  EXPECT_EQ(internal::variableDataBlockCapacity(kHdrSize * 2), kHdrSize * 2);
+
+  // Capacity that is not a multiple should be rounded down.
+  EXPECT_EQ(internal::variableDataBlockCapacity(kHdrSize * 2 + 1),
+            kHdrSize * 2);
+  EXPECT_EQ(internal::variableDataBlockCapacity(kHdrSize * 2 + kHdrSize - 1),
+            kHdrSize * 2);
+
+  // Zero capacity.
+  EXPECT_EQ(internal::variableDataBlockCapacity(0), 0);
+}
+
+TEST_F(QueueTest, VariableDataQueueCapacityRestriction) {
+  constexpr size_t kHdrSize = sizeof(internal::VariableElementHeader);
+
+  // Initialize with a capacity that is not a multiple of the header size.
+  size_t requestedCapacity = kHdrSize * 4 + 3;
+  size_t expectedCapacityPerBlock = kHdrSize * 4;
+
+  auto maybeProducer = VariableDataProducer::createLocal(
+      {{.base = base(), .size = size()}, .allocator = &mAllocator},
+      requestedCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+      kEmptyLocalNotifyArgs);
+
+  ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
+
+  // Verify that the capacity is rounded down.
+  EXPECT_EQ(maybeProducer->capacity(),
+            expectedCapacityPerBlock * kBaseMinBlockCount);
+}
+
 TEST_F(QueueTest, VariableDataPushPop) {
   std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};

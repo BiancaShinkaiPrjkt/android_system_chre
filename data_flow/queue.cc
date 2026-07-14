@@ -2130,9 +2130,10 @@ VariableDataProducer::VariableDataProducer(
     pw::Allocator *localAllocator)
     : ProducerBase(region, queue,
                    internal::variableDataBlockLayout(blockCapacity),
-                   blockCapacity, offsetof(internal::VariableDataBlock, data),
-                   maxBlockCount, minBlockCount, dataNotifier,
-                   std::move(remoteNotifyFn), memAccess, localAllocator) {}
+                   internal::variableDataBlockCapacity(blockCapacity),
+                   offsetof(internal::VariableDataBlock, data), maxBlockCount,
+                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
+                   memAccess, localAllocator) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
@@ -2155,6 +2156,7 @@ pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
   PW_ASSERT(size == totalSize);
   PW_TRY_ASSIGN(auto reservation, reserveNoCheck(baseSize));
+  PW_ASSERT(reservation.size() >= sizeof(internal::VariableElementHeader));
   mCurrentHdrPtr =
       reinterpret_cast<internal::VariableElementHeader *>(reservation.data());
   reservation = reservation.subspan(sizeof(internal::VariableElementHeader));

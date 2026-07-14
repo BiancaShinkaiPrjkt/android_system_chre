@@ -139,15 +139,20 @@ struct VariableDataBlock {
   alignas(VariableElementHeader) std::byte data[];
 };
 
+/** @return the effective capacity of a VariableDataBlock */
+constexpr size_t variableDataBlockCapacity(size_t blockCapacity) {
+  // Ensure that the element header size is a power of 2.
+  constexpr auto kLeftoverBits = sizeof(VariableElementHeader) - 1;
+  static_assert((sizeof(VariableElementHeader) & kLeftoverBits) == 0);
+  // Round down the block capacity to a multiple of the element header size
+  // (power-of-2) to ensure that an element header is never split across blocks.
+  return blockCapacity & ~kLeftoverBits;
+}
+
 /** @return Layout for allocating VariableDataBlocks using pw::Allocator. */
 constexpr pw::allocator::Layout variableDataBlockLayout(size_t blockCapacity) {
-  constexpr auto kHdrAlignment = alignof(VariableElementHeader);
-  constexpr auto kUnalignedBits = kHdrAlignment - 1;
-  // Round up the block capacity to a multiple of the element header alignment
-  // (power-of-2) to ensure that an element header is never split in an
-  // alignment-breaking way.
-  auto size = (blockCapacity + kUnalignedBits) & ~kUnalignedBits;
-  return pw::allocator::Layout(offsetof(VariableDataBlock, data) + size,
+  return pw::allocator::Layout(offsetof(VariableDataBlock, data) +
+                                   variableDataBlockCapacity(blockCapacity),
                                alignof(VariableDataBlock));
 }
 
