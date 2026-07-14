@@ -148,6 +148,14 @@ class Manager {
   void handleWwanCellInfoResult(const chreWwanCellInfoResult *result);
 
   /**
+   * Retries a WWAN cell info request after a delay.
+   *
+   * @param delayNs The delay in nanoseconds before retrying.
+   * @return true if the retry timer was successfully set.
+   */
+  bool retryWwanCellInfoRequest(uint64_t delayNs);
+
+  /**
    * @param result The WiFi scan event result.
    */
   void handleWifiScanResult(const chreWifiScanEvent *result);

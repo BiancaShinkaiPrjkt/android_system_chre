@@ -553,6 +553,20 @@ void Manager::handleGnssAsyncResult(const chreAsyncResult *result) {
   sendTestResult(mTestSession->hostEndpointId, success);
 }
 
+bool Manager::retryWwanCellInfoRequest(uint64_t delayNs) {
+  mWwanRequestRetries++;
+  gWwanRequestRetryTimerHandle =
+      chreTimerSet(delayNs, &kWwanRequestRetryTimerCookie, /*oneShot=*/true);
+  if (gWwanRequestRetryTimerHandle != CHRE_TIMER_INVALID) {
+    LOGW("Retrying WWAN cell info request after delay=%" PRIu64
+         "ns, num_retries=%" PRIu8 "/%" PRIu8,
+         delayNs, mWwanRequestRetries, kMaxWwanRequestRetries);
+    return true;
+  }
+  LOGE("Failed to set WWAN cell info retry timer");
+  return false;
+}
+
 void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
   bool success = false;
   // For WWAN, we treat "DISABLED" as success but with empty results, per
@@ -563,7 +577,16 @@ void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
   } else if (result->cookie != &kWwanCellInfoCookie) {
     LOGE("Unexpected cookie on WWAN cell info result");
   } else if (result->errorCode != CHRE_ERROR_NONE) {
-    LOGE("WWAN cell info result failed: error code %" PRIu8, result->errorCode);
+    if (result->errorCode != CHRE_ERROR && result->errorCode != CHRE_ERROR_BUSY) {
+      LOGE("WWAN cell info result failed: error code %" PRIu8, result->errorCode);
+    } else if (mWwanRequestRetries >= kMaxWwanRequestRetries) {
+      LOGE("Reached max WWAN request retries. error code %" PRIu8, result->errorCode);
+    } else {
+      LOGW("WWAN cell info request failed with %" PRIu8, result->errorCode);
+      if (retryWwanCellInfoRequest(kOneSecondInNanoseconds * 2)) {
+        return;
+      }
+    }
   } else if (mTestSession->featureState == FeatureState::DISABLED &&
              result->cellInfoCount > 0) {
     // Allow some retries to wait for the modem to clear the cell info cache.
@@ -573,19 +596,11 @@ void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
           "limit (%" PRIu8 "), cell_info_count= %" PRIu8,
           kMaxWwanRequestRetries, result->cellInfoCount);
     } else {
-      mWwanRequestRetries++;
-      uint64_t delay = kOneSecondInNanoseconds * 1;
-      gWwanRequestRetryTimerHandle =
-          chreTimerSet(delay, &kWwanRequestRetryTimerCookie, /*oneShot=*/true);
-      if (gWwanRequestRetryTimerHandle != CHRE_TIMER_INVALID) {
-        LOGW("WWAN cell info result should be empty when disabled: count %" PRIu8
-            " Retrying after delay=%" PRIu64 "ns, num_retries=%" PRIu8
-            "/%" PRIu8,
-            result->cellInfoCount, delay, mWwanRequestRetries,
-            kMaxWwanRequestRetries);
+      LOGW("WWAN cell info result should be empty when disabled: count %" PRIu8,
+           result->cellInfoCount);
+      if (retryWwanCellInfoRequest(kOneSecondInNanoseconds * 1)) {
         return;
       }
-      LOGE("Failed to set WWAN cell info retry timer");
     }
   } else {
     success = true;
