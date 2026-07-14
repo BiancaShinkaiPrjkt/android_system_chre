@@ -15,13 +15,14 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import androidx.test.runner.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
-import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.runner.RunWith;
@@ -103,11 +104,12 @@ public class GtsContextHubNanoAppInfoEventsNanoAppTest
                     buffer.getLong();
                     performerInstanceId = buffer.getInt();
                 } catch (BufferUnderflowException ex) {
-                    Assert.fail("Not enough data provided in CONTINUE message");
+                    assertWithMessage("Not enough data provided in CONTINUE message").fail();
                 }
 
-                Assert.assertFalse("Too much data provided in CONTINUE message",
-                        buffer.hasRemaining());
+                assertWithMessage("Too much data provided in CONTINUE message")
+                        .that(buffer.hasRemaining())
+                        .isFalse();
 
                 buffer = ByteBuffer.allocate(4)
                         .order(ByteOrder.LITTLE_ENDIAN)

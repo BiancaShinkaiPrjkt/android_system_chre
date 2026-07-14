@@ -15,6 +15,8 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
@@ -94,7 +96,7 @@ public class ContextHubSendMessageToHostTestExecutor extends ContextHubGeneralTe
                 break;
 
             case 4:
-                assertEquals("Expected zero length data", 0, data.length);
+                assertWithMessage("Expected zero length data").that(data.length).isEqualTo(0);
                 break;
 
             case 5:
@@ -158,12 +160,19 @@ public class ContextHubSendMessageToHostTestExecutor extends ContextHubGeneralTe
     }
 
     private void checkSmallData(byte[] data) {
-        assertEquals("Wrong small data length in stage " + mStageCount,
-                SMALL_DATA_LENGTH, data.length);
+        assertWithMessage("Wrong small data length in stage " + mStageCount)
+                .that(data.length)
+                .isEqualTo(SMALL_DATA_LENGTH);
         for (int i = 0; i < data.length; i++) {
-            assertEquals("Bad data " + data[i] + " at index " + i
-                            + " in stage " + mStageCount,
-                    RAW_DATA_BYTE, data[i]);
+            assertWithMessage(
+                            "Bad data "
+                                    + data[i]
+                                    + " at index "
+                                    + i
+                                    + " in stage "
+                                    + mStageCount)
+                    .that(data[i])
+                    .isEqualTo(RAW_DATA_BYTE);
         }
     }
 
@@ -178,11 +187,13 @@ public class ContextHubSendMessageToHostTestExecutor extends ContextHubGeneralTe
     private void checkLargeData(byte[] data) {
         assertTrue("checkLargeData called without mMessageMaxSize",
                 mMessageMaxSize != 0);
-        assertEquals("checkLargeData has bad data length",
-                mMessageMaxSize, data.length);
+        assertWithMessage("checkLargeData has bad data length")
+                .that(data.length)
+                .isEqualTo(mMessageMaxSize);
         for (int i = 0; i < data.length; i++) {
-            assertEquals("Failed raw data check at index " + i,
-                    RAW_DATA_BYTE, data[i]);
+            assertWithMessage("Failed raw data check at index " + i)
+                    .that(data[i])
+                    .isEqualTo(RAW_DATA_BYTE);
         }
     }
 

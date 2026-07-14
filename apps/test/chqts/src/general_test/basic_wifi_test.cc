@@ -175,8 +175,7 @@ void validateFreqAndChannel(uint32_t centerFrequency, uint8_t band,
 }
 
 /**
- * Validates centerFreqPrimary and centerFreqSecondary
- * TODO(b/396133301): add test when channelWidth is 20, 40, 80, or 160 MHz
+ * Validates centerFreqPrimary and centerFreqSecondary.
  */
 void validateCenterFreq(const chreWifiScanResult &result, uint32_t apiVersion) {
   if (result.channelWidth == CHRE_WIFI_CHANNEL_WIDTH_20_MHZ) {

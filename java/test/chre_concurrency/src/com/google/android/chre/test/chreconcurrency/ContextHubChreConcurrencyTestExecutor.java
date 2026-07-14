@@ -17,13 +17,12 @@
 package com.google.android.chre.test.chreconcurrency;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.hardware.location.NanoAppBinary;
 
 import com.google.android.chre.test.chqts.ContextHubChreApiTestExecutor;
 import com.google.android.utils.chre.ChreApiTestUtil;
-
-import org.junit.Assert;
 
 import java.util.Arrays;
 import java.util.List;
@@ -104,7 +103,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         for (int i = 0; i < events.size(); ++i) {
             List<ChreApiTest.GeneralEventsMessage> eventsFromNanoapp = events.get(i);
             assertThat(eventsFromNanoapp).isNotNull();
-            Assert.assertEquals(eventsFromNanoapp.size(), NUM_EVENTS_TO_GATHER);
+            assertThat(eventsFromNanoapp.size()).isEqualTo(NUM_EVENTS_TO_GATHER);
             assertSensorIntervalsAreCorrect(accelerometerHandle, eventsFromNanoapp,
                     configureInputs.get(i).getInterval());
         }
@@ -126,11 +125,11 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
 
         Integer accelerometerHandle = null;
         for (ChreApiTest.ChreSensorFindDefaultOutput response: responses) {
-            Assert.assertTrue(response.getFoundSensor());
+            assertThat(response.getFoundSensor()).isTrue();
             if (accelerometerHandle == null) {
                 accelerometerHandle = response.getSensorHandle();
             } else {
-                Assert.assertEquals(accelerometerHandle.intValue(), response.getSensorHandle());
+                assertThat(response.getSensorHandle()).isEqualTo(accelerometerHandle.intValue());
             }
         }
         assertThat(accelerometerHandle).isNotNull();
@@ -158,7 +157,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
             if (minInterval == null) {
                 minInterval = accelerometerInfo.getMinInterval();
             } else {
-                Assert.assertEquals(minInterval.longValue(), accelerometerInfo.getMinInterval());
+                assertThat(accelerometerInfo.getMinInterval()).isEqualTo(minInterval.longValue());
             }
         }
 
@@ -197,7 +196,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
                 "chre.rpc.ChreApiTestService.ChreSensorConfigure", configureInputs);
         assertThat(responses).isNotNull();
         for (ChreApiTest.Status response: responses) {
-            Assert.assertTrue(response.getStatus());
+            assertThat(response.getStatus()).isTrue();
         }
 
         return configureInputs;
@@ -222,7 +221,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         mIntervalSumNs = 0;
         mTimestampCount = 0;
         for (ChreApiTest.GeneralEventsMessage event: events) {
-            Assert.assertTrue(event.getStatus());
+            assertThat(event.getStatus()).isTrue();
             if (event.hasChreSensorThreeAxisData()) {
                 lastReadingTimestamp = handleChreSensorThreeAxisData(event, requestedIntervalNs,
                         lastReadingTimestamp, accelerometerHandle);
@@ -236,7 +235,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
                 requestedIntervalNs = handleChreSensorSamplingStatusEvent(event,
                         requestedIntervalNs, accelerometerHandle);
             } else {
-                Assert.fail("Event does not contain any requested data.");
+                assertWithMessage("Event does not contain any requested data.").fail();
             }
         }
 
@@ -255,7 +254,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
     private Long handleChreSensorThreeAxisData(ChreApiTest.GeneralEventsMessage event,
             long requestedIntervalNs, Long lastReadingTimestamp, int accelerometerHandle) {
         ChreApiTest.ChreSensorThreeAxisData data = event.getChreSensorThreeAxisData();
-        Assert.assertEquals(data.getHeader().getSensorHandle(), accelerometerHandle);
+        assertThat(data.getHeader().getSensorHandle()).isEqualTo(accelerometerHandle);
         assertThat(data.getReadingsCount()).isGreaterThan(0);
 
         for (int i = 0; i < data.getReadingsCount(); ++i) {
@@ -289,7 +288,7 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
             long requestedIntervalNs, int accelerometerHandle) {
         ChreApiTest.ChreSensorSamplingStatusEvent samplingStatusEvent =
                 event.getChreSensorSamplingStatusEvent();
-        Assert.assertEquals(samplingStatusEvent.getSensorHandle(), accelerometerHandle);
+        assertThat(samplingStatusEvent.getSensorHandle()).isEqualTo(accelerometerHandle);
         ChreApiTest.ChreSensorSamplingStatus samplingStatus = samplingStatusEvent.getStatus();
         return samplingStatus.getEnabled() ? samplingStatus.getInterval() : requestedIntervalNs;
     }
@@ -307,8 +306,8 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         }
 
         double averageIntervalNs = mIntervalSumNs / mTimestampCount;
-        Assert.assertTrue("Invalid average timestamp between samples: averageIntervalNs: "
-                + averageIntervalNs + ", requestedIntervalNs: " + requestedIntervalNs,
-                averageIntervalNs <= requestedIntervalNs * JITTER_MULTIPLIER);
+        assertWithMessage("Invalid average timestamp between samples: averageIntervalNs: "
+                + averageIntervalNs + ", requestedIntervalNs: " + requestedIntervalNs)
+                .that(averageIntervalNs <= requestedIntervalNs * JITTER_MULTIPLIER).isTrue();
     }
 }

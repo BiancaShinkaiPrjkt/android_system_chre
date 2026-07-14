@@ -16,6 +16,8 @@
 
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -32,7 +34,6 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.SettingsUtil;
 
-import org.junit.Assert;
 import org.junit.Assume;
 
 import java.nio.ByteBuffer;
@@ -257,13 +258,12 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            Assert.fail("Interrupted while waiting for settings to propagate: "
-                    + e.getMessage());
+            assertWithMessage("Interrupted while waiting for settings to propagate: "
+                    + e.getMessage()).fail();
         }
-        Assert.assertTrue("Settings did not propagate in time",
-                mSettingsUtil.isWifiEnabled()
+        assertWithMessage("Settings did not propagate in time").that(mSettingsUtil.isWifiEnabled()
                         && mSettingsUtil.isWifiScanningAlwaysEnabled()
-                        && mSettingsUtil.isLocationEnabled());
+                        && mSettingsUtil.isLocationEnabled()).isTrue();
     }
 
     /**
@@ -304,14 +304,14 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     private void checkNanoappVersion() {
         int version = ChreTestUtil.getNanoAppVersion(mContextHubManager, mContextHub, mNanoAppId);
         Log.i(TAG, "Nanoapp version: " + Integer.toHexString(version));
-        Assert.assertTrue("Nanoapp version must be >= 0.1.0", version >= 0x00010000);
+        assertWithMessage("Nanoapp version must be >= 0.1.0").that(version >= 0x00010000).isTrue();
     }
 
     private void checkWifiCapabilities() {
         Capabilities capabilities =
                 com.google.android.utils.chre.ChreApiTestUtil.callUnaryRpcMethodSync(
                         getRpcClient(), "chre.rpc.ChreApiTestService.ChreWifiGetCapabilities");
-        Assert.assertNotNull("Failed to get capabilities from CHRE", capabilities);
+        assertWithMessage("Failed to get capabilities from CHRE").that(capabilities).isNotNull();
         mWifiCapabilities.set(capabilities);
         Assume.assumeTrue("CHRE WiFi is not enabled", chreWifiHasCapabilities(capabilities));
     }
@@ -352,20 +352,21 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
     private void configureAndVerifyScanMonitor() throws InterruptedException {
         Status status = configureScanMonitorRpc(true);
-        Assert.assertTrue("Failed to configure scan monitor", status.getStatus());
+        assertWithMessage("Failed to configure scan monitor").that(status.getStatus()).isTrue();
 
         Result configResult = mResultQueue.poll(
                 AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
-        Assert.assertNotNull("Timeout waiting for scan monitor configuration", configResult);
-        Assert.assertTrue(configResult.mErrorMessage,
-                configResult.mStatus == Result.Status.ASYNC_PASS);
+        assertWithMessage("Timeout waiting for scan monitor configuration")
+                .that(configResult).isNotNull();
+        assertWithMessage(configResult.mErrorMessage)
+                .that(configResult.mStatus == Result.Status.ASYNC_PASS).isTrue();
 
         // Clear any events that might have been received before/during configuration
         mResultQueue.clear();
     }
 
     private void startApScanAndVerifyEarlyBatches() throws InterruptedException {
-        Assert.assertTrue("Wifi manager start scan failed", mWifiManager.startScan());
+        assertWithMessage("Wifi manager start scan failed").that(mWifiManager.startScan()).isTrue();
         waitForApScanResults();
 
         synchronized (mChreScanBatches) {
@@ -503,8 +504,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                             success = true;
                             break;
                         } else {
-                            Assert.fail("Host rescan retry failed. Last error: "
-                                    + result.mErrorMessage);
+                            assertWithMessage("Host rescan retry failed. Last error: "
+                                    + result.mErrorMessage).fail();
                         }
                     }
                 }
@@ -515,8 +516,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                         success = true;
                         break;
                     }
-                    Assert.fail("CHRE scan results verification failed (Abort): "
-                            + lastError);
+                    assertWithMessage("CHRE scan results verification failed (Abort): "
+                            + lastError).fail();
                 }
 
                 Log.w(TAG, "Received failed result, keeping waiting: " + lastError);
@@ -527,8 +528,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
             success = true;
         }
 
-        Assert.assertTrue("CHRE scan results verification failed. Last error: " + lastError,
-                success);
+        assertWithMessage("CHRE scan results verification failed. Last error: " + lastError)
+                .that(success).isTrue();
     }
 
     /**
@@ -547,8 +548,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     private void waitForApScanResults() throws InterruptedException {
         boolean success = mAwaitApWifiSetupScan.await(AWAIT_WIFI_SCAN_RESULT_TIMEOUT_SEC,
                                                       TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for AP scan results", success);
-        Assert.assertTrue("AP wifi scan failed", mApWifiScanSuccess.get());
+        assertWithMessage("Timeout waiting for AP scan results").that(success).isTrue();
+        assertWithMessage("AP wifi scan failed").that(mApWifiScanSuccess.get()).isTrue();
     }
 
     private void handleAsyncResult(dev.chre.rpc.proto.ChreApiTest.ChreAsyncResult result) {

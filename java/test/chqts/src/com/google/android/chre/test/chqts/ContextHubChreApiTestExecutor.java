@@ -16,6 +16,9 @@
 
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.Context;
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.ContextHubClientCallback;
@@ -28,8 +31,6 @@ import androidx.test.InstrumentationRegistry;
 import com.google.android.utils.chre.ChreApiTestUtil;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.pigweed.ChreRpcClient;
-
-import org.junit.Assert;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -114,9 +115,9 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
      */
     private void initializeContextHub() {
         mContextHubManager = mContext.getSystemService(ContextHubManager.class);
-        Assert.assertTrue(mContextHubManager != null);
+        assertThat(mContextHubManager).isNotNull();
         List<ContextHubInfo> contextHubs = mContextHubManager.getContextHubs();
-        Assert.assertTrue(contextHubs.size() > 0);
+        assertThat(contextHubs.size() > 0).isTrue();
         mContextHub = contextHubs.get(0);
         mContextHubClient = mContextHubManager.createClient(mContextHub, this);
     }
@@ -154,7 +155,7 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
     /** Cleans up the test, should be invoked in e.g. @After method. */
     public void deinit() {
         if (mChreReset.get()) {
-            Assert.fail("CHRE reset during the test");
+            assertWithMessage("CHRE reset during the test").fail();
         }
 
         for (NanoAppBinary nanoapp: mNanoAppBinaries) {

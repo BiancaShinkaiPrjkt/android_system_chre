@@ -49,7 +49,6 @@ import androidx.test.InstrumentationRegistry;
 
 import com.google.android.utils.chre.ChreTestUtil;
 
-import org.junit.Assert;
 import org.junit.Assume;
 
 import java.nio.ByteBuffer;
@@ -137,7 +136,8 @@ public class ContextHubEndpointDataFlowExecutor {
             try {
                 return mSessionQueue.poll(TIMEOUT_SESSION_OPEN_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                Assert.fail("InterruptedException in waitForEndpointSession: " + e.getMessage());
+                assertWithMessage("InterruptedException in waitForEndpointSession: "
+                        + e.getMessage()).fail();
                 return null;
             }
         }
@@ -146,7 +146,8 @@ public class ContextHubEndpointDataFlowExecutor {
             try {
                 return mSessionRequestQueue.poll(TIMEOUT_SESSION_OPEN_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                Assert.fail("InterruptedException in waitForOpenSessionRequest: " + e.getMessage());
+                assertWithMessage("InterruptedException in waitForOpenSessionRequest: "
+                        + e.getMessage()).fail();
                 return null;
             }
         }
@@ -155,7 +156,8 @@ public class ContextHubEndpointDataFlowExecutor {
             try {
                 return mSessionCloseQueue.poll(TIMEOUT_SESSION_OPEN_SECONDS, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
-                Assert.fail("InterruptedException in waitForCloseSession: " + e.getMessage());
+                assertWithMessage("InterruptedException in waitForCloseSession: " + e.getMessage())
+                        .fail();
                 return null;
             }
         }
@@ -226,12 +228,13 @@ public class ContextHubEndpointDataFlowExecutor {
                     assertThat(dataFlowData).isNotNull();
                     mData.add(dataFlowData);
                 } catch (TimeoutException e) {
-                    Assert.fail("Timed out waiting for data flow sink" + e.getMessage());
+                    assertWithMessage("Timed out waiting for data flow sink" + e.getMessage())
+                            .fail();
                 }
             } else if (event == DataFlowCallback.SINK_EVENT_STOPPED) {
-                Assert.fail("Sink stopped unexpectedly");
+                assertWithMessage("Sink stopped unexpectedly").fail();
             } else {
-                Assert.fail("Unexpected sink event: " + event);
+                assertWithMessage("Unexpected sink event: " + event).fail();
             }
         }
 
@@ -252,7 +255,8 @@ public class ContextHubEndpointDataFlowExecutor {
                 }
                 return sinkAndSourceInfo.mSink;
             } catch (InterruptedException e) {
-                Assert.fail("InterruptedException in waitForNewSink: " + e.getMessage());
+                assertWithMessage("InterruptedException in waitForNewSink: " + e.getMessage())
+                        .fail();
                 return null;
             }
         }
@@ -263,7 +267,8 @@ public class ContextHubEndpointDataFlowExecutor {
                 assertThat(data).isNotNull();
                 return data;
             } catch (InterruptedException e) {
-                Assert.fail("InterruptedException in waitForNewData: " + e.getMessage());
+                assertWithMessage("InterruptedException in waitForNewData: " + e.getMessage())
+                        .fail();
                 return null;
             }
         }
@@ -487,7 +492,7 @@ public class ContextHubEndpointDataFlowExecutor {
                     offloadEndpointInfo,
                     DataFlowNewDataAlertPolicy.createStreamingPolicy(),
                     /* canOverwrite= */ false, session, message);
-            Assert.assertNotNull(txn);
+            assertThat(txn).isNotNull();
 
             try {
                 ContextHubTransaction.Response<Void> txnResponse =
@@ -495,8 +500,8 @@ public class ContextHubEndpointDataFlowExecutor {
                 assertThat(txnResponse).isNotNull();
                 assertThat(txnResponse.getResult()).isEqualTo(ContextHubTransaction.RESULT_SUCCESS);
             } catch (InterruptedException | TimeoutException e) {
-                Assert.fail("InterruptedException or TimeoutException in waitForResponse: "
-                            + e.getMessage());
+                assertWithMessage("InterruptedException or TimeoutException in waitForResponse: "
+                            + e.getMessage()).fail();
                 return;
             }
         } else {
@@ -589,7 +594,7 @@ public class ContextHubEndpointDataFlowExecutor {
             DataFlowCallback dataCallback,
             Executor executor,
             Collection<HubServiceInfo> serviceList) {
-        Assert.assertNotNull(serviceList);
+        assertThat(serviceList).isNotNull();
         Context context = InstrumentationRegistry.getTargetContext();
         HubEndpoint.Builder builder = new HubEndpoint.Builder(context);
         builder.setTag(TAG);

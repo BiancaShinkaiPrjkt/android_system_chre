@@ -17,6 +17,9 @@ package com.google.android.chre.test.rpc_service;
 
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -32,8 +35,6 @@ import android.hardware.location.NanoAppState;
 
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.pigweed.ChreRpcClient;
-
-import org.junit.Assert;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -122,11 +123,11 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
         for (NanoAppState state : stateList) {
             if (ChreRpcClient.hasService(state, mNanoAppId, RPC_SERVICE_ID, RPC_SERVICE_VERSION)) {
                 // The service is provided only by the test nanoapp.
-                Assert.assertFalse(serviceFound);
+                assertThat(serviceFound).isFalse();
                 serviceFound = true;
             }
         }
-        Assert.assertTrue(serviceFound);
+        assertThat(serviceFound).isTrue();
     }
 
     /**
@@ -175,7 +176,7 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
      */
     public void deinit() {
         if (mChreReset.get()) {
-            Assert.fail("CHRE reset during the test");
+            assertWithMessage("CHRE reset during the test").fail();
         }
 
         if (!mIsStatic) {
@@ -195,11 +196,11 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
         UnaryFuture<Echo.EchoMessage> responseFuture = methodClient.invokeUnaryFuture(message);
 
         UnaryResult<Echo.EchoMessage> responseResult = responseFuture.get(2, TimeUnit.SECONDS);
-        Assert.assertNotNull(responseResult);
-        Assert.assertTrue(responseResult.status().ok());
+        assertThat(responseResult).isNotNull();
+        assertThat(responseResult.status().ok()).isTrue();
 
         Echo.EchoMessage response = responseResult.response();
-        Assert.assertNotNull(response);
-        Assert.assertEquals(RPC_ECHO_STRING, response.getMsg());
+        assertThat(response).isNotNull();
+        assertThat(response.getMsg()).isEqualTo(RPC_ECHO_STRING);
     }
 }

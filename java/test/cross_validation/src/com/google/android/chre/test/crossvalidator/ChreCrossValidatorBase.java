@@ -16,6 +16,8 @@
 
 package com.google.android.chre.test.crossvalidator;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.ContextHubClientCallback;
 import android.hardware.location.ContextHubInfo;
@@ -25,8 +27,6 @@ import android.hardware.location.NanoAppBinary;
 import android.hardware.location.NanoAppMessage;
 
 import com.google.android.utils.chre.ChreTestUtil;
-
-import org.junit.Assert;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -235,8 +235,9 @@ abstract class ChreCrossValidatorBase {
         );
 
         int result = mContextHubClient.sendMessageToNanoApp(teardownMessage);
-        Assert.assertEquals("Failed to send teardown message to static nanoapp",
-                ContextHubTransaction.RESULT_SUCCESS, result);
+        assertWithMessage("Failed to send teardown message to static nanoapp")
+                .that(result)
+                .isEqualTo(ContextHubTransaction.RESULT_SUCCESS);
     }
 
     // Methods below implemented by concrete subclasses

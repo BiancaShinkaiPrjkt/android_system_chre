@@ -15,6 +15,9 @@
  */
 package com.google.android.chre.test.audioconcurrency;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.ContextHubClientCallback;
 import android.hardware.location.ContextHubInfo;
@@ -34,8 +37,6 @@ import com.google.android.chre.nanoapp.proto.ChreTestCommon;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
-
-import org.junit.Assert;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -149,7 +150,8 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
      * Should be invoked before run() is invoked to set up the test, e.g. in a @Before method.
      */
     public void init() {
-        Assert.assertFalse("init() must not be invoked when already initialized", mInitAttempted);
+        assertWithMessage("init() must not be invoked when already initialized")
+                .that(mInitAttempted).isFalse();
         mInitAttempted = true;
 
         if (!mIsStatic) {
@@ -176,9 +178,9 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
             sendTestCommandMessage(ChreAudioConcurrencyTest.TestCommand.Step.ENABLE_AUDIO);
         }
         boolean success = mCountDownLatch.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: ENABLE_AUDIO", success);
-        Assert.assertTrue("Failed to enable CHRE audio",
-                mChreAudioEnabled.get() || mTestResult.get() != null);
+        assertWithMessage("Timeout waiting for signal: ENABLE_AUDIO").that(success).isTrue();
+        assertWithMessage("Failed to enable CHRE audio")
+                .that(mChreAudioEnabled.get() || mTestResult.get() != null).isTrue();
 
         recordAudio();
 
@@ -186,13 +188,13 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         mCountDownLatch = new CountDownLatch(1);
         sendTestCommandMessage(ChreAudioConcurrencyTest.TestCommand.Step.VERIFY_AUDIO_RESUME);
         success = mCountDownLatch.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: VERIFY_AUDIO_RESUME", success);
+        assertWithMessage("Timeout waiting for signal: VERIFY_AUDIO_RESUME").that(success).isTrue();
 
         if (mTestResult.get() == null) {
-            Assert.fail("No test result received");
+            assertWithMessage("No test result received").fail();
         } else {
-            Assert.assertEquals(
-                    ChreTestCommon.TestResult.Code.PASSED, mTestResult.get().getCode());
+            assertThat(mTestResult.get().getCode())
+                    .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
         }
     }
 
@@ -200,7 +202,7 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
      * Cleans up the test, should be invoked in e.g. @After method.
      */
     public void deinit() {
-        Assert.assertTrue("deinit() must be invoked after init()", mInitAttempted);
+        assertWithMessage("deinit() must be invoked after init()").that(mInitAttempted).isTrue();
         mInitAttempted = false;
 
         if (!mIsStatic) {
@@ -223,8 +225,8 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         AudioRecord record = new AudioRecord(
                 MediaRecorder.AudioSource.MIC, samplingRateHz,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size);
-        Assert.assertTrue("AudioRecord could not be initialized.",
-                record.getState() == AudioRecord.STATE_INITIALIZED);
+        assertWithMessage("AudioRecord could not be initialized.")
+                .that(record.getState() == AudioRecord.STATE_INITIALIZED).isTrue();
         record.startRecording();
 
         byte[] buf = new byte[size];
@@ -244,7 +246,7 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
                 testCommand.toByteArray());
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Failed to send message: result = " + result);
+            assertWithMessage("Failed to send message: result = " + result).fail();
         }
     }
 

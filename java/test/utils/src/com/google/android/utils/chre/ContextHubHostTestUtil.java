@@ -33,7 +33,6 @@ import androidx.test.InstrumentationRegistry;
 
 import com.android.compatibility.common.util.DynamicConfigDeviceSide;
 
-import org.junit.Assert;
 import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.File;
@@ -84,15 +83,15 @@ public class ContextHubHostTestUtil {
             try {
                 haveNanoApps = context.getAssets().list(path).length > 0;
             } catch (IOException e) {
-                Assert.fail("IOException while getting asset list at " + path);
+                assertWithMessage("IOException while getting asset list at " + path).fail();
             }
 
             // We anticipate this failure case (ContextHubInfo being of an unknown
             // platform for us) much more than the case of knowing about a platform
             // but not having a specific nanoapp built for it.  So we separate
             // out this error check to help the user debug this case more easily.
-            Assert.assertTrue("None of the test nanoapps are available on the platform: " + path,
-                    haveNanoApps);
+            assertWithMessage("None of the test nanoapps are available on the platform: " + path)
+                    .that(haveNanoApps).isTrue();
         }
         Log.i(TAG, "Using nanoapp binary from path: " + path);
         return path;
@@ -110,7 +109,7 @@ public class ContextHubHostTestUtil {
             CountDownLatch latch, long timeout, TimeUnit unit, String timeoutErrorMessage)
             throws InterruptedException {
         boolean result = latch.await(timeout, unit);
-        Assert.assertTrue(timeoutErrorMessage, result);
+        assertWithMessage(timeoutErrorMessage).that(result).isTrue();
     }
 
     /**
@@ -130,7 +129,8 @@ public class ContextHubHostTestUtil {
             binary = new byte[stream.available()];
             stream.read(binary);
         } catch (IOException e) {
-            Assert.fail("IOException while reading binary for " + fullName + ": " + e.getMessage());
+            assertWithMessage("IOException while reading binary for " + fullName
+                    + ": " + e.getMessage()).fail();
         }
 
         return new NanoAppBinary(binary);
@@ -150,8 +150,8 @@ public class ContextHubHostTestUtil {
                     ? context.getAssets().open(fullName) :
                     new FileInputStream(new File(fullName));
         } catch (IOException e) {
-            Assert.fail("Could not find asset " + fullName + ": "
-                    + e.toString());
+            assertWithMessage("Could not find asset " + fullName + ": "
+                    + e.toString()).fail();
         }
         return inputStream;
     }
@@ -189,8 +189,8 @@ public class ContextHubHostTestUtil {
         }
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_device_whitelist");
-        Assert.assertTrue("Could not find device allowlist from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find device allowlist from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -217,8 +217,8 @@ public class ContextHubHostTestUtil {
         }
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_device_blacklist");
-        Assert.assertTrue("Could not find device denylist from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find device denylist from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -239,8 +239,8 @@ public class ContextHubHostTestUtil {
     private static boolean deviceInAocV2List() {
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v2_list");
-        Assert.assertTrue("Could not find aoc v2 device list from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find aoc v2 device list from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -261,8 +261,8 @@ public class ContextHubHostTestUtil {
     private static boolean deviceInAocV3List() {
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v3_list");
-        Assert.assertTrue("Could not find aoc v3 device list from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find aoc v3 device list from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -305,8 +305,8 @@ public class ContextHubHostTestUtil {
             DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
             configValues =
                     deviceDynamicConfig.getValues("chre_platform_id_nanoapp_dir_pairs");
-            Assert.assertTrue("Could not find nanoapp asset list from dynamic config",
-                    configValues != null);
+            assertWithMessage("Could not find nanoapp asset list from dynamic config")
+                    .that(configValues).isNotNull();
         }
 
         String platformIdHexString = Long.toHexString(platformId);
@@ -326,8 +326,8 @@ public class ContextHubHostTestUtil {
             }
         }
 
-        Assert.assertTrue("Could not find known asset directory for hub with platform ID = 0x"
-                + platformIdHexString, path != null);
+        assertWithMessage("Could not find known asset directory for hub with platform ID = 0x"
+                + platformIdHexString).that(path).isNotNull();
         return path;
     }
 
@@ -351,8 +351,8 @@ public class ContextHubHostTestUtil {
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues =
                 deviceDynamicConfig.getValues("chre_hubname_nanoapp_dir_pairs");
-        Assert.assertTrue("Could not find nanoapp asset list from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find nanoapp asset list from dynamic config")
+                .that(configValues).isNotNull();
 
         String path = null;
         for (String element : configValues) {
@@ -363,8 +363,8 @@ public class ContextHubHostTestUtil {
             }
         }
 
-        Assert.assertTrue("Could not find known asset directory for hub " + contextHubName,
-                path != null);
+        assertWithMessage("Could not find known asset directory for hub " + contextHubName)
+                .that(path).isNotNull();
         return path;
     }
 
@@ -378,14 +378,14 @@ public class ContextHubHostTestUtil {
             try {
                 deviceDynamicConfig = new DynamicConfigDeviceSide(deviceDynamicConfigName);
             } catch (XmlPullParserException e) {
-                Assert.fail(e.getMessage());
+                assertWithMessage(e.getMessage()).fail();
             } catch (IOException e) {
                 // Not found - try again
             }
         }
 
         if (deviceDynamicConfig == null) {
-            Assert.fail("Could not get the device dynamic config.");
+            assertWithMessage("Could not get the device dynamic config.").fail();
         }
         return deviceDynamicConfig;
     }
@@ -444,8 +444,8 @@ public class ContextHubHostTestUtil {
             long duration = Long.parseLong(extras.getString("stressTestDurationSeconds"));
             return duration;
         } catch (NumberFormatException e) {
-            Assert.fail("Failed to parse stressTestDurationSeconds: "
-                    + extras.getString("stressTestDurationSeconds"));
+            assertWithMessage("Failed to parse stressTestDurationSeconds: "
+                    + extras.getString("stressTestDurationSeconds")).fail();
             return 0;
         }
     }

@@ -15,6 +15,8 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
@@ -80,15 +82,14 @@ public class ContextHubEventBetweenAppsTestExecutor extends ContextHubGeneralTes
     @Override
     protected void handleMessageFromNanoApp(
             long nanoAppId, ContextHubTestConstants.MessageType type, byte[] data) {
-        if (type != ContextHubTestConstants.MessageType.CONTINUE) {
-            fail("Unexpected message type " + type);
-            return;
-        }
+        assertWithMessage("Unexpected message type " + type)
+                .that(type)
+                .isEqualTo(ContextHubTestConstants.MessageType.CONTINUE);
 
         int index = (nanoAppId == mNanoAppId0) ? 0 : 1;
-        assertFalse(
-                "Multiple CONTINUE messages from app 0x" + Long.toHexString(nanoAppId),
-                mAppInfo[index].haveInfo);
+        assertWithMessage("Multiple CONTINUE messages from app 0x" + Long.toHexString(nanoAppId))
+                .that(mAppInfo[index].haveInfo)
+                .isFalse();
 
         ByteBuffer buffer = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
         try {
@@ -96,13 +97,16 @@ public class ContextHubEventBetweenAppsTestExecutor extends ContextHubGeneralTes
             mAppInfo[index].instanceId = buffer.getInt();
             mAppInfo[index].haveInfo = true;
         } catch (BufferUnderflowException e) {
-            fail(
-                    "Not enough data provided in CONTINUE message from 0x"
-                            + Long.toHexString(nanoAppId));
+            assertWithMessage(
+                            "Not enough data provided in CONTINUE message from 0x"
+                                    + Long.toHexString(nanoAppId))
+                    .fail();
         }
-        assertFalse(
-                "Too much data provided in CONTINUE message from 0x" + Long.toHexString(nanoAppId),
-                buffer.hasRemaining());
+        assertWithMessage(
+                        "Too much data provided in CONTINUE message from 0x"
+                                + Long.toHexString(nanoAppId))
+                .that(buffer.hasRemaining())
+                .isFalse();
 
         int otherIndex = 1 - index;
         if (!mAppInfo[otherIndex].haveInfo) {
@@ -110,17 +114,15 @@ public class ContextHubEventBetweenAppsTestExecutor extends ContextHubGeneralTes
             return;
         }
 
-        assertEquals(
-                "Incorrect app ID given for 0x" + Long.toHexString(mNanoAppId0),
-                mNanoAppId0,
-                mAppInfo[0].appId);
-        assertEquals(
-                "Incorrect app ID given for 0x" + Long.toHexString(mNanoAppId1),
-                mNanoAppId1,
-                mAppInfo[1].appId);
-        assertTrue(
-                "Both nanoapps given identical instance IDs",
-                mAppInfo[0].instanceId != mAppInfo[1].instanceId);
+        assertWithMessage("Incorrect app ID given for 0x" + Long.toHexString(mNanoAppId0))
+                .that(mAppInfo[0].appId)
+                .isEqualTo(mNanoAppId0);
+        assertWithMessage("Incorrect app ID given for 0x" + Long.toHexString(mNanoAppId1))
+                .that(mAppInfo[1].appId)
+                .isEqualTo(mNanoAppId1);
+        assertWithMessage("Both nanoapps given identical instance IDs")
+                .that(mAppInfo[0].instanceId)
+                .isNotEqualTo(mAppInfo[1].instanceId);
 
         // Consistency checks pass.  We'll send the data down.
         buffer =
