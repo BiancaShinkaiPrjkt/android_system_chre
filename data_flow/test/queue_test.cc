@@ -109,6 +109,18 @@ class ProducerPeerBase {
     return ::chre::AtomicUint32Ref(desc->writeIndex).load();
   }
 
+  pw::Result<uint32_t> getPendingWrite() const {
+    PW_TRY_ASSIGN(
+        auto *desc,
+        internal::fromOffset<internal::ProducerDesc>(
+            mProducer.mRegion,
+            ::chre::AtomicUint32Ref(mProducer.mQueue->sourceMetadataOffsetBytes)
+                .load(),
+            "ProducerPeerBase::getPendingWrite", "producerDesc",
+            mProducer.kBlockLayout, /*allowNull=*/false));
+    return internal::getPendingWrite(*desc);
+  }
+
   template <typename Fn, typename... Args>
   void forAllConsumers(uint16_t excludeMask, const Fn &fn, Args... args) {
     this->mProducer.forAllConsumers(excludeMask, fn, args...);
@@ -663,7 +675,9 @@ TEST_F(QueueTest, PushPopNonoverwritableConsumer) {
 
   EXPECT_EQ(mProducer->size(), 0);
   EXPECT_RESULT_EQ(mConsumers[0].size(), 0);
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->push(1), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->size(), 1);
   EXPECT_RESULT_EQ(mConsumers[0].size(), 1);
   EXPECT_RESULT_EQ(mConsumers[0].pop(), 1);
@@ -679,7 +693,9 @@ TEST_F(QueueTest, PushPopOverwritableConsumer) {
 
   EXPECT_EQ(mProducer->size(), 0);
   EXPECT_RESULT_EQ(mConsumers[0].size(), 0);
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->push(1), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->size(), 1);
   EXPECT_RESULT_EQ(mConsumers[0].size(), 1);
   EXPECT_RESULT_EQ(mConsumers[0].pop(), 1);
@@ -702,7 +718,9 @@ TEST_F(QueueTest, PushBlockedNonOverwritableConsumer) {
   EXPECT_EQ(res.status(), pw::OkStatus());
   EXPECT_EQ(res.value(), data.size());
   EXPECT_EQ(mProducer->size(), mProducer->capacity());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->push(1), pw::Status::Unavailable());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_RESULT_EQ(mConsumers[0].size(), mProducer->capacity());
   std::vector<int> output(data.size());
   EXPECT_EQ(mConsumers[0].pop(output), pw::OkStatus());
@@ -951,12 +969,15 @@ TEST_F(QueueTest, ReserveAndCommit) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   auto maybeRes = mProducer->reserve(1);
   ASSERT_EQ(maybeRes.status(), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 1 * sizeof(int));
   EXPECT_EQ(mProducer->size(), 0);
   EXPECT_RESULT_EQ(mConsumers[0].size(), 0);
   EXPECT_EQ(mProducer->size(/*includeReserved=*/true), 1);
   EXPECT_EQ(mProducer->commit(1), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->size(), 1);
   EXPECT_RESULT_EQ(mConsumers[0].size(), 1);
 }
@@ -975,14 +996,18 @@ TEST_F(QueueTest, MultipleReserveSingleCommit) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   auto maybeRes = mProducer->reserve(1);
   ASSERT_EQ(maybeRes.status(), pw::OkStatus());
   EXPECT_EQ(maybeRes.value().size(), 1);
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 1 * sizeof(int));
   EXPECT_EQ(mProducer->size(/*includeReserved=*/true), 1);
   maybeRes = mProducer->reserve(1);
   ASSERT_EQ(maybeRes.status(), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 2 * sizeof(int));
   EXPECT_EQ(mProducer->size(/*includeReserved=*/true), 2);
   EXPECT_EQ(mProducer->commit(2), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->size(), 2);
 }
 
@@ -991,13 +1016,17 @@ TEST_F(QueueTest, SingleReserveMultipleCommit) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   auto maybeRes = mProducer->reserve(2);
   ASSERT_EQ(maybeRes.status(), pw::OkStatus());
   EXPECT_EQ(maybeRes.value().size(), 2);
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 2 * sizeof(int));
   EXPECT_EQ(mProducer->size(/*includeReserved=*/true), 2);
   EXPECT_EQ(mProducer->commit(1), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 1 * sizeof(int));
   EXPECT_EQ(mProducer->size(), 1);
   EXPECT_EQ(mProducer->commit(1), pw::OkStatus());
+  EXPECT_RESULT_EQ(ProducerPeer(*mProducer).getPendingWrite(), 0u);
   EXPECT_EQ(mProducer->size(), 2);
 }
 
@@ -1266,14 +1295,20 @@ TEST_F(QueueTest, VariableDataPushPop) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
   EXPECT_EQ(mVarDataProducer->size(), 0);
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
 
   // Push variable-length data.
   std::vector<std::byte> data1 = {std::byte(1), std::byte(2)};
   EXPECT_EQ(mVarDataProducer->push(data1), pw::OkStatus());
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   // size (4) + data (2) + padding (2) = 8
   EXPECT_EQ(mVarDataProducer->size(), 8);
   std::vector<std::byte> data2 = {std::byte(3), std::byte(4), std::byte(5)};
   EXPECT_EQ(mVarDataProducer->push(data2), pw::OkStatus());
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   // 8 + size (4) + data (3) + padding (1) = 8 + 8 = 16
   EXPECT_EQ(mVarDataProducer->size(), 16);
 
@@ -1560,15 +1595,23 @@ TEST_F(QueueTest, VariableDataProducerReserveTruncateCommit) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   auto reservation = mVarDataProducer->reserve(10);
   ASSERT_EQ(reservation.status(), pw::OkStatus());
   // Reserved: 4 for size + 10 for data.
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   14u);
   EXPECT_EQ(mVarDataProducer->size(/*includeReserved=*/true), 14);
   EXPECT_EQ(mVarDataProducer->truncate(5), pw::OkStatus());
   // Reserved: 4 for size + 5 for data.
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   9u);
   EXPECT_EQ(mVarDataProducer->size(/*includeReserved=*/true), 9);
   EXPECT_EQ(mVarDataProducer->commit(), pw::OkStatus());
   // Committed: 4 for size + 5 for data + 3 for padding.
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   EXPECT_EQ(mVarDataProducer->size(), 12);
   EXPECT_RESULT_EQ(mVarDataConsumers[0].size(), 12);
 }
@@ -1578,12 +1621,18 @@ TEST_F(QueueTest, VariableDataProducerTruncateToReservedSizeDoesNothing) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   auto reservation = mVarDataProducer->reserve(10);
   ASSERT_EQ(reservation.status(), pw::OkStatus());
   // Reserved: 4 for size + 10 for data.
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   14u);
   EXPECT_EQ(mVarDataProducer->size(/*includeReserved=*/true), 14);
   EXPECT_EQ(mVarDataProducer->truncate(10), pw::OkStatus());
   // Reserved: 4 for size + 10 for data.
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   14u);
   EXPECT_EQ(mVarDataProducer->size(/*includeReserved=*/true), 14);
 }
 
@@ -1592,9 +1641,15 @@ TEST_F(QueueTest, VariableDataProducerTruncateToZeroDiscardsReservation) {
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
   initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   auto reservation = mVarDataProducer->reserve(10);
   ASSERT_EQ(reservation.status(), pw::OkStatus());
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   14u);
   EXPECT_EQ(mVarDataProducer->truncate(0), pw::OkStatus());
+  EXPECT_RESULT_EQ(VarDataProducerPeer(*mVarDataProducer).getPendingWrite(),
+                   0u);
   EXPECT_EQ(mVarDataProducer->size(/*includeReserved=*/true), 0);
 }
 
@@ -3338,6 +3393,17 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   for (auto &t : threads) {
     t.join();
   }
+}
+
+TEST_F(QueueTest, ProducerDescPendingWriteHelpers) {
+  internal::ProducerDesc desc{};
+  EXPECT_EQ(internal::getPendingWrite(desc), 0u);
+
+  internal::setPendingWrite(desc, 0x12345678u);
+  EXPECT_EQ(internal::getPendingWrite(desc), 0x12345678u);
+
+  internal::setPendingWrite(desc, 0xFFFFFFFFu);
+  EXPECT_EQ(internal::getPendingWrite(desc), 0xFFFFFFFFu);
 }
 
 }  // namespace

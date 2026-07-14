@@ -30,6 +30,7 @@
 #include "data_flow/queue_defs.h"
 #include "pw_allocator/allocator_as_pool.h"
 #include "pw_allocator/layout.h"
+#include "pw_assert/assert.h"
 #include "pw_bytes/span.h"
 #include "pw_containers/intrusive_list.h"
 #include "pw_function/function.h"
@@ -227,6 +228,21 @@ struct ScopedMemoryAccess {
   /** Releases access to memory if this is the outermost scoped access. */
   ~ScopedMemoryAccess();
 };
+
+/**
+ * Sets the value of the pendingWrite field in ProducerDesc reserved storage.
+ *
+ * @param desc The producer descriptor.
+ * @param value The value to set for the pendingWrite field.
+ */
+void setPendingWrite(ProducerDesc &desc, uint32_t value);
+
+/**
+ * @return The value of the pendingWrite field in ProducerDesc reserved storage.
+ *
+ * @param desc The producer descriptor.
+ */
+uint32_t getPendingWrite(const ProducerDesc &desc);
 
 /** Base class for Producers of any ElementType. */
 class ProducerBase {
@@ -460,6 +476,48 @@ class ProducerBase {
     ~ScopedEpochUpdate() {
       self->mBlockCount = blockCount;
       self->incrementEpoch(/*start=*/false);
+    }
+  };
+
+  /**
+   * Object used to manage updates to mReserved and the pendingWrite field in
+   * shared memory. It is instantiated before calls to checkAvailable() and
+   * modifications to state are by default rolled back when destroyed, unless
+   * explicitly validated in checkAvailable(). State can be modified later with
+   * calls to update().
+   */
+  struct ScopedPendingWrite {
+    ProducerBase *self;
+    size_t pending;
+    bool validated = false;
+
+    ScopedPendingWrite(ProducerBase &_self, size_t _pending)
+        : self(&_self), pending(_pending) {
+      self->mPendingWrite = this;
+      setPendingWrite(*self->mDesc, self->mReserved + pending);
+    }
+    ~ScopedPendingWrite() {
+      if (!validated) {
+        setPendingWrite(*self->mDesc, self->mReserved);
+      }
+      self->mPendingWrite = nullptr;
+    }
+
+    void validate(size_t newPending) {
+      PW_ASSERT(!validated);
+      validated = true;
+      self->mReserved += pending;
+      update(newPending);
+    }
+
+    void update(size_t newPending) {
+      PW_ASSERT(validated);
+      if (newPending != pending) {
+        auto newReserved = self->mReserved - pending + newPending;
+        pending = newPending;
+        setPendingWrite(*self->mDesc, newReserved);
+        self->mReserved = newReserved;
+      }
     }
   };
 
@@ -830,6 +888,9 @@ class ProducerBase {
   // could overwrite what was the new next block in such a way that a slow
   // consumer could not possibly follow the correct path.
   ShadowBlockNode *mNoSkipBlock = nullptr;
+  // Temporary set on reserve() and push() to handle updates to the pendingWrite
+  // field in shared memory as well as mReserved.
+  ScopedPendingWrite *mPendingWrite = nullptr;
   // Shadows mDesc->writeIndex to protect against memory corruption
   uint32_t mWriteIndex = 0;
   // Shadows mDesc->indexCorrection to protect against memory corruption
@@ -837,6 +898,10 @@ class ProducerBase {
   size_t mMinBlockCountTarget;
   size_t mMaxBlockCountTarget;
   size_t mBlockCount;
+  // Represents the amount of space beyond the current write index reserved for
+  // a future write. This can be either user visible (i.e. due to
+  // reserve()) or a transient account during a push() after the operation is
+  // validated but before the write index is advanced.
   size_t mReserved = 0;
   size_t mAvailable = 0;
   size_t mRawAvailable = 0;
@@ -889,6 +954,7 @@ class ConsumerBase {
         kDataOffset = other.kDataOffset;
         mAvailable = other.mAvailable;
         mPeeked = other.mPeeked;
+        mPendingWrite = other.mPendingWrite;
         mHeadBlock = other.mHeadBlock;
         mCurrBlock = other.mCurrBlock;
         mCurrBlockIndex = other.mCurrBlockIndex;
@@ -1216,6 +1282,7 @@ class ConsumerBase {
   BlockHeaderData mCurrBlock;
   size_t mAvailable = 0;
   std::optional<size_t> mPeeked;
+  std::optional<size_t> mPendingWrite;
   uint32_t mCurrBlockIndex = 0;
   uint32_t mBlockListEpoch;
   // Temporary value updated through an API call and written to mBlockListEpoch

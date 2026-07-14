@@ -37,7 +37,11 @@ using Version =
     ::aidl::android::hardware::contexthub::SharedDataRegion::Version;
 
 /** The version of this implementation. */
-constexpr Version kVersion{.major = 0x01, .minor = 0x00, .patch = 0x0000};
+constexpr Version kVersion{.major = 0x01, .minor = 0x01, .patch = 0x0000};
+
+/** Base version supporting pending write in shared memory. */
+constexpr Version kVersionPendingWrite{
+    .major = 0x01, .minor = 0x01, .patch = 0x0000};
 
 /**
  * The minimum version that a remote endpoint must be on to be compatible with
