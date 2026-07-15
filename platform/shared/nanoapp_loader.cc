@@ -322,6 +322,16 @@ const ExportedData kExportedData[] = {
 CHRE_DEPRECATED_EPILOGUE
 // clang-format on
 
+void destroyAndFreeLoader(NanoappLoader *loader, bool isTcm) {
+  // Call the destructor explicitly as memoryFree() never calls it.
+  loader->~NanoappLoader();
+  if (isTcm) {
+    memoryFree(loader);
+  } else {
+    memoryFreeDram(loader);
+  }
+}
+
 }  // namespace
 
 bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
@@ -384,6 +394,10 @@ bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
         LOGE("PT_LOAD filesz > memsz");
         return false;
       }
+      if (mSegments.full()) {
+        LOGE("Exceeded maximum number of loadable segments");
+        return false;
+      }
       ElfAddr startPage = getPhyAddrOf(ph->p_vaddr);
       mSegments.emplace_back(/* pAddr= */ startPage, /* memSize= */ ph->p_memsz,
                              /* permission= */ ph->p_flags);
@@ -429,8 +443,13 @@ NanoappLoader *NanoappLoader::create(void *elfInput, size_t elfLen,
     return nullptr;
   }
 
-  auto *loader =
-      static_cast<NanoappLoader *>(memoryAllocDram(sizeof(NanoappLoader)));
+  NanoappLoader *loader;
+  if (mapIntoTcm) {
+    loader = static_cast<NanoappLoader *>(memoryAlloc(sizeof(NanoappLoader)));
+  } else {
+    loader =
+        static_cast<NanoappLoader *>(memoryAllocDram(sizeof(NanoappLoader)));
+  }
   if (loader == nullptr) {
     LOG_OOM();
     return nullptr;
@@ -441,18 +460,13 @@ NanoappLoader *NanoappLoader::create(void *elfInput, size_t elfLen,
     return loader;
   }
 
-  // Call the destructor explicitly as memoryFreeDram() never calls it.
-  loader->~NanoappLoader();
-  memoryFreeDram(loader);
+  destroyAndFreeLoader(loader, mapIntoTcm);
   return nullptr;
 }
 
 void NanoappLoader::destroy(NanoappLoader *loader) {
   loader->close();
-  // TODO(b/151847750): Modify utilities to support free'ing from regions other
-  // than SRAM.
-  loader->~NanoappLoader();
-  memoryFreeDram(loader);
+  destroyAndFreeLoader(loader, loader->mIsTcmBinary);
 }
 
 void *NanoappLoader::findExportedSymbol(const char *name) {

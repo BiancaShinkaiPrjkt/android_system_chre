@@ -254,9 +254,10 @@ constexpr uint32_t ringDiff(uint32_t end, uint32_t begin, uint32_t size) {
  * within Block::data.
  */
 void initProducerDesc(ProducerDesc &desc, uint32_t writeIndex,
-                      uint32_t correction) {
+                      uint32_t correction, uint32_t pendingWrite) {
   ::chre::AtomicUint32Ref(desc.writeIndex).store(writeIndex);
   ::chre::AtomicUint32Ref(desc.indexCorrection).store(correction);
+  setPendingWrite(desc, pendingWrite);
 }
 
 /**
@@ -545,7 +546,7 @@ pw::Status ProducerBase::initialize(InitBlockFn initBlockFn) {
                                   kBlockCapacity, mBlockCount, initBlockFn));
   mTailBlock = mCurrBlock;
   mDesc = &mCurrBlock->blockHeader->sourceMetadata;
-  initProducerDesc(*mDesc, mWriteIndex, mIndexCorrection);
+  initProducerDesc(*mDesc, mWriteIndex, mIndexCorrection, /*pendingWrite=*/0);
   ::chre::AtomicUint32Ref(mQueue->blockListEpoch)
       .store(getBlockListEpoch(mBlockCount, /*epoch=*/0));
   ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
@@ -624,10 +625,15 @@ void ProducerBase::setMinBlockCountTarget(size_t count) {
 pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
   PW_TRY(checkActive());
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  ScopedPendingWrite pendingWrite(*this, count);
   PW_TRY_ASSIGN(uint32_t size, checkAvailable(count, /*allOrNothing=*/true));
   // Since allOrNothing is set, the returned size must be what we requested.
   PW_ASSERT(size == count);
-  return reserveNoCheck(count);
+  return reserveNoCheck(count).transform([this](pw::ByteSpan span) {
+    PW_ASSERT(mPendingWrite);
+    mPendingWrite->update(span.size());
+    return span;
+  });
 }
 
 pw::Status ProducerBase::truncate(size_t size) {
@@ -650,6 +656,7 @@ pw::Status ProducerBase::truncate(size_t size) {
     mExpansionFreeAvailability += mReserved - size;
   }
   mReserved = size;
+  setPendingWrite(*mDesc, mReserved);
   // Sync the current block and index back to the write index.
   mCurrBlock = mTailBlock;
   mCurrBlockIndex = getTailBlockIndex();
@@ -670,7 +677,6 @@ pw::Status ProducerBase::commit(size_t count) {
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  mReserved -= count;
   advanceWriteIndex(count, /*data=*/std::nullopt);
   mDataNotifier->onWrite(*this);
   return pw::OkStatus();
@@ -685,12 +691,14 @@ pw::Result<size_t> ProducerBase::push(pw::ConstByteSpan data,
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  ScopedPendingWrite pendingWrite(*this, data.size());
   PW_TRY_ASSIGN(auto count, checkAvailable(data.size(), allOrNothing));
   PW_TRY(advanceWriteIndex(count, data));
   mDataNotifier->onWrite(*this);
   // Ensure the current block and index are up to date after the push.
   mCurrBlock = mTailBlock;
   mCurrBlockIndex = getTailBlockIndex();
+  PW_ASSERT(mReserved == 0);
   return count;
 }
 
@@ -762,6 +770,8 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
       count = mAvailable;
     }
   }
+  PW_ASSERT(mPendingWrite);
+  mPendingWrite->validate(count);
   mExpansionFreeAvailability = mExpansionFreeAvailability > count
                                    ? mExpansionFreeAvailability - count
                                    : 0;
@@ -780,7 +790,6 @@ pw::Result<pw::ByteSpan> ProducerBase::reserveNoCheck(size_t count) {
                           /*doOneTimeTransitionOps=*/true,
                           /*writeIndex=*/nullptr));
   }
-  mReserved += advance;
   return pw::ByteSpan(begin, advance);
 }
 
@@ -1048,6 +1057,9 @@ pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
 pw::Status ProducerBase::updateWriteIndex(ShadowBlockNode *tailBlock,
                                           uint32_t writeIndex,
                                           uint32_t correction) {
+  auto diff = writeReadDiff(writeIndex, mWriteIndex);
+  PW_ASSERT(diff <= mReserved);
+  mReserved -= diff;
   if (tailBlock == mTailBlock) {
     PW_TRY(verifyField(mWriteIndex, mDesc->writeIndex, "updateWriteIndex",
                        "writeIndex"));
@@ -1055,12 +1067,13 @@ pw::Status ProducerBase::updateWriteIndex(ShadowBlockNode *tailBlock,
                        mDesc->tailBlockOffsetBytes, "updateWriteIndex",
                        "tailBlockOffsetBytes"));
     ::chre::AtomicUint32Ref(mDesc->writeIndex).store(writeIndex);
+    setPendingWrite(*mDesc, mReserved);
   } else {
     PW_TRY(verifyField(toOffset(mRegion.base, mDesc),
                        mQueue->sourceMetadataOffsetBytes, "updateWriteIndex",
                        "sourceMetadataOffsetBytes"));
     auto &newDesc = tailBlock->blockHeader->sourceMetadata;
-    initProducerDesc(newDesc, writeIndex, correction);
+    initProducerDesc(newDesc, writeIndex, correction, mReserved);
     ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
         .store(toOffset(mRegion.base, &newDesc));
     mDesc = &newDesc;
@@ -1513,6 +1526,9 @@ pw::Status ConsumerBase::initialize(
     // block list state.
     PW_TRY(syncToProducer());
   } else {
+    if (mQueue->version >= kVersionPendingWrite) {
+      mPendingWrite = 0;
+    }
     uint32_t blockIndex =
         (mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity;
     if (blockIndex != mHeadBlock.baseIndex) {
@@ -1811,6 +1827,9 @@ pw::Status ConsumerBase::handleOverwrite() {
 
 pw::Status ConsumerBase::updateAvailable() {
   PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
+  if (mQueue->version >= kVersionPendingWrite) {
+    mPendingWrite = getPendingWrite(*producerDesc);
+  }
   mAvailable =
       writeReadDiff(::chre::AtomicUint32Ref(producerDesc->writeIndex).load(),
                     ::chre::AtomicUint32Ref(mDesc->readIndex).load());
@@ -1843,6 +1862,9 @@ pw::Status ConsumerBase::syncToProducer() {
   }
   mPeeked.reset();
   mAvailable = 0;
+  if (mQueue->version >= kVersionPendingWrite) {
+    mPendingWrite = 0;
+  }
   PW_LOG_DEBUG("ConsumerBase::syncToProducer: Synced to %u", mDesc->readIndex);
   return pw::OkStatus();
 }
@@ -2002,6 +2024,19 @@ void logOffsetError(const char *methodName, const char *variableName) {
   PW_LOG_ERROR("%s: %s is nullptr", methodName, variableName);
 }
 
+void setPendingWrite(ProducerDesc &desc, uint32_t value) {
+  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
+  ::chre::AtomicUint32Ref(*reinterpret_cast<uint32_t *>(desc.reserved.data()))
+      .store(value);
+}
+
+uint32_t getPendingWrite(const ProducerDesc &desc) {
+  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
+  return ::chre::AtomicUint32Ref(
+             *reinterpret_cast<const uint32_t *>(desc.reserved.data()))
+      .load();
+}
+
 }  // namespace internal
 
 void DataNotifier::onWrite(internal::ProducerBase &producer) {
@@ -2130,9 +2165,10 @@ VariableDataProducer::VariableDataProducer(
     pw::Allocator *localAllocator)
     : ProducerBase(region, queue,
                    internal::variableDataBlockLayout(blockCapacity),
-                   blockCapacity, offsetof(internal::VariableDataBlock, data),
-                   maxBlockCount, minBlockCount, dataNotifier,
-                   std::move(remoteNotifyFn), memAccess, localAllocator) {}
+                   internal::variableDataBlockCapacity(blockCapacity),
+                   offsetof(internal::VariableDataBlock, data), maxBlockCount,
+                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
+                   memAccess, localAllocator) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
@@ -2140,9 +2176,11 @@ pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
     // We are extending an existing reservation.
     auto totalSize =
         internal::alignTo(count, alignof(internal::VariableElementHeader));
+    ScopedPendingWrite pendingWrite(*this, totalSize);
     PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
     PW_ASSERT(size == totalSize);
     PW_TRY_ASSIGN(auto reservation, reserveNoCheck(count));
+    pendingWrite.update(reservation.size());
     mCurrentHdrPtr->sizeBytes += reservation.size();
     return reservation;
   }
@@ -2152,17 +2190,21 @@ pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   auto baseSize = count + sizeof(internal::VariableElementHeader);
   auto totalSize =
       internal::alignTo(baseSize, alignof(internal::VariableElementHeader));
+  ScopedPendingWrite pendingWrite(*this, totalSize);
   PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
   PW_ASSERT(size == totalSize);
   PW_TRY_ASSIGN(auto reservation, reserveNoCheck(baseSize));
+  PW_ASSERT(reservation.size() >= sizeof(internal::VariableElementHeader));
   mCurrentHdrPtr =
       reinterpret_cast<internal::VariableElementHeader *>(reservation.data());
   reservation = reservation.subspan(sizeof(internal::VariableElementHeader));
   if (reservation.empty()) {
     // If the reservation was at the end of a contiguous chunk, retrieve the
     // next contiguous chunk.
-    PW_TRY_ASSIGN(reservation, Base::reserveNoCheck(count));
+    PW_TRY_ASSIGN(reservation, reserveNoCheck(count));
   }
+  pendingWrite.update(reservation.size() +
+                      sizeof(internal::VariableElementHeader));
   mCurrentHdrPtr->sizeBytes = reservation.size();
   return reservation;
 }
@@ -2208,6 +2250,7 @@ pw::Status VariableDataProducer::commit() {
     PW_ASSERT(mReserved == totalSize);
   }
   PW_TRY(Base::commit(mReserved));
+  PW_ASSERT(mReserved == 0);
   return pw::OkStatus();
 }
 
@@ -2224,6 +2267,7 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
   const auto kTotalSize = internal::alignTo(
       element.size() + sizeof(internal::VariableElementHeader),
       alignof(internal::VariableElementHeader));
+  ScopedPendingWrite pendingWrite(*this, kTotalSize);
   PW_TRY(checkAvailable(kTotalSize, /*allOrNothing=*/true));
   PW_TRY(updateFirstElementIndex());  // Enable consumers to seek to an element.
   internal::VariableElementHeader hdr{.sizeBytes =
@@ -2247,6 +2291,7 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
   PW_TRY(updateWriteIndex(mCurrBlock, writeIndex, correction));
   // Notify consumers as required.
   mDataNotifier->onWrite(*this);
+  PW_ASSERT(mReserved == 0);
   return pw::OkStatus();
 }
 
