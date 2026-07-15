@@ -19,8 +19,13 @@
 #include <cstring>
 
 #include "chre/util/fixed_string_builder.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreCrossValidatorWifi]"
+#endif
+
 #include "chre/util/nanoapp/string.h"
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/nanoapp/wifi.h"
 #include "chre/util/time.h"
 #include "chre_api/chre.h"
@@ -58,15 +63,15 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
       handleTimerEvent(eventData);
       break;
     default:
-      LOGE("Unknown message type %" PRIu16 "received when handling event",
-           eventType);
+      TLOGE("Unknown message type %" PRIu16 "received when handling event",
+            eventType);
   }
 }
 
 void Manager::handleMessageFromHost(uint32_t senderInstanceId,
                                     const chreMessageFromHostData *hostData) {
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
     return;
   }
   mCrossValidatorState.hostEndpoint = hostData->hostEndpoint;
@@ -80,7 +85,7 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
       if (!pb_decode(&stream,
                      chre_cross_validation_wifi_StepStartCommand_fields,
                      &stepStartCommand)) {
-        LOGE("Error decoding StepStartCommand");
+        TLOGE("Error decoding StepStartCommand");
         break;
       }
       handleStepStartMessage(stepStartCommand);
@@ -90,8 +95,8 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
       handleDataMessage(hostData);
       break;
     default:
-      LOGE("Unknown message type %" PRIu32 " for host message",
-           hostData->messageType);
+      TLOGE("Unknown message type %" PRIu32 " for host message",
+            hostData->messageType);
   }
 }
 
@@ -99,10 +104,10 @@ void Manager::handleStepStartMessage(
     chre_cross_validation_wifi_StepStartCommand stepStartCommand) {
   switch (stepStartCommand.step) {
     case chre_cross_validation_wifi_Step_INIT:
-      LOGE("Received StepStartCommand for INIT step");
+      TLOGE("Received StepStartCommand for INIT step");
       break;
     case chre_cross_validation_wifi_Step_CAPABILITIES: {
-      LOGD("%s: Received Step_CAPABILITIES", __func__);
+      TLOGD("%s: Received Step_CAPABILITIES", __func__);
       chre_cross_validation_wifi_WifiCapabilities wifiCapabilities =
           makeWifiCapabilitiesMessage(chreWifiGetCapabilities());
       test_shared::sendMessageToHost(
@@ -114,11 +119,11 @@ void Manager::handleStepStartMessage(
     case chre_cross_validation_wifi_Step_SETUP: {
       if (!chreWifiConfigureScanMonitorAsync(/* enable= */ true,
                                              &kScanMonitoringCookie)) {
-        LOGE("chreWifiConfigureScanMonitorAsync() failed");
+        TLOGE("chreWifiConfigureScanMonitorAsync() failed");
         sendTestResult("setupWifiScanMonitoring failed");
         break;
       }
-      LOGD("chreWifiConfigureScanMonitorAsync() succeeded");
+      TLOGD("chreWifiConfigureScanMonitorAsync() succeeded");
       if (stepStartCommand.has_chreScanCapacity) {
         mExpectedMaxChreResultCanHandle =
             static_cast<uint8_t>(stepStartCommand.chreScanCapacity);
@@ -128,8 +133,8 @@ void Manager::handleStepStartMessage(
     case chre_cross_validation_wifi_Step_VALIDATE:
       break;
     default:
-      LOGE("Unexpected start step: %" PRIu8,
-           static_cast<uint8_t>(stepStartCommand.step));
+      TLOGE("Unexpected start step: %" PRIu8,
+            static_cast<uint8_t>(stepStartCommand.step));
   }
   mStep = stepStartCommand.step;
 }
@@ -142,16 +147,16 @@ void Manager::handleDataMessage(const chreMessageFromHostData *hostData) {
   WifiScanResult scanResult(&stream);
   uint8_t scanResultIndex = scanResult.getResultIndex();
   if (scanResultIndex > scanResult.getTotalNumResults()) {
-    LOGE("AP scan result index is greater than scan results size");
+    TLOGE("AP scan result index is greater than scan results size");
     return;
   }
   if (!mApScanResults.push_back(scanResult)) {
     LOG_OOM();
     sendTestResult("OOM handling AP scan results");
   }
-  LOGD("%s: AP wifi result %" PRIu8 "/%" PRIu8 " is received", __func__,
-       static_cast<uint8_t>(scanResultIndex + 1),
-       scanResult.getTotalNumResults());
+  TLOGD("%s: AP wifi result %" PRIu8 "/%" PRIu8 " is received", __func__,
+        static_cast<uint8_t>(scanResultIndex + 1),
+        scanResult.getTotalNumResults());
   if (!scanResult.isLastMessage()) {
     return;
   }
@@ -172,7 +177,7 @@ void Manager::handleWifiScanResult(const chreWifiScanEvent *event) {
   }
 
   if (!mScanStartSeen) {
-    LOGW("Dropping chreWifiScanEvent because we haven't seen eventIndex=0");
+    TLOGW("Dropping chreWifiScanEvent because we haven't seen eventIndex=0");
     return;
   }
 
@@ -185,8 +190,8 @@ void Manager::handleWifiScanResult(const chreWifiScanEvent *event) {
     }
   }
 
-  LOGI("%s: CHRE wifi result %zu/%" PRIu8 " is received", __func__,
-       currentBatch.size(), event->resultTotal);
+  TLOGI("%s: CHRE wifi result %zu/%" PRIu8 " is received", __func__,
+        currentBatch.size(), event->resultTotal);
 
   if (currentBatch.size() < event->resultTotal) {
     return;
@@ -211,7 +216,8 @@ void Manager::compareAndSendResultToHost() {
       mTimeoutTimerHandle =
           chreTimerSet(kDataCollectionTimeoutNs, &kTimeoutTimerCookie, true);
     }
-    LOGW("Verification failed for current batch(es). Waiting for more data...");
+    TLOGW(
+        "Verification failed for current batch(es). Waiting for more data...");
   }
 }
 
@@ -222,7 +228,7 @@ bool Manager::verifyScanResults() {
   for (size_t i = mNumChreScanResultsProcessed; i < mChreScanResults.size();
        ++i) {
     const auto &batch = mChreScanResults[i];
-    LOGI("Verifying batch %zu", i);
+    TLOGI("Verifying batch %zu", i);
     for (size_t j = 0; j < mApScanResults.size(); ++j) {
       mApScanResults[j].resetSeen();
     }
@@ -254,12 +260,12 @@ bool Manager::verifyScanResultCounts(
   bool isChreCountLargerThanAp =
       apResults.size() > maxExpected && apResults.size() < chreBatch.size();
 
-  LOGI("Wifi scan result counts, AP = %zu, CHRE = %zu, MAX = %" PRIu8,
-       apResults.size(), chreBatch.size(), maxExpected);
+  TLOGI("Wifi scan result counts, AP = %zu, CHRE = %zu, MAX = %" PRIu8,
+        apResults.size(), chreBatch.size(), maxExpected);
 
   if (isExactCountMismatch || isChreCountLargerThanAp) {
-    LOGW("Scan results differ: AP = %zu, CHRE = %zu, MAX = %" PRIu8,
-         apResults.size(), chreBatch.size(), maxExpected);
+    TLOGW("Scan results differ: AP = %zu, CHRE = %zu, MAX = %" PRIu8,
+          apResults.size(), chreBatch.size(), maxExpected);
     mLastErrorMsg.clear();
     mLastErrorMsg << "Scan results count mismatch: AP=" << apResults.size()
                   << " CHRE=" << chreBatch.size() << " MAX=" << maxExpected;
@@ -288,13 +294,14 @@ bool Manager::verifyChreResultsMatchAp(
       WifiScanResult &apScanResult = apResults[index];
       if (apScanResult.getSeen()) {
         isValidResult = false;
-        LOGW("CHRE Scan Result with bssid: %s has a duplicate BSSID", bssidStr);
+        TLOGW("CHRE Scan Result with bssid: %s has a duplicate BSSID",
+              bssidStr);
         mLastErrorMsg.clear();
         mLastErrorMsg << "Duplicate BSSID in CHRE results: " << bssidStr;
       }
       if (!WifiScanResult::areEqual(chreScanResult, apScanResult)) {
         isValidResult = false;
-        LOGW(
+        TLOGW(
             "CHRE Scan Result with bssid: %s ssid: %s found fields differ "
             "with an AP scan result with same Bssid",
             bssidStr, chreScanResult.getSsid());
@@ -305,7 +312,7 @@ bool Manager::verifyChreResultsMatchAp(
       apScanResult.didSee();
     } else {
       isValidResult = false;
-      LOGW(
+      TLOGW(
           "CHRE Scan Result with bssid: %s fail to find an AP scan "
           "with same Bssid",
           bssidStr);
@@ -315,7 +322,7 @@ bool Manager::verifyChreResultsMatchAp(
     }
 
     if (!isValidResult) {
-      LOGW("False CHRE Scan Result with the following info:");
+      TLOGW("False CHRE Scan Result with the following info:");
       logChreWifiResult(result);
       batchSuccess = false;
     }
@@ -334,12 +341,12 @@ bool Manager::verifyApResultsSeenInChre(
                                 sizeof(bssidBuffer))) {
         bssidStr = bssidBuffer;
       }
-      LOGW("AP %s with bssid %s is not seen in CHRE", scanResult.getSsid(),
-           bssidStr);
+      TLOGW("AP %s with bssid %s is not seen in CHRE", scanResult.getSsid(),
+            bssidStr);
       // Since CHRE is more constrained in memory, it is expected that if we
       // receive over a certain amount of AP, we will drop some of them.
       if (apResults.size() <= mExpectedMaxChreResultCanHandle) {
-        LOGW(
+        TLOGW(
             "Extra AP information shown in host "
             "when small number of AP results presenting");
         mLastErrorMsg.clear();
@@ -398,13 +405,13 @@ void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
     return;
   }
   if (result->success) {
-    LOGI("Wifi scan monitoring setup successfully");
+    TLOGI("Wifi scan monitoring setup successfully");
     mTimeoutTimerHandle =
         chreTimerSet(kDataCollectionTimeoutNs, &kTimeoutTimerCookie, true);
     sendTestResult();
   } else {
-    LOGE("Wifi scan monitoring setup failed async w/ error code %" PRIu8,
-         result->errorCode);
+    TLOGE("Wifi scan monitoring setup failed async w/ error code %" PRIu8,
+          result->errorCode);
     mLastErrorMsg.clear();
     mLastErrorMsg << "Wifi scan monitoring setup failed async w/ error code "
                   << result->errorCode;
@@ -414,7 +421,7 @@ void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
 
 void Manager::handleTimerEvent(const void *eventData) {
   if (eventData == &kTimeoutTimerCookie) {
-    LOGE("Timeout waiting for more wifi scan results");
+    TLOGE("Timeout waiting for more wifi scan results");
     if (mLastErrorMsg.empty()) {
       setLastError("Timeout waiting for more wifi scan results");
     }

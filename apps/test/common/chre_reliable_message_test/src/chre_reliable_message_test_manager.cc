@@ -23,7 +23,12 @@
 
 #include "chre/util/fixed_string_builder.h"
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreReliableMessageTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre/util/optional.h"
 #include "chre/util/time.h"
@@ -87,7 +92,7 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
     mTimerHandle = chreTimerSet(kTimeoutForTestComplete.toRawNanoseconds(),
                                 /* cookie= */ nullptr, /* oneShot= */ true);
     if (mTimerHandle == CHRE_TIMER_INVALID) {
-      LOGE("Failed to set the timer for test complete");
+      TLOGE("Failed to set the timer for test complete");
       completeTest(false, "Failed to set the timer for test complete");
     }
   }
@@ -116,11 +121,11 @@ void Manager::completeTest(bool success, const char *message) {
   }
 
   if (success) {
-    LOGI("Test completed successfully");
+    TLOGI("Test completed successfully");
   } else if (message != nullptr) {
-    LOGE("Test completed in error with message \"%s\"", message);
+    TLOGE("Test completed in error with message \"%s\"", message);
   } else {
-    LOGE("Test completed in error");
+    TLOGE("Test completed in error");
   }
 
   mTestRunning = false;
@@ -154,8 +159,8 @@ bool Manager::sendMessages(
     }
   }
 
-  LOGI("Sending %" PRIu32 " messages of size %" PRIu32, command->numMessages,
-       command->messageSize);
+  TLOGI("Sending %" PRIu32 " messages of size %" PRIu32, command->numMessages,
+        command->messageSize);
 
   bool success = true;
 

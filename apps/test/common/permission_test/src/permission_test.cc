@@ -17,13 +17,15 @@
 #include <pb_decode.h>
 #include <cinttypes>
 
-#include "chre/util/nanoapp/log.h"
+#ifndef LOG_TAG
+#define LOG_TAG "[PermissionTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/time.h"
 #include "chre_api/chre.h"
 #include "permission_test.nanopb.h"
 #include "send_message.h"
-
-#define LOG_TAG "[PermissionTest]"
 
 /**
  * This nanoapp is compiled with the ability to refer to permission gated APIs
@@ -125,9 +127,9 @@ void handleMessageFromHost(uint32_t senderInstanceId,
   bool success = false;
   uint32_t messageType = hostData->messageType;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
   } else if (messageType != permission_test_MessageType_TEST_COMMAND) {
-    LOGE("Invalid message type %" PRIu32, messageType);
+    TLOGE("Invalid message type %" PRIu32, messageType);
   } else {
     // Method will abort if any failures are encountered.
     checkPermissionGatedApis(hostData->hostEndpoint);
@@ -151,9 +153,9 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
         senderInstanceId,
         static_cast<const chreMessageFromHostData *>(eventData));
   } else {
-    LOGW("Got unknown event type from senderInstanceId %" PRIu32
-         " and with eventType %" PRIu16,
-         senderInstanceId, eventType);
+    TLOGW("Got unknown event type from senderInstanceId %" PRIu32
+          " and with eventType %" PRIu16,
+          senderInstanceId, eventType);
   }
 }
 
