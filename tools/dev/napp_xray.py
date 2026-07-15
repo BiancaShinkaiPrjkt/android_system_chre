@@ -113,378 +113,390 @@ def _find_elf_offset(file_path: Path) -> int | None:
   return None
 
 
-def get_padded_mem_size(file_path: Path) -> int | None:
-  """Reads an ELF file's program headers and calculates the total padded memory size."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
+class Elf32_Ehdr(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("e_ident", ctypes.c_uint8 * 16),
+      ("e_type", ctypes.c_uint16),
+      ("e_machine", ctypes.c_uint16),
+      ("e_version", ctypes.c_uint32),
+      ("e_entry", ctypes.c_uint32),
+      ("e_phoff", ctypes.c_uint32),
+      ("e_shoff", ctypes.c_uint32),
+      ("e_flags", ctypes.c_uint32),
+      ("e_ehsize", ctypes.c_uint16),
+      ("e_phentsize", ctypes.c_uint16),
+      ("e_phnum", ctypes.c_uint16),
+      ("e_shentsize", ctypes.c_uint16),
+      ("e_shnum", ctypes.c_uint16),
+      ("e_shstrndx", ctypes.c_uint16),
+  ]
 
-  cmd = [reader, "-l", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
 
-    if result.returncode != 0:
-      # This handles cases where the file is not a valid ELF file.
-      return None
+class Elf32_Phdr(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("p_type", ctypes.c_uint32),
+      ("p_offset", ctypes.c_uint32),
+      ("p_vaddr", ctypes.c_uint32),
+      ("p_paddr", ctypes.c_uint32),
+      ("p_filesz", ctypes.c_uint32),
+      ("p_memsz", ctypes.c_uint32),
+      ("p_flags", ctypes.c_uint32),
+      ("p_align", ctypes.c_uint32),
+  ]
 
+
+PT_NULL = 0
+PT_LOAD = 1
+PT_DYNAMIC = 2
+
+
+class Elf32_Dyn(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("d_tag", ctypes.c_int32),
+      ("d_val", ctypes.c_uint32),
+  ]
+
+
+class Elf32_Sym(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("st_name", ctypes.c_uint32),
+      ("st_value", ctypes.c_uint32),
+      ("st_size", ctypes.c_uint32),
+      ("st_info", ctypes.c_uint8),
+      ("st_other", ctypes.c_uint8),
+      ("st_shndx", ctypes.c_uint16),
+  ]
+
+
+class Elf32_Rel(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("r_offset", ctypes.c_uint32),
+      ("r_info", ctypes.c_uint32),
+  ]
+
+
+class Elf32_Rela(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("r_offset", ctypes.c_uint32),
+      ("r_info", ctypes.c_uint32),
+      ("r_addend", ctypes.c_int32),
+  ]
+
+
+DT_NULL = 0
+DT_STRTAB = 5
+DT_SYMTAB = 6
+DT_RELA = 7
+DT_RELASZ = 8
+DT_RELAENT = 9
+DT_STRSZ = 10
+DT_SYMENT = 11
+DT_REL = 17
+DT_RELSZ = 18
+DT_RELENT = 19
+
+
+class ElfParser:
+
+  def __init__(self, file_path, offset=0):
+    self.f = open(file_path, "rb")
+    self.offset = offset
+    self.f.seek(offset)
+    self.ehdr = Elf32_Ehdr()
+    self.f.readinto(self.ehdr)
+
+    self.phdrs = []
+    self.f.seek(self.offset + self.ehdr.e_phoff)
+    for _ in range(self.ehdr.e_phnum):
+      phdr = Elf32_Phdr()
+      self.f.readinto(phdr)
+      self.phdrs.append(phdr)
+
+  def close(self):
+    self.f.close()
+
+  def get_padded_mem_size(self):
     total = 0
-    for line in result.stdout.splitlines():
-      if "LOAD" in line:
-        parts = line.split()
-        if len(parts) < 6:
-          continue
-
-        try:
-          # readelf output is in hex.
-          memsize = int(parts[5], 16)
-          align = int(parts[-1], 16)
-
-          # Calculate the size padded up to the next multiple of Align.
-          # This is the integer-only "round up to next multiple" formula.
+    for phdr in self.phdrs:
+      if phdr.p_type == PT_LOAD:
+        memsize = phdr.p_memsz
+        align = phdr.p_align
+        if align > 0:
           quotient = (memsize + align - 1) // align
-          padded = align * quotient
-          total += padded
-        except (ValueError, IndexError):
-          # Ignore lines that are malformed
-          continue
-
+          total += align * quotient
+        else:
+          total += memsize
     return total if total > 0 else None
 
-  except Exception as e:
-    print(f"Error running {reader}: {e}", file=sys.stderr)
-    return None
-
-
-def _get_elf_class_and_arch(file_path: Path) -> tuple[str, str] | None:
-  """Returns a tuple containing (class, arch) types for an ELF file."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-h", str(file_path)]
-  file_class, file_arch = None, None
-  result = subprocess.run(
-      cmd,
-      stdout=subprocess.PIPE,
-      text=True,
-      check=False,
-      stderr=subprocess.DEVNULL,
-  )
-  if result.returncode != 0:
-    return None
-  for line in result.stdout.splitlines():
-    if "Class:" in line:
-      file_class = line.split(":")[1].strip()
-      continue
-    if "Machine:" in line:
-      file_arch = line.split(":")[1].strip()
-      continue
-  return file_class, file_arch
-
-
-def _get_symbol(file_path: Path, symbol_name: str) -> dict | None:
-  """Finds a symbol in an ELF file and returns its details."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-sW", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode != 0:
-      return None
-
-    for line in result.stdout.splitlines():
-      parts = line.split()
-      if len(parts) > 7 and parts[-1] == symbol_name:
-        return {
-            "value": int(parts[1], 16),
-            "size": int(parts[2]),
-            "section": parts[6],
-        }
-  except Exception:
-    return None
-  return None
-
-
-def _get_sections(file_path: Path) -> dict | None:
-  """Gets all section headers from an ELF file."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-SW", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode != 0:
-      return None
-
-    sections = {}
-    section_header_re = re.compile(
-        r"\[\s*(\d+)]\s+\S+\s+\S+\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)"
-    )
-    for line in result.stdout.splitlines():
-      match = section_header_re.match(line.strip())
-      if match:
-        groups = match.groups()
-        index = groups[0]
-        sections[index] = {
-            "addr": int(groups[1], 16),
-            "offset": int(groups[2], 16),
-            "size": int(groups[3], 16),
-        }
-  except Exception:
-    return None
-  return sections
-
-
-def _get_file_offset_of_vaddr(vaddr: int, sections: dict) -> int | None:
-  """Finds the offset of the file for a given virtual address."""
-  if vaddr == 0:
+  def get_embedded_sig_len(self):
+    for phdr in self.phdrs:
+      if phdr.p_type == PT_NULL and phdr.p_offset > 0 and phdr.p_filesz > 0:
+        return phdr.p_filesz
     return 0
 
-  for sec in sections.values():
-    if sec["addr"] <= vaddr < sec["addr"] + sec["size"]:
-      return sec["offset"] + (vaddr - sec["addr"])
-  print(
-      f"Warning: Could not find section for vaddr 0x{vaddr:x}", file=sys.stderr
-  )
-  return None
-
-
-def _read_uint32_at_vaddr(f, vaddr: int, sections: dict) -> int | None:
-  """Reads a little-endian unsigned 32-bit integer from a file at a given virtual address."""
-  offset = _get_file_offset_of_vaddr(vaddr, sections)
-  f.seek(offset)
-  try:
-    data = f.read(4)
-    if len(data) < 4:
-      print(
-          f"Warning: Could not read 4 bytes at offset {offset}", file=sys.stderr
-      )
-      return None
-  except IOError as e:
-    print(
-        f"Warning: IOError reading 4 bytes at offset {offset}: {e}",
-        file=sys.stderr,
+  def get_elf_class_and_arch(self):
+    elf_class = "ELF32" if self.ehdr.e_ident[4] == 1 else "ELF64"
+    machine = self.ehdr.e_machine
+    arch = (
+        "ARM"
+        if machine == 40
+        else "RISC-V"
+        if machine == 243
+        else f"Unknown ({machine})"
     )
+    # machine 164 is Hexagon
+    if machine == 164:
+      arch = "Hexagon"
+    return elf_class, arch
+
+  def get_file_offset_of_vaddr(self, vaddr):
+    if vaddr == 0:
+      return 0
+    for phdr in self.phdrs:
+      if phdr.p_type == PT_LOAD:
+        if phdr.p_vaddr <= vaddr < phdr.p_vaddr + phdr.p_filesz:
+          return phdr.p_offset + (vaddr - phdr.p_vaddr)
     return None
-  return struct.unpack("<I", data)[0]
 
+  def get_dynamic_tags(self):
+    dyn_phdr = next((p for p in self.phdrs if p.p_type == PT_DYNAMIC), None)
+    if not dyn_phdr:
+      return {}
 
-def _read_string_at_vaddr(f, vaddr: int, sections: dict) -> str:
-  """Reads a null-terminated string from a file at a given virtual address."""
-  offset = _get_file_offset_of_vaddr(vaddr, sections)
-  f.seek(offset)
+    dyn_offset = self.offset + dyn_phdr.p_offset
+    self.f.seek(dyn_offset)
+    tags = {}
+    while True:
+      dyn = Elf32_Dyn()
+      if self.f.readinto(dyn) != ctypes.sizeof(Elf32_Dyn):
+        break
+      tags[dyn.d_tag] = dyn.d_val
+      if dyn.d_tag == DT_NULL:
+        break
+    return tags
 
-  byte_list = []
-  while True:
-    byte = f.read(1)
-    if not byte or byte == b"\0":
-      break
-    byte_list.append(byte)
-
-  return b"".join(byte_list).decode("utf-8", "ignore")
-
-
-def _get_relocations(file_path: Path) -> list | None:
-  """Gets all dynamic relocations from an ELF file."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-rW", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode != 0:
+  def get_symbol(self, symbol_name):
+    tags = self.get_dynamic_tags()
+    if DT_SYMTAB not in tags or DT_STRTAB not in tags:
       return None
 
+    sym_vaddr = tags[DT_SYMTAB]
+    str_vaddr = tags[DT_STRTAB]
+    sym_offset = self.get_file_offset_of_vaddr(sym_vaddr)
+    str_offset = self.get_file_offset_of_vaddr(str_vaddr)
+
+    if sym_offset is None or str_offset is None:
+      return None
+
+    sym_offset += self.offset
+    str_offset += self.offset
+
+    num_syms = (str_offset - sym_offset) // ctypes.sizeof(Elf32_Sym)
+    if num_syms <= 0 or num_syms > 100000:
+      num_syms = 10000
+
+    self.f.seek(sym_offset)
+    for _ in range(num_syms):
+      sym = Elf32_Sym()
+      if self.f.readinto(sym) != ctypes.sizeof(Elf32_Sym):
+        break
+
+      if sym.st_name > 0:
+        cur_pos = self.f.tell()
+        self.f.seek(str_offset + sym.st_name)
+        name_bytes = []
+        while True:
+          b = self.f.read(1)
+          if not b or b == b"\0":
+            break
+          name_bytes.append(b)
+        name = b"".join(name_bytes).decode("utf-8", "ignore")
+        self.f.seek(cur_pos)
+
+        if name == symbol_name:
+          return {"value": sym.st_value, "size": sym.st_size}
+    return None
+
+  def get_relocations(self):
+    tags = self.get_dynamic_tags()
     relocations = []
-    # Regex to capture Offset, Info, Type, and Addend (if present)
-    # Example .rel.dyn line:
-    # 00000000  00000000 R_ARM_NONE        00000000
-    # Example .rela.dyn line:
-    # 00000000  00000000 R_RISCV_NONE      00000000
-    reloc_re = re.compile(r"^([0-9a-f]+)\s+([0-9a-f]+)\s+(\S+)\s+([0-9a-f]+)?")
-    in_reloc_section = False
-    for line in result.stdout.splitlines():
-      if (
-          "Relocation section '.rela.dyn'" in line
-          or "Relocation section '.rel.dyn'" in line
-      ):
-        in_reloc_section = True
-        continue
-      if not in_reloc_section or not line.strip():
-        continue
-      if line.startswith("Offset") or line.startswith(
-          "There are no relocations"
-      ):
-        continue
 
-      match = reloc_re.match(line)
-      if match:
-        groups = match.groups()
-        offset = int(groups[0], 16)
-        # info = int(groups[1], 16)
-        reloc_type = groups[2]
-        addend = int(groups[3], 16) if groups[3] else 0
-        relocations.append({
-            "offset": offset,
-            "type": reloc_type,
-            "addend": addend,
-        })
-  except Exception as e:
-    print(f"Error parsing relocations: {e}", file=sys.stderr)
-    return None
-  return relocations
+    def parse_rels(vaddr, sz, ent, is_rela):
+      offset = self.get_file_offset_of_vaddr(vaddr)
+      if offset is None:
+        return
+      offset += self.offset
+      self.f.seek(offset)
+      num_entries = sz // ent
+      for _ in range(num_entries):
+        if is_rela:
+          rel = Elf32_Rela()
+          if self.f.readinto(rel) != ctypes.sizeof(Elf32_Rela):
+            break
+          rel_type = rel.r_info & 0xFF
+          relocations.append(
+              {"offset": rel.r_offset, "type": rel_type, "addend": rel.r_addend}
+          )
+        else:
+          rel = Elf32_Rel()
+          if self.f.readinto(rel) != ctypes.sizeof(Elf32_Rel):
+            break
+          rel_type = rel.r_info & 0xFF
+          relocations.append(
+              {"offset": rel.r_offset, "type": rel_type, "addend": 0}
+          )
 
+    if DT_REL in tags and DT_RELSZ in tags and DT_RELENT in tags:
+      parse_rels(tags[DT_REL], tags[DT_RELSZ], tags[DT_RELENT], False)
+    if DT_RELA in tags and DT_RELASZ in tags and DT_RELAENT in tags:
+      parse_rels(tags[DT_RELA], tags[DT_RELASZ], tags[DT_RELAENT], True)
 
-def _apply_relocation(
-    f,
-    vaddr: int,
-    symbol_vaddr: int,
-    field_offset: int,
-    relocations: list,
-    machine: str,
-    sections: dict,
-) -> int:
-  """Applies dynamic relocation to a virtual address."""
-  if not relocations:
+    return relocations
+
+  def read_uint32_at_vaddr(self, vaddr):
+    offset = self.get_file_offset_of_vaddr(vaddr)
+    if offset is None:
+      return None
+    self.f.seek(offset + self.offset)
+    data = self.f.read(4)
+    if len(data) < 4:
+      return None
+    return struct.unpack("<I", data)[0]
+
+  def read_string_at_vaddr(self, vaddr):
+    offset = self.get_file_offset_of_vaddr(vaddr)
+    if offset is None:
+      return ""
+    self.f.seek(offset + self.offset)
+    byte_list = []
+    while True:
+      b = self.f.read(1)
+      if not b or b == b"\0":
+        break
+      byte_list.append(b)
+    return b"".join(byte_list).decode("utf-8", "ignore")
+
+  def apply_relocation(
+      self, vaddr, symbol_vaddr, field_offset, relocations, machine
+  ):
+    if not relocations:
+      return vaddr
+    target_vaddr = symbol_vaddr + field_offset
+    for reloc in relocations:
+      if reloc["offset"] == target_vaddr:
+        if machine == "ARM" and reloc["type"] == 23:  # R_ARM_RELATIVE
+          relocated = self.read_uint32_at_vaddr(reloc["offset"])
+          return relocated if relocated is not None else vaddr
+        elif machine == "RISC-V" and reloc["type"] == 3:  # R_RISCV_RELATIVE
+          return reloc["addend"]
+        elif machine == "Hexagon" and reloc["type"] == 35:  # R_HEX_RELATIVE
+          return reloc["addend"]
     return vaddr
 
-  target_vaddr = symbol_vaddr + field_offset
 
-  for reloc in relocations:
-    if reloc["offset"] == target_vaddr:
-      if machine == "ARM" and reloc["type"] == "R_ARM_RELATIVE":
-        # For ARM, the value at the offset is the absolute address.
-        relocated_vaddr = _read_uint32_at_vaddr(f, reloc["offset"], sections)
-        return relocated_vaddr if relocated_vaddr is not None else vaddr
-      elif machine == "RISC-V" and reloc["type"] == "R_RISCV_RELATIVE":
-        # For RISC-V, the addend is the absolute address.
-        return reloc["addend"]
-      else:
-        # Ignore the other relocation types for now.
-        pass
+def get_chre_nanoapp_info(
+    file_path: Path, elf_offset: int = 0
+) -> tuple[dict | None, int | None, int]:
+  try:
+    ep = ElfParser(file_path, elf_offset)
+  except IOError:
+    return None, None, 0
 
-  return vaddr
+  padded_size = ep.get_padded_mem_size()
+  embedded_sig_len = ep.get_embedded_sig_len()
 
+  symbol = ep.get_symbol("_chreNslDsoNanoappInfo")
+  if not symbol:
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
-def get_chre_nanoapp_info(file_path: Path) -> dict | None:
-  """Parses the chreNslNanoappInfo struct from a nanoapp .so file."""
-  symbol_name = "_chreNslDsoNanoappInfo"
-  symbol = _get_symbol(file_path, symbol_name)
-  if not symbol or symbol["section"] == "UND":
-    return None
-
-  sections = _get_sections(file_path)
-  if not sections:
-    return None
-
-  symbol_section_info = sections.get(symbol["section"])
-  if not symbol_section_info:
-    return None
-
-  elf_class, machine = _get_elf_class_and_arch(file_path)
+  elf_class, machine = ep.get_elf_class_and_arch()
   if elf_class != "ELF32":
-    return None
-  relocations = _get_relocations(file_path)
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
+  relocations = ep.get_relocations()
   symbol_vaddr = symbol["value"]
-  symbol_offset = symbol_section_info["offset"] + (
-      symbol_vaddr - symbol_section_info["addr"]
-  )
+  symbol_file_offset = ep.get_file_offset_of_vaddr(symbol_vaddr)
+
+  if symbol_file_offset is None:
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
   try:
-    with open(file_path, "rb") as f:
-      f.seek(symbol_offset)
-      nanoapp_info_struct_data = f.read(symbol["size"])
+    ep.f.seek(symbol_file_offset + ep.offset)
+    nanoapp_info_struct_data = ep.f.read(symbol["size"])
 
-      # Smallest struct size is at least past the magic and version
-      if len(nanoapp_info_struct_data) < 8:
-        print(
-            f"Warning: nanoapp_info_struct_data too small for {file_path.name}",
-            file=sys.stderr,
-        )
-        return None
+    if len(nanoapp_info_struct_data) < 8:
+      ep.close()
+      return None, padded_size, embedded_sig_len
 
-      info_struct = ChreNslNanoappInfo()
-      ctypes.memmove(
-          ctypes.addressof(info_struct),
-          nanoapp_info_struct_data,
-          len(nanoapp_info_struct_data),
-      )
-
-      vendor_vaddr = _apply_relocation(
-          f,
-          info_struct.vendor,
-          symbol_vaddr,
-          ChreNslNanoappInfo.vendor.offset,
-          relocations,
-          machine,
-          sections,
-      )
-      name_vaddr = _apply_relocation(
-          f,
-          info_struct.name,
-          symbol_vaddr,
-          ChreNslNanoappInfo.name.offset,
-          relocations,
-          machine,
-          sections,
-      )
-      app_version_string_vaddr = _apply_relocation(
-          f,
-          info_struct.appVersionString,
-          symbol_vaddr,
-          ChreNslNanoappInfo.appVersionString.offset,
-          relocations,
-          machine,
-          sections,
-      )
-
-      info = {
-          "magic": info_struct.magic,
-          "structMinorVersion": info_struct.structMinorVersion,
-          "isSystemNanoapp": bool(info_struct.flags.isSystemNanoapp),
-          "isTcmNanoapp": bool(info_struct.flags.isTcmNanoapp),
-          "targetApiVersion": info_struct.targetApiVersion,
-          "vendor": _read_string_at_vaddr(f, vendor_vaddr, sections),
-          "name": _read_string_at_vaddr(f, name_vaddr, sections),
-          "appId": info_struct.appId,
-          "appVersion": info_struct.appVersion,
-          "appVersionString": _read_string_at_vaddr(
-              f, app_version_string_vaddr, sections
-          ),
-          "appPermissions": 0,
-          "minChreApiVersion": 0,
-          "requestedThreadPriority": 0,
-      }
-
-      if info["structMinorVersion"] >= 3:
-        info["appPermissions"] = info_struct.appPermissions
-      if info["structMinorVersion"] >= 4:
-        info["minChreApiVersion"] = info_struct.minChreApiVersion
-        info["requestedThreadPriority"] = info_struct.requestedThreadPriority
-
-      return info
-
-  except (IOError, struct.error, KeyError) as e:
-    print(
-        f"Warning: Could not parse nanoapp info for {file_path.name}: {e}",
-        file=sys.stderr,
+    info_struct = ChreNslNanoappInfo()
+    copy_size = min(
+        len(nanoapp_info_struct_data), ctypes.sizeof(ChreNslNanoappInfo)
     )
-    return None
+    ctypes.memmove(
+        ctypes.addressof(info_struct),
+        nanoapp_info_struct_data,
+        copy_size,
+    )
+
+    vendor_vaddr = ep.apply_relocation(
+        info_struct.vendor,
+        symbol_vaddr,
+        ChreNslNanoappInfo.vendor.offset,
+        relocations,
+        machine,
+    )
+    name_vaddr = ep.apply_relocation(
+        info_struct.name,
+        symbol_vaddr,
+        ChreNslNanoappInfo.name.offset,
+        relocations,
+        machine,
+    )
+    app_version_string_vaddr = ep.apply_relocation(
+        info_struct.appVersionString,
+        symbol_vaddr,
+        ChreNslNanoappInfo.appVersionString.offset,
+        relocations,
+        machine,
+    )
+
+    info = {
+        "magic": info_struct.magic,
+        "structMinorVersion": info_struct.structMinorVersion,
+        "isSystemNanoapp": bool(info_struct.flags.isSystemNanoapp),
+        "isTcmNanoapp": bool(info_struct.flags.isTcmNanoapp),
+        "targetApiVersion": info_struct.targetApiVersion,
+        "vendor": ep.read_string_at_vaddr(vendor_vaddr),
+        "name": ep.read_string_at_vaddr(name_vaddr),
+        "appId": info_struct.appId,
+        "appVersion": info_struct.appVersion,
+        "appVersionString": ep.read_string_at_vaddr(app_version_string_vaddr),
+        "appPermissions": 0,
+        "minChreApiVersion": 0,
+        "requestedThreadPriority": 0,
+    }
+
+    if info["structMinorVersion"] >= 3:
+      info["appPermissions"] = info_struct.appPermissions
+    if info["structMinorVersion"] >= 4:
+      info["minChreApiVersion"] = info_struct.minChreApiVersion
+      info["requestedThreadPriority"] = info_struct.requestedThreadPriority
+
+    ep.close()
+    return info, padded_size, embedded_sig_len
+
+  except (IOError, struct.error):
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
 
 def process_files(files_to_process: list[Path]):
@@ -544,6 +556,14 @@ def process_files(files_to_process: list[Path]):
             if elf_file.name.endswith(".napp") and elf_offset >= 40
             else elf_offset
         )
+
+        nanoapp_info, padded_size, embedded_sig_len = get_chre_nanoapp_info(
+            elf_file, elf_offset
+        )
+
+        if embedded_sig_len > 0:
+          sig_len += embedded_sig_len
+
         if sig_len > 0:
           if sig_len % 1024 == 0:
             is_signed = f"Yes ({sig_len // 1024}k)"
@@ -551,21 +571,6 @@ def process_files(files_to_process: list[Path]):
             is_signed = f"Yes ({sig_len}B)"
         else:
           is_signed = "No"
-
-        if elf_offset > 0:
-          with tempfile.NamedTemporaryFile(
-              delete=True, prefix="napp_xray_"
-          ) as temp_elf:
-            with open(elf_file, "rb") as original_file:
-              original_file.seek(elf_offset)
-              temp_elf.write(original_file.read())
-            temp_elf.flush()
-            analysis_path = Path(temp_elf.name)
-            padded_size = get_padded_mem_size(analysis_path)
-            nanoapp_info = get_chre_nanoapp_info(analysis_path)
-        else:
-          padded_size = get_padded_mem_size(elf_file)
-          nanoapp_info = get_chre_nanoapp_info(elf_file)
     elif "napp_header" in files:
       header_size = files["napp_header"].stat().st_size
       if header_size > 40:
