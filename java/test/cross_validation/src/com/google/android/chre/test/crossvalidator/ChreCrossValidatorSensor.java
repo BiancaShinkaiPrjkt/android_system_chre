@@ -79,7 +79,10 @@ public class ChreCrossValidatorSensor
 
     private static final long SAMPLING_LATENCY_IN_MS = 0;
 
-    private static final long MAX_TIMESTAMP_DIFF_NS = 4000000L;
+    // The chreGetEstimatedHostTimeOffset() API guarantees +/- 10ms accuracy relative to host time
+    // (SystemClock.elapsedRealtimeNanos()). Set threshold to 10ms to prevent false positive test
+    // failures.
+    private static final long MAX_TIMESTAMP_DIFF_NS = 10000000L;
 
     private static final float AP_PROXIMITY_SENSOR_FAR_DISTANCE_IN_CM = 5f;
 
@@ -399,7 +402,7 @@ public class ChreCrossValidatorSensor
     }
 
     private long getAwaitDataTimeoutInMs() {
-        if (mSensor.getType() == Sensor.REPORTING_MODE_CONTINUOUS) {
+        if (sensorIsContinuous()) {
             return AWAIT_DATA_TIMEOUT_CONTINUOUS_IN_MS;
         } else {
             return AWAIT_DATA_TIMEOUT_ON_CHANGE_ONE_SHOT_IN_MS;
