@@ -77,6 +77,22 @@ class ChreNslNanoappInfo(ctypes.LittleEndianStructure):
   ]
 
 
+# From system/chre/host/common/include/chre_host/napp_header.h
+class NanoAppBinaryHeader(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("headerVersion", ctypes.c_uint32),
+      ("magic", ctypes.c_uint32),
+      ("appId", ctypes.c_uint64),
+      ("appVersion", ctypes.c_uint32),
+      ("flags", ctypes.c_uint32),
+      ("hwHubType", ctypes.c_uint64),
+      ("targetChreApiMajorVersion", ctypes.c_uint8),
+      ("targetChreApiMinorVersion", ctypes.c_uint8),
+      ("reserved", ctypes.c_uint8 * 6),
+  ]
+
+
 def _find_elf_offset(file_path: Path) -> int | None:
   """Searches for the ELF magic number and returns its offset."""
   elf_magic = b"\x7fELF"
@@ -84,10 +100,12 @@ def _find_elf_offset(file_path: Path) -> int | None:
   # as that's the usual alignment of the authentication header.
   search_limit = 65536
   step_size = 1024
+  start_offset = 40 if file_path.name.endswith(".napp") else 0
+
   try:
     with open(file_path, "rb") as f:
       data = f.read(search_limit)
-      for offset in range(0, len(data), step_size):
+      for offset in range(start_offset, len(data), step_size):
         if data.startswith(elf_magic, offset):
           return offset
   except IOError:
@@ -482,17 +500,33 @@ def process_files(files_to_process: list[Path]):
     padded_size = None
     nanoapp_info = None
 
+    platform_id = "N/A"
+    if filename.endswith(".napp"):
+      try:
+        with open(file_path, "rb") as f:
+          header_data = f.read(ctypes.sizeof(NanoAppBinaryHeader))
+          if len(header_data) == ctypes.sizeof(NanoAppBinaryHeader):
+            header = NanoAppBinaryHeader.from_buffer_copy(header_data)
+            platform_id = f"0x{header.hwHubType:016x}"
+      except IOError:
+        pass
+
     is_signed = "No"
     elf_offset = _find_elf_offset(file_path)
     if elf_offset is not None:
       # Given there is no standard way signing a nanoapp the simple heuristic
       # logic here is to see if there is any header (elf_offset). 40 is the
       # size of NanoAppBinaryHeader appended at the beginning of a .napp file.
-      if elf_offset > 40:
-        if elf_offset % 1024 == 0:
-          is_signed = f"Yes ({elf_offset // 1024}k)"
+      sig_len = (
+          elf_offset - 40
+          if filename.endswith(".napp") and elf_offset >= 40
+          else elf_offset
+      )
+      if sig_len > 0:
+        if sig_len % 1024 == 0:
+          is_signed = f"Yes ({sig_len // 1024}k)"
         else:
-          is_signed = f"Yes ({elf_offset}B)"
+          is_signed = f"Yes ({sig_len}B)"
       else:
         is_signed = "No"
       if elf_offset > 0:
@@ -540,19 +574,21 @@ def process_files(files_to_process: list[Path]):
         "nanoapp_is_tcm": (
             "Yes" if nanoapp_info and nanoapp_info.get("isTcmNanoapp") else "No"
         ),
+        "platform_id": platform_id,
     })
     total_size += size
 
   file_count = len(file_data)
 
   # --- Sort the collected data ---
-  # Use float('-inf') as the sort key for None values (like the no_val_marker)
   def sort_key(f):
-    return f["padded"] if f["padded"] is not None else float("-inf")
+    return f["name"]
 
-  sorted_files = sorted(file_data, key=sort_key, reverse=True)
+  sorted_files = sorted(file_data, key=sort_key)
 
   # --- Pre-calculate column widths from sorted data for alignment ---
+  has_napp = any(f["name"].endswith(".napp") for f in sorted_files)
+
   header1 = "Filename"
   header2 = "Size (bytes)"
   header3 = "Padded memsize (bytes)"
@@ -560,6 +596,7 @@ def process_files(files_to_process: list[Path]):
   header5 = "Name"
   header6 = "Vendor"
   header7 = "App ID"
+  header_platform_id = "Platform ID"
   header8 = "App Version"
   header9 = "System"
   header10 = "TCM"
@@ -576,6 +613,7 @@ def process_files(files_to_process: list[Path]):
         "nanoapp_name": f["nanoapp_name"],
         "nanoapp_vendor": f["nanoapp_vendor"],
         "nanoapp_app_id": f["nanoapp_app_id"],
+        "platform_id": f["platform_id"],
         "nanoapp_app_version": f["nanoapp_app_version"],
         "nanoapp_is_system": f["nanoapp_is_system"],
         "nanoapp_is_tcm": f["nanoapp_is_tcm"],
@@ -605,6 +643,9 @@ def process_files(files_to_process: list[Path]):
   max_nanoapp_app_id_len = max(
       [len(d["nanoapp_app_id"]) for d in col_data_str] + [len(header7)]
   )
+  max_platform_id_len = max(
+      [len(d["platform_id"]) for d in col_data_str] + [len(header_platform_id)]
+  )
   max_nanoapp_app_version_len = max(
       [len(d["nanoapp_app_version"]) for d in col_data_str] + [len(header8)]
   )
@@ -624,10 +665,14 @@ def process_files(files_to_process: list[Path]):
       max(len(header5), max_nanoapp_name_len),
       max(len(header6), max_nanoapp_vendor_len),
       max(len(header7), max_nanoapp_app_id_len),
+  ]
+  if has_napp:
+    columns_width.append(max(len(header_platform_id), max_platform_id_len))
+  columns_width.extend([
       max(len(header8), max_nanoapp_app_version_len),
       max(len(header9), max_nanoapp_is_system_len),
       max(len(header10), max_nanoapp_is_tcm_len),
-  ]
+  ])
 
   row_fmt = "  ".join(f"{{:>{width}}}" for width in columns_width)
 
@@ -636,57 +681,65 @@ def process_files(files_to_process: list[Path]):
   separator = "-" * total_width
 
   # --- Print Headers ---
-  print(
-      "\n"
-      + row_fmt.format(
-          header1,
-          header2,
-          header3,
-          header4,
-          header5,
-          header6,
-          header7,
-          header8,
-          header9,
-          header10,
-      )
-  )
+  headers = [
+      header1,
+      header2,
+      header3,
+      header4,
+      header5,
+      header6,
+      header7,
+  ]
+  if has_napp:
+    headers.append(header_platform_id)
+  headers.extend([
+      header8,
+      header9,
+      header10,
+  ])
+  print("\n" + row_fmt.format(*headers))
   print(separator)
 
   # --- Print Sorted Data ---
   for i, d_str in enumerate(col_data_str):
-    print(
-        row_fmt.format(
-            d_str["name"],
-            d_str["size"],
-            d_str["pad"],
-            d_str["is_signed"],
-            d_str["nanoapp_name"],
-            d_str["nanoapp_vendor"],
-            d_str["nanoapp_app_id"],
-            d_str["nanoapp_app_version"],
-            d_str["nanoapp_is_system"],
-            d_str["nanoapp_is_tcm"],
-        )
-    )
+    row_data = [
+        d_str["name"],
+        d_str["size"],
+        d_str["pad"],
+        d_str["is_signed"],
+        d_str["nanoapp_name"],
+        d_str["nanoapp_vendor"],
+        d_str["nanoapp_app_id"],
+    ]
+    if has_napp:
+      row_data.append(d_str["platform_id"])
+    row_data.extend([
+        d_str["nanoapp_app_version"],
+        d_str["nanoapp_is_system"],
+        d_str["nanoapp_is_tcm"],
+    ])
+    print(row_fmt.format(*row_data))
 
   # --- Print Totals ---
   if file_count > 1:
     print(separator)
-    print(
-        row_fmt.format(
-            total_label,
-            total_size,
-            total_padded_size if total_padded_size > 0 else "",
-            "",  # Empty for is_signed total
-            "",  # Empty for nanoapp name total
-            "",  # Empty for nanoapp vendor total
-            "",  # Empty for nanoapp app ID total
-            "",  # Empty for nanoapp app version total
-            "",  # Empty for nanoapp is_system total
-            "",  # Empty for nanoapp is_tcm total
-        )
-    )
+    total_row = [
+        total_label,
+        total_size,
+        total_padded_size if total_padded_size > 0 else "",
+        "",  # Empty for is_signed total
+        "",  # Empty for nanoapp name total
+        "",  # Empty for nanoapp vendor total
+        "",  # Empty for nanoapp app ID total
+    ]
+    if has_napp:
+      total_row.append("")  # Empty for platform ID total
+    total_row.extend([
+        "",  # Empty for nanoapp app version total
+        "",  # Empty for nanoapp is_system total
+        "",  # Empty for nanoapp is_tcm total
+    ])
+    print(row_fmt.format(*total_row))
   print()
 
 
