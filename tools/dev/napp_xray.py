@@ -489,65 +489,112 @@ def get_chre_nanoapp_info(file_path: Path) -> dict | None:
 
 def process_files(files_to_process: list[Path]):
   """Main function to find files, collect data, sort, and print results."""
+  # --- Group Files ---
+  grouped_files = {}
+  for file_path in files_to_process:
+    name = file_path.name
+    if name.endswith(".napp"):
+      grouped_files[name] = {"napp": file_path}
+    elif name.endswith(".so"):
+      base = name[:-3]
+      grouped_files.setdefault(base, {})["so"] = file_path
+    elif name.endswith(".napp_header"):
+      base = name[:-12]
+      grouped_files.setdefault(base, {})["napp_header"] = file_path
+
   # --- Data Collection ---
   file_data = []
   total_size = 0
   total_padded_size = 0
 
-  for file_path in files_to_process:
-    size = file_path.stat().st_size
-    filename = file_path.name
+  for base_name, files in grouped_files.items():
+    if "napp" in files:
+      filename = files["napp"].name
+    elif "so" in files and "napp_header" in files:
+      filename = base_name
+    elif "so" in files:
+      filename = files["so"].name
+    else:
+      filename = files["napp_header"].name
+
+    size = sum(f.stat().st_size for f in files.values())
+
     padded_size = None
     nanoapp_info = None
+    header = None
 
-    platform_id = "N/A"
-    if filename.endswith(".napp"):
+    header_file = files.get("napp") or files.get("napp_header")
+    if header_file:
       try:
-        with open(file_path, "rb") as f:
+        with open(header_file, "rb") as f:
           header_data = f.read(ctypes.sizeof(NanoAppBinaryHeader))
           if len(header_data) == ctypes.sizeof(NanoAppBinaryHeader):
             header = NanoAppBinaryHeader.from_buffer_copy(header_data)
-            platform_id = f"0x{header.hwHubType:016x}"
       except IOError:
         pass
 
     is_signed = "No"
-    elf_offset = _find_elf_offset(file_path)
-    if elf_offset is not None:
-      # Given there is no standard way signing a nanoapp the simple heuristic
-      # logic here is to see if there is any header (elf_offset). 40 is the
-      # size of NanoAppBinaryHeader appended at the beginning of a .napp file.
-      sig_len = (
-          elf_offset - 40
-          if filename.endswith(".napp") and elf_offset >= 40
-          else elf_offset
-      )
-      if sig_len > 0:
+    elf_file = files.get("napp") or files.get("so")
+
+    if elf_file:
+      elf_offset = _find_elf_offset(elf_file)
+      if elf_offset is not None:
+        sig_len = (
+            elf_offset - 40
+            if elf_file.name.endswith(".napp") and elf_offset >= 40
+            else elf_offset
+        )
+        if sig_len > 0:
+          if sig_len % 1024 == 0:
+            is_signed = f"Yes ({sig_len // 1024}k)"
+          else:
+            is_signed = f"Yes ({sig_len}B)"
+        else:
+          is_signed = "No"
+
+        if elf_offset > 0:
+          with tempfile.NamedTemporaryFile(
+              delete=True, prefix="napp_xray_"
+          ) as temp_elf:
+            with open(elf_file, "rb") as original_file:
+              original_file.seek(elf_offset)
+              temp_elf.write(original_file.read())
+            temp_elf.flush()
+            analysis_path = Path(temp_elf.name)
+            padded_size = get_padded_mem_size(analysis_path)
+            nanoapp_info = get_chre_nanoapp_info(analysis_path)
+        else:
+          padded_size = get_padded_mem_size(elf_file)
+          nanoapp_info = get_chre_nanoapp_info(elf_file)
+    elif "napp_header" in files:
+      header_size = files["napp_header"].stat().st_size
+      if header_size > 40:
+        sig_len = header_size - 40
         if sig_len % 1024 == 0:
           is_signed = f"Yes ({sig_len // 1024}k)"
         else:
           is_signed = f"Yes ({sig_len}B)"
-      else:
-        is_signed = "No"
-      if elf_offset > 0:
-        # Extract ELF to a temp file for analysis
-        with tempfile.NamedTemporaryFile(
-            delete=True, prefix="napp_xray_"
-        ) as temp_elf:
-          with open(file_path, "rb") as original_file:
-            original_file.seek(elf_offset)
-            temp_elf.write(original_file.read())
-          temp_elf.flush()
-          analysis_path = Path(temp_elf.name)
-          padded_size = get_padded_mem_size(analysis_path)
-          nanoapp_info = get_chre_nanoapp_info(analysis_path)
-      else:  # elf_offset == 0
-        # Standard ELF file
-        padded_size = get_padded_mem_size(file_path)
-        nanoapp_info = get_chre_nanoapp_info(file_path)
 
     if padded_size is not None:
       total_padded_size += padded_size
+
+    platform_id = " - "
+    app_id = " - "
+    app_version = " - "
+
+    if header:
+      platform_id = f"0x{header.hwHubType:016x}"
+      app_id = f"0x{header.appId:x}"
+      v_patch = header.appVersion & 0xFFFF
+      v_minor = (header.appVersion >> 16) & 0xFF
+      v_major = (header.appVersion >> 24) & 0xFF
+      app_version = f"{v_major}.{v_minor}.{v_patch}"
+
+    if nanoapp_info:
+      if nanoapp_info.get("appId") is not None:
+        app_id = f"0x{nanoapp_info.get('appId'):x}"
+      if nanoapp_info.get("appVersion") is not None:
+        app_version = f"{nanoapp_info.get('appVersion')}"
 
     file_data.append({
         "name": filename,
@@ -555,26 +602,24 @@ def process_files(files_to_process: list[Path]):
         "padded": padded_size,
         "is_signed": is_signed,
         "nanoapp_name": (
-            nanoapp_info.get("name", "N/A") if nanoapp_info else "N/A"
+            nanoapp_info.get("name", " - ") if nanoapp_info else " - "
         ),
         "nanoapp_vendor": (
-            nanoapp_info.get("vendor", "N/A") if nanoapp_info else "N/A"
+            nanoapp_info.get("vendor", " - ") if nanoapp_info else " - "
         ),
-        "nanoapp_app_id": (
-            f"0x{nanoapp_info.get('appId', 0):x}" if nanoapp_info else "N/A"
-        ),
-        "nanoapp_app_version": (
-            f"{nanoapp_info.get('appVersion', 0)}" if nanoapp_info else "N/A"
-        ),
+        "nanoapp_app_id": app_id,
+        "platform_id": platform_id,
+        "nanoapp_app_version": app_version,
         "nanoapp_is_system": (
             "Yes"
             if nanoapp_info and nanoapp_info.get("isSystemNanoapp")
-            else "No"
+            else ("No" if nanoapp_info else " - ")
         ),
         "nanoapp_is_tcm": (
-            "Yes" if nanoapp_info and nanoapp_info.get("isTcmNanoapp") else "No"
+            "Yes"
+            if nanoapp_info and nanoapp_info.get("isTcmNanoapp")
+            else ("No" if nanoapp_info else " - ")
         ),
-        "platform_id": platform_id,
     })
     total_size += size
 
@@ -587,7 +632,7 @@ def process_files(files_to_process: list[Path]):
   sorted_files = sorted(file_data, key=sort_key)
 
   # --- Pre-calculate column widths from sorted data for alignment ---
-  has_napp = any(f["name"].endswith(".napp") for f in sorted_files)
+  has_header = any(f["platform_id"] != " - " for f in sorted_files)
 
   header1 = "Filename"
   header2 = "Size (bytes)"
@@ -608,7 +653,7 @@ def process_files(files_to_process: list[Path]):
     col_data_str.append({
         "name": f["name"],
         "size": str(f["size"]),
-        "pad": str(f["padded"]) if f["padded"] is not None else "",
+        "pad": str(f["padded"]) if f["padded"] is not None else " - ",
         "is_signed": f["is_signed"],
         "nanoapp_name": f["nanoapp_name"],
         "nanoapp_vendor": f["nanoapp_vendor"],
@@ -666,7 +711,7 @@ def process_files(files_to_process: list[Path]):
       max(len(header6), max_nanoapp_vendor_len),
       max(len(header7), max_nanoapp_app_id_len),
   ]
-  if has_napp:
+  if has_header:
     columns_width.append(max(len(header_platform_id), max_platform_id_len))
   columns_width.extend([
       max(len(header8), max_nanoapp_app_version_len),
@@ -690,7 +735,7 @@ def process_files(files_to_process: list[Path]):
       header6,
       header7,
   ]
-  if has_napp:
+  if has_header:
     headers.append(header_platform_id)
   headers.extend([
       header8,
@@ -711,7 +756,7 @@ def process_files(files_to_process: list[Path]):
         d_str["nanoapp_vendor"],
         d_str["nanoapp_app_id"],
     ]
-    if has_napp:
+    if has_header:
       row_data.append(d_str["platform_id"])
     row_data.extend([
         d_str["nanoapp_app_version"],
@@ -726,13 +771,13 @@ def process_files(files_to_process: list[Path]):
     total_row = [
         total_label,
         total_size,
-        total_padded_size if total_padded_size > 0 else "",
+        total_padded_size if total_padded_size > 0 else " - ",
         "",  # Empty for is_signed total
         "",  # Empty for nanoapp name total
         "",  # Empty for nanoapp vendor total
         "",  # Empty for nanoapp app ID total
     ]
-    if has_napp:
+    if has_header:
       total_row.append("")  # Empty for platform ID total
     total_row.extend([
         "",  # Empty for nanoapp app version total
@@ -747,8 +792,8 @@ def main():
   """Parses command-line arguments and runs the processing function."""
   parser = argparse.ArgumentParser(
       description=(
-          "Extract size and general nanoapp info for CHRE nanoapp .so or .napp"
-          " files."
+          "Extract size and general nanoapp info for CHRE nanoapp .so, .napp,"
+          " or .napp_header files."
       ),
       epilog=(
           "This script analyzes CHRE nanoapp ELF files to provide size and"
@@ -767,16 +812,20 @@ def main():
 
   files_to_process = []
   if input_path.is_dir():
-    for pattern in ("*.so", "*.napp"):
+    for pattern in ("*.so", "*.napp", "*.napp_header"):
       files_to_process.extend(sorted(list(input_path.glob(pattern))))
   elif input_path.is_file():
-    if input_path.name.endswith(".so") or input_path.name.endswith(".napp"):
+    if (
+        input_path.name.endswith(".so")
+        or input_path.name.endswith(".napp")
+        or input_path.name.endswith(".napp_header")
+    ):
       files_to_process.append(input_path)
 
   if not files_to_process:
     print(
-        "Error: No valid .so or .napp file(s) found. Input path/file:"
-        f" `{input_path}`",
+        "Error: No valid .so, .napp, or .napp_header file(s) found. Input"
+        f" path/file: `{input_path}`",
         file=sys.stderr,
     )
     sys.exit(1)
