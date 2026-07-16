@@ -386,7 +386,11 @@ following standard library features are not meant to be used by nanoapps:
 
 * C++ exceptions and run-time type information (RTTI)
 * Standard library multi-threading support, including C++ library headers
-` <thread>`, `<mutex>`, `<atomic>`, `<future>`, etc.
+  `<thread>`, `<mutex>`, `<atomic>`, `<future>`, etc. (Note: While CHRE supports
+  running multiple `EventLoop` instances concurrently on separate threads,
+  each individual nanoapp instance is assigned to a single `EventLoop` by the
+  platform (e.g., during dynamic loading) and executes sequentially without
+  internal concurrency)
 * C and C++ Standard Input/Output libraries
 * C++ Standard Template Library (STL)
 * C++ Standard Regular Expressions library
