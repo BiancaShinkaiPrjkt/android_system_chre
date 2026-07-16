@@ -299,7 +299,8 @@ public class ContextHubHostTestUtil {
                 "476f6f676c001001,CHRE_on_QSHGooglev83",
                 "476f6f676c003000,CHRE_on_TinysysGoogle",
                 "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300",
-                "5869616f6d000000,CHRE_on_XringGoogle"
+                "5869616f6d000000,CHRE_on_XringGoogle",
+                "476F6F676C002001,CHRE_on_ExynosGoogle_cm55"
             );
         } else {
             DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
@@ -313,16 +314,27 @@ public class ContextHubHostTestUtil {
         String path = null;
         for (String element : configValues) {
             String[] delimited = element.split(",");
-            if (delimited.length == 2 && delimited[0].equals(platformIdHexString)) {
-                path = delimited[1];
-                if (path.equals("CHRE_on_AOCGoogle")) {
-                    if (deviceInAocV3List()) {
-                        path = "CHRE_on_AOCv3Google";
-                    } else if (deviceInAocV2List()) {
-                        path = "CHRE_on_AOCv2Google";
-                    }
+            if (delimited.length == 2) {
+                String hexString = delimited[0].trim();
+                if (hexString.startsWith("0x") || hexString.startsWith("0X")) {
+                    hexString = hexString.substring(2);
                 }
-                break;
+                try {
+                    if (Long.parseUnsignedLong(hexString, 16) == platformId) {
+                        path = delimited[1].trim();
+                        break;
+                    }
+                } catch (NumberFormatException e) {
+                    Log.w(TAG, "Invalid hex string in config: " + delimited[0]);
+                }
+            }
+        }
+
+        if ("CHRE_on_AOCGoogle".equals(path)) {
+            if (deviceInAocV3List()) {
+                path = "CHRE_on_AOCv3Google";
+            } else if (deviceInAocV2List()) {
+                path = "CHRE_on_AOCv2Google";
             }
         }
 
