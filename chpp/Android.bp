@@ -211,6 +211,7 @@ filegroup {
         "test/message_client_test.cc",
         "test/message_service_test.cc",
         "test/transport_test.cpp",
+        "test/wwan_test.cpp",
     ],
 }
 
@@ -245,6 +246,7 @@ cc_test_host {
     cflags: [
         "-Wcast-align",
         "-Wsign-compare",
+        "-DCHPP_WWAN_DEFAULT_CAPABILITIES=0x1",
     ],
     header_libs: [
         "chre_test_common",

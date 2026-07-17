@@ -163,6 +163,26 @@ class CodeGenerator:
     def _get_struct_or_union_prefix(self, chre_type):
         return 'struct ' if not self.api.structs_and_unions[chre_type]['is_union'] else 'union '
 
+    def _has_external_discriminator(self, chre_type):
+        struct_info = self.api.structs_and_unions.get(chre_type)
+        if not struct_info:
+            return False
+        for member in struct_info['members']:
+            for annotation in member['annotations']:
+                if annotation['annotation'] == 'union_variant' and annotation.get('external_discriminator'):
+                    return True
+        return False
+
+    def _get_external_discriminator_type(self, chre_type):
+        struct_info = self.api.structs_and_unions.get(chre_type)
+        if not struct_info:
+            return 'uint8_t'
+        for member in struct_info['members']:
+            for annotation in member['annotations']:
+                if annotation['annotation'] == 'union_variant' and annotation.get('external_discriminator'):
+                    return annotation.get('discriminator_type', 'uint8_t')
+        return 'uint8_t'
+
     def _gen_header_includes(self):
         """Generates #include directives for use in <service>_types.h"""
 
@@ -370,6 +390,9 @@ class CodeGenerator:
         out.append('    const {}{} *in,\n'.format(
             self._get_struct_or_union_prefix(chre_type), chre_type))
         out.append('    {} *out'.format(self._get_chpp_type_from_chre(chre_type)))
+        if self._has_external_discriminator(chre_type):
+            out.append(',\n')
+            out.append('    {} discriminator'.format(self._get_external_discriminator_type(chre_type)))
         if self.api.structs_and_unions[chre_type]['has_vla_member']:
             out.append(',\n')
             out.append('    uint8_t *payload,\n')
@@ -429,8 +452,9 @@ class CodeGenerator:
         if member_info['is_nested_type']:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
                 annotation['length_field']))
+            discriminator_expr = annotation.get('pass_discriminator_encode')
             out.append('      {}'.format(
-                self._get_assignment_statement_for_field(member_info, in_vla_loop=True)))
+                self._get_assignment_statement_for_field(member_info, in_vla_loop=True, discriminator_expr=discriminator_expr)))
             out.append('    }\n')
         else:
             out.append('    memcpy(&payload[*vlaOffset], in->{}, in->{} * sizeof({}));\n'.format(
@@ -454,7 +478,8 @@ class CodeGenerator:
     def _get_assignment_statement_for_field(self, member_info,
                                             in_vla_loop=False,
                                             containing_field_name=None,
-                                            decode_mode=False):
+                                            decode_mode=False,
+                                            discriminator_expr=None):
         """Returns a statement to assign the provided member
 
         :param member_info:
@@ -464,6 +489,7 @@ class CodeGenerator:
         assignments in the parent conversion function (e.g. as used for union variants), we need to
         do "out->nested_field.field = in->nested_field.field"
         :param decode_mode: True converts from CHPP to CHRE. False from CHRE to CHPP
+        :param discriminator_expr: Expression to pass as external discriminator
         :return: assignment statement as a string
         """
 
@@ -484,23 +510,33 @@ class CodeGenerator:
 
         if member_info['is_nested_type']:
             chre_type = member_info['nested_type_name']
+            if self.api.structs_and_unions[chre_type]['is_union']:
+                raise RuntimeError("Unannotated union '{}' found. Unions must be annotated with 'union_variant'.".format(chre_type))
             has_vla_member = self.api.structs_and_unions[chre_type]['has_vla_member']
             if decode_mode:
                 # Use decoding function
-                vla_params = ', inSize' if has_vla_member else ''
+                vla_params = ''
+                if self._has_external_discriminator(chre_type) and discriminator_expr:
+                    vla_params += ', {}'.format(discriminator_expr)
+                if has_vla_member:
+                    vla_params += ', inSize'
                 out = 'if (!{}(&{}, &{}{})) {{\n'.format(
                     self._get_decoding_function_name(
                         chre_type), input_variable,
                     output_variable, vla_params)
-                if has_vla_member:
+                if in_vla_loop:
                     out += '  CHPP_FREE_AND_NULLIFY({}Out);\n'.format(
                         member_info['name'])
-                out += '  return false;\n'
+                out += '  goto fail;\n'
                 out += '}\n'
                 return out
             else:
                 # Use encoding function
-                vla_params = ', payload, payloadSize, vlaOffset' if has_vla_member else ''
+                vla_params = ''
+                if self._has_external_discriminator(chre_type) and discriminator_expr:
+                    vla_params += ', {}'.format(discriminator_expr)
+                if has_vla_member:
+                    vla_params += ', payload, payloadSize, vlaOffset'
                 return '{}(&{}, &{}{});\n'.format(
                     self._get_encoding_function_name(
                         chre_type), input_variable, output_variable,
@@ -537,8 +573,11 @@ class CodeGenerator:
                                                                       member_info['name']))
 
         # Next, generate the switch statement that will copy over the proper values
-        out.append(
-            '  switch (in->{}) {{\n'.format(annotation['discriminator']))
+        if annotation.get('external_discriminator'):
+            out.append('  switch (discriminator) {\n')
+        else:
+            out.append(
+                '  switch (in->{}) {{\n'.format(annotation['discriminator']))
         for value, field_name in annotation['mapping']:
             out.append('    case {}:\n'.format(value))
 
@@ -581,12 +620,15 @@ class CodeGenerator:
             return out
         already_generated.add(chre_type)
 
-        out.append('static ')
+        out.append('static CHPP_MAYBE_UNUSED ')
         if decode_mode:
             out.extend(self._gen_decoding_function_signature(chre_type))
         else:
             out.extend(self._gen_encoding_function_signature(chre_type))
         out.append(' {\n')
+
+        if decode_mode:
+            out.append('  memset(out, 0, sizeof(*out));\n')
 
         for member_info in self.api.structs_and_unions[chre_type]['members']:
             generated_by_annotation = False
@@ -634,6 +676,15 @@ class CodeGenerator:
 
         if decode_mode:
             out.append('\n  return true;\n')
+
+            has_fails = any('goto fail;' in line for line in out)
+            if has_fails:
+                out.append('\nfail:\n')
+                for member_info in self.api.structs_and_unions[chre_type]['members']:
+                    for annotation in member_info['annotations']:
+                        if annotation['annotation'] in ['string', 'var_len_array']:
+                            out.append('  CHPP_FREE_AND_NULLIFY_CONST(out->{});\n'.format(member_info['name']))
+                out.append('  return false;\n')
 
         out.append('}\n\n')
         return out
@@ -770,6 +821,9 @@ class CodeGenerator:
             '    const {} *in,\n'.format(self._get_chpp_type_from_chre(chre_type)))
         out.append(
             '    {} *out'.format(self._get_chre_type_with_prefix(chre_type)))
+        if self._has_external_discriminator(chre_type):
+            out.append(',\n')
+            out.append('    {} discriminator'.format(self._get_external_discriminator_type(chre_type)))
         if self.api.structs_and_unions[chre_type]['has_vla_member']:
             out.append(',\n')
             out.append('    size_t inSize')
@@ -786,7 +840,7 @@ class CodeGenerator:
         out.append('    char *{}Out = chppMalloc(in->{}.length);\n'.format(
             variable_name, variable_name))
         out.append('    if ({}Out == NULL) {{\n'.format(variable_name))
-        out.append('      return false;\n')
+        out.append('      goto fail;\n')
         out.append('    }\n\n')
         out.append('    memcpy({}Out, &((const uint8_t *)in)[in->{}.offset],\n'.format(
             variable_name, variable_name))
@@ -814,14 +868,16 @@ class CodeGenerator:
                 if ann['annotation'] == 'var_len_array' and ann['length_field'] == annotation['length_field']:
                     vla_count += 1
 
+        is_optional = annotation.get('is_optional', False)
+
         out.append('\n')
-        # Always move check before length == 0 check in CL 1 (since all VLAs are mandatory)
-        out.append('  if (in->{}.offset + in->{}.length > inSize ||\n'.format(
-            variable_name, variable_name))
-        out.append('      in->{}.length != in->{} * sizeof({})) {{\n'.format(
-            variable_name, annotation['length_field'], chpp_type))
-        out.append('    return false;\n')
-        out.append('  }\n\n')
+        if not is_optional:
+            out.append('  if (in->{}.offset + in->{}.length > inSize ||\n'.format(
+                variable_name, variable_name))
+            out.append('      in->{}.length != in->{} * sizeof({})) {{\n'.format(
+                variable_name, annotation['length_field'], chpp_type))
+            out.append('    goto fail;\n')
+            out.append('  }\n\n')
 
         out.append('  if (in->{}.length == 0) {{\n'.format(variable_name))
         out.append('    out->{} = NULL;\n'.format(variable_name))
@@ -829,6 +885,14 @@ class CodeGenerator:
             out.append('    out->{} = 0;\n'.format(annotation['length_field']))
         out.append('  }\n')
         out.append('  else {\n')
+
+        if is_optional:
+            out.append('    if (in->{}.offset + in->{}.length > inSize ||\n'.format(
+                variable_name, variable_name))
+            out.append('        in->{}.length != in->{} * sizeof({})) {{\n'.format(
+                variable_name, annotation['length_field'], chpp_type))
+            out.append('      goto fail;\n')
+            out.append('    }\n\n')
 
         if member_info['is_nested_type']:
             out.append(
@@ -839,14 +903,15 @@ class CodeGenerator:
         out.append('    {} *{}Out = chppMalloc(in->{} * sizeof({}));\n'.format(
             chre_type, variable_name, annotation['length_field'], chre_type))
         out.append('    if ({}Out == NULL) {{\n'.format(variable_name))
-        out.append('      return false;\n')
+        out.append('      goto fail;\n')
         out.append('    }\n\n')
 
         if member_info['is_nested_type']:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
                 annotation['length_field'], variable_name))
+            discriminator_expr = annotation.get('pass_discriminator_decode')
             out.append('      {}'.format(self._get_assignment_statement_for_field(
-                member_info, in_vla_loop=True, decode_mode=True)))
+                member_info, in_vla_loop=True, decode_mode=True, discriminator_expr=discriminator_expr)))
             out.append('    }\n')
         else:
             out.append('    memcpy({}Out, &((const uint8_t *)in)[in->{}.offset],\n'.format(
