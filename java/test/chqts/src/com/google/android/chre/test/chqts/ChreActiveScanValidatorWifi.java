@@ -26,6 +26,8 @@ import android.util.Log;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import com.android.compatibility.common.util.ShellIdentityUtils;
+
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.SettingsUtil;
 
@@ -437,7 +439,8 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
         };
 
         mApScanStartTime.set(System.currentTimeMillis());
-        mWifiScanner.startScan(settings, mApScanListener);
+        ShellIdentityUtils.invokeWithShellPermissions(
+                () -> mWifiScanner.startScan(settings, mApScanListener));
     }
 
     private void triggerChreScan(PowerMode powerMode, boolean enableDfs) {
