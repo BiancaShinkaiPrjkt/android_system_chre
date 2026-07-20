@@ -72,9 +72,10 @@ class Manager {
    * @param hostEndpointId The test host endpoint ID.
    * @param step The test step.
    *
-   * @return true if the message was handled correctly.
+   * @return nullptr if the message was handled correctly, otherwise an error
+   *     message string.
    */
-  bool handleTestCommandMessage(uint16_t hostEndpointId, TestStep step);
+  const char *handleTestCommandMessage(uint16_t hostEndpointId, TestStep step);
 
   /**
    * Processes data from CHRE.
@@ -106,9 +107,10 @@ class Manager {
    *
    * @param data The audio data.
    *
-   * @return true if the audio data is valid.
+   * @return nullptr if the audio data is valid, otherwise an error message
+   *     string.
    */
-  bool validateAudioDataEvent(const chreAudioDataEvent *data);
+  const char *validateAudioDataEvent(const chreAudioDataEvent *data);
 
   /**
    * @param data The audio data.
