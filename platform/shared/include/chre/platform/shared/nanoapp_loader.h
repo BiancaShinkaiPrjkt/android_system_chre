@@ -195,9 +195,15 @@ class NanoappLoader {
   bool callInitArray();
 
   /**
-   * Clears pointers to the nanoapp binary.
+   * Clears pointers to the nanoapp binary and frees memory allocated for
+   * section headers and names.
+   *
+   * This is explicitly called by the platform after the loadable segments
+   * have been copied to execution memory, but before the original ELF buffer
+   * is destroyed. It caches necessary metadata (e.g. .init_array), then
+   * aggressively frees the section header and name arrays to save memory.
    */
-  void clearBinaryPointers();
+  void clearBinaryPointersAndSizes();
 
  private:
   /**
@@ -362,6 +368,18 @@ class NanoappLoader {
 
   /** Whether this loader instance is managing a TCM nanoapp binary. */
   bool mIsTcmBinary = false;
+
+  /** Cache of the .init_array properties */
+  size_t mInitArrayAddr = 0;
+  size_t mInitArraySize = 0;
+
+  /** Cache of the .fini_array properties */
+  size_t mFiniArrayAddr = 0;
+  size_t mFiniArraySize = 0;
+
+  /** Cache of the token database properties */
+  uint32_t mTokenDatabaseOffset = 0;
+  size_t mTokenDatabaseSize = 0;
 
   /**
    * Invokes all functions registered via atexit during static initialization.
