@@ -26,6 +26,7 @@
 #include "chre/platform/shared/log_buffer_manager.h"
 #include "chre/platform/shared/nanoapp_load_manager.h"
 #include "chre/util/flatbuffers/helpers.h"
+#include "chre/util/log_common.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre_api/chre.h"
 
@@ -518,8 +519,19 @@ DRAM_REGION_FUNCTION void HostLinkBase::vChreSendTask(void *pvParameters) {
   auto hostLink = static_cast<HostLinkBase *>(pvParameters);
   while (true) {
     hostLink->waitIfHostLinkIsNotInitialized();
-    const auto msg = gOutboundQueue.pop();
+    const auto msg =
+        gOutboundQueue.pop([hostLink](const PendingMessage &poppedMsg) {
+          if (poppedMsg.type == PendingMessageType::NanoappMessageToHost) {
+            LockGuard<Mutex> txLock(hostLink->mTxMutex);
+            hostLink->mCurrentTxAppId = poppedMsg.msgToHost->appId;
+          }
+        });
     dequeueMessage(msg);
+    if (msg.type == PendingMessageType::NanoappMessageToHost) {
+      LockGuard<Mutex> txLock(hostLink->mTxMutex);
+      hostLink->mCurrentTxAppId = 0;
+      hostLink->mTxCondVar.notify_one();
+    }
   }
 }
 
@@ -1020,9 +1032,32 @@ DRAM_REGION_FUNCTION void HostLinkBase::sendNanoappTokenDatabaseInfo(
                          kInitialBufferSize, msgBuilder, &args);
 }
 
-DRAM_REGION_FUNCTION void HostLink::flushMessagesSentByNanoapp(
-    uint64_t /* appId */) {
-  // Not implemented
+DRAM_REGION_FUNCTION void HostLink::flushMessagesSentByNanoapp(uint64_t appId) {
+  auto matcher = [](const PendingMessage &msg, void *data) -> bool {
+    uint64_t targetAppId = *static_cast<uint64_t *>(data);
+    return (msg.type == PendingMessageType::NanoappMessageToHost &&
+            msg.msgToHost->appId == targetAppId);
+  };
+
+  DynamicVector<PendingMessage> removed;
+  size_t matchedCount = 0;
+  if (!gOutboundQueue.removeMatched(matcher, &appId, &removed, &matchedCount)) {
+    LOG_OOM();
+    FATAL_ERROR(
+        "OOM when removing matched messages. Number of messages to be removed: "
+        "%zu",
+        matchedCount);
+  } else {
+    for (const auto &msg : removed) {
+      getHostCommsManager().onMessageToHostComplete(msg.msgToHost);
+    }
+  }
+
+  auto *hostLinkBase = static_cast<HostLinkBase *>(this);
+  LockGuard<Mutex> txLock(hostLinkBase->mTxMutex);
+  while (hostLinkBase->mCurrentTxAppId == appId) {
+    hostLinkBase->mTxCondVar.wait(hostLinkBase->mTxMutex);
+  }
 }
 
 DRAM_REGION_FUNCTION void HostMessageHandlers::handleTimeSyncMessage(

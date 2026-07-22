@@ -80,6 +80,10 @@ class HostLinkBase {
    */
   static void shutdown();
 
+  Mutex mTxMutex;
+  ConditionVariable mTxCondVar;
+  uint64_t mCurrentTxAppId CHRE_GUARDED_BY(mTxMutex) = 0;
+
  private:
   static constexpr time_timetick_type kPollingIntervalUsec = 5000;
 };
