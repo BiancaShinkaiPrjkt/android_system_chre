@@ -99,6 +99,9 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
     private final AtomicBoolean mApWifiScanSuccess = new AtomicBoolean(false);
     private final CountDownLatch mAwaitApWifiSetupScan = new CountDownLatch(1);
 
+    private volatile java.util.concurrent.Future<?> mGatherChreEventsFuture;
+    private volatile boolean mIsGatheringChreEvents = false;
+
     /**
      * A class to hold the result of a CHRE operation or verification.
      */
@@ -282,7 +285,6 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
 
         super.deinit();
     }
-
     /**
      * Validates the WiFi scan results by comparing them with AP results.
      */
@@ -290,14 +292,14 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         checkNanoappVersion();
         checkWifiCapabilities();
 
-        java.util.concurrent.Future<?> gatherFuture = startGatheringEvents();
+        mGatherChreEventsFuture = startGatheringChreEvents();
 
         try {
             configureAndVerifyScanMonitor();
             startApScanAndVerifyEarlyBatches();
             waitForVerificationResult();
         } finally {
-            gatherFuture.cancel(true);
+            stopGatheringChreEvents();
         }
     }
 
@@ -316,7 +318,8 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         Assume.assumeTrue("CHRE WiFi is not enabled", chreWifiHasCapabilities(capabilities));
     }
 
-    private java.util.concurrent.Future<?> startGatheringEvents() {
+    private java.util.concurrent.Future<?> startGatheringChreEvents() {
+        mIsGatheringChreEvents = true;
         GatherEventsInput gatherInput = GatherEventsInput.newBuilder()
                 .addEventTypes(CHRE_EVENT_WIFI_ASYNC_RESULT)
                 .addEventTypes(CHRE_EVENT_WIFI_SCAN_RESULT)
@@ -329,6 +332,9 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 .invokeServerStreamingFuture(
                         gatherInput,
                         (GeneralEventsMessage message) -> {
+                            if (!mIsGatheringChreEvents) {
+                                return;
+                            }
                             if (message.hasChreWifiScanEvent()) {
                                 handleChreScanEvent(message.getChreWifiScanEvent());
                             } else if (message.hasChreAsyncResult()) {
@@ -338,6 +344,13 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                                         + message.getDataCase());
                             }
                         });
+    }
+
+    private void stopGatheringChreEvents() {
+        mIsGatheringChreEvents = false;
+        if (mGatherChreEventsFuture != null) {
+            mGatherChreEventsFuture.cancel(true);
+        }
     }
 
     private Status configureScanMonitorRpc(boolean enable) {
@@ -495,18 +508,19 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 }
 
                 if (result.mStatus == Result.Status.NEEDS_HOST_RETRY) {
+                    configureScanMonitorRpc(false);
+                    stopGatheringChreEvents();
+                    synchronized (mChreScanBatches) {
+                        mChreScanBatches.clear();
+                    }
+                    mResultQueue.clear();
+
                     if (executeHostRescanRetry(result.mExtraResults)) {
                         success = true;
-                        stopMonitorAndCheckForLatePass();
                         break;
                     } else {
-                        if (stopMonitorAndCheckForLatePass()) {
-                            success = true;
-                            break;
-                        } else {
-                            assertWithMessage("Host rescan retry failed. Last error: "
-                                    + result.mErrorMessage).fail();
-                        }
+                        assertWithMessage("Host rescan retry failed. Last error: "
+                                + result.mErrorMessage).fail();
                     }
                 }
 
