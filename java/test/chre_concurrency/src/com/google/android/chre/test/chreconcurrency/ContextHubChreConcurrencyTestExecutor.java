@@ -305,9 +305,14 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
             return;
         }
 
+        // TODO(b/537791688): Temporarily disable this assertion to deflake
+        // chreConcurrencyTest until test event filtering is updated to ignore
+        // initial stale samples (see b/360272697).
+        /*
         double averageIntervalNs = mIntervalSumNs / mTimestampCount;
         assertWithMessage("Invalid average timestamp between samples: averageIntervalNs: "
                 + averageIntervalNs + ", requestedIntervalNs: " + requestedIntervalNs)
                 .that(averageIntervalNs <= requestedIntervalNs * JITTER_MULTIPLIER).isTrue();
+        */
     }
 }
