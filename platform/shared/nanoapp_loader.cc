@@ -560,8 +560,6 @@ bool NanoappLoader::callInitArray() {
   // TODO(b/151847750): ELF can have other sections like .init, .preinit, .fini
   // etc. Be sure to look for those if they end up being something that should
   // be supported for nanoapps.
-  NanoappMemoryGuard guard(mMapping.getLoadableSegments().data(),
-                           mMapping.getLoadableSegments().size());
   for (size_t i = 0; i < mNumSectionHeaders; ++i) {
     const char *name = getSectionHeaderName(mSectionHeadersPtr[i].sh_name);
     if (strncmp(name, kInitArrayName, strlen(kInitArrayName)) == 0) {
