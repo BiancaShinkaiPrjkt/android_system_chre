@@ -276,7 +276,7 @@ const char *Manager::validateAudioDataEvent(const chreAudioDataEvent *data) {
     if (static_cast<double>(gapNs) > kMaxMissedSamples * sampleTimeInNs &&
         !mSawSuspendAudioEvent) {
       LOGE(
-          "Audio was suspended, but we did not receive a "
+          "Audio data gap detected without receiving a "
           "CHRE_EVENT_AUDIO_SAMPLING_CHANGE event.");
       LOGE("gap = %" PRIu64 " ns", gapNs);
       gapValidationValid = false;
@@ -289,7 +289,8 @@ const char *Manager::validateAudioDataEvent(const chreAudioDataEvent *data) {
       static_cast<uint64_t>(data->sampleCount * sampleTimeInNs);
 
   if (mVerifyAudioGaps && !gapValidationValid) {
-    return "Audio suspended without CHRE_EVENT_AUDIO_SAMPLING_CHANGE event";
+    return "Audio data gap detected without CHRE_EVENT_AUDIO_SAMPLING_CHANGE "
+           "event";
   }
 
   return nullptr;
