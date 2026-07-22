@@ -293,7 +293,6 @@ class ProducerBase {
         mMemAccessCnt = other.mMemAccessCnt;
         mExpansionCountCountdown = other.mExpansionCountCountdown;
         mSetNoSkipBlock = other.mSetNoSkipBlock;
-        mShouldNotSkipFromNextBlock = other.mShouldNotSkipFromNextBlock;
         mShouldNotSkipFromCurrBlock = other.mShouldNotSkipFromCurrBlock;
         mRecheckAvailable = other.mRecheckAvailable;
         mDefaultConsumerDescPool.reset();
@@ -933,15 +932,9 @@ class ProducerBase {
   // Set to true when mNoSkipBlock is set and cleared when moving to the next
   // block.
   bool mSetNoSkipBlock = false;
-  // Set when clearing the skip index on the current block to indicate that the
-  // next block should not be skipped from. This avoids the case that at the
-  // start of the next block we skip due to an old consumer in the current block
-  // that was not initially aware of the original skip. That consumer could
-  // follow the old skip, then be stuck because the *next* next block was
-  // overwritten by the subsequent skip.
-  bool mShouldNotSkipFromNextBlock = false;
-  // Set when clearing mShouldNotSkipFromNextBlock, then unset on the next block
-  // transition.
+  // Set when clearing mNoSkipBlock to defer block list modifications by one
+  // block to allow consumers to move past the current next block pointer
+  // safely.
   bool mShouldNotSkipFromCurrBlock = false;
   // Set to indicate that the next checkAvailable() call should always update
   // mAvailable (thus also re-checking consumers for overwrite) even if
@@ -1214,9 +1207,6 @@ class ConsumerBase {
       uint32_t &correction, uint32_t absIndex, size_t count,
       std::optional<pw::ByteSpan> buf = std::nullopt,
       bool stopOnNextBlock = false);
-
-  /** Depending on whether the producer is blocked, notify it on read. */
-  void maybeNotifyOnRead();
 
   /**
    * Attempts to restore this instance to a valid state after being overwritten.

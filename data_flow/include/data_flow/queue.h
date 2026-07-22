@@ -969,7 +969,6 @@ class VariableDataConsumer : protected internal::ConsumerBase {
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     PW_TRY(checkStateInternal());
     PW_TRY(releaseNoNotify());
-    maybeNotifyOnRead();
     return checkStateInternal();
   }
 
