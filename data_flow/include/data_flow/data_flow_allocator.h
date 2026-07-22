@@ -20,8 +20,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "data_flow/allocators/bitmap_buddy_allocator.h"
 #include "pw_allocator/abstract_allocator.h"
-#include "pw_allocator/buddy_allocator.h"
 #include "pw_allocator/layout.h"
 #include "pw_bytes/span.h"
 #include "pw_containers/intrusive_forward_list.h"
@@ -116,8 +116,7 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
 
   // Buddy Allocator header overhead. Exposed publicly so callers/tests
   // can reason about physical vs usable block sizes.
-  static constexpr size_t kBuddyHeaderSize =
-      ::pw::allocator::internal::BuddyBlock::kBlockOverhead;
+  static constexpr size_t kBuddyHeaderSize = 0;
 
   // --- Constructors and Destructors ---
 
@@ -154,12 +153,14 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
 
  private:
   // Backing Buddy Allocator configuration:
-  // - 256: The minimum physical block size (256B). All data block allocations
-  //   are rounded up to at least this size. This is the leaf node size in the
-  //   buddy tree.
-  // - 16: The number of power-of-2 allocator buckets. This defines the range of
-  //   supported block sizes: from 256B (256 * 2^0) up to 8MB (256 * 2^15).
-  using BackingAllocator = ::pw::allocator::BuddyAllocator<256, 16>;
+  // The maximum order of the buddy allocator refers both to the maximum number
+  // of smallest-sized blocks that can be allocated (2^kMaxBuddyOrder) and the
+  // ratio of the maximum size block to the smallest size block. The buddy
+  // allocator bitmap size is 2^(kMaxBuddyOrder + 1) bits, represented as
+  // 2^(kMaxBuddyOrder - 5) 64-bit words. Given kMaxBuddyOrder = 14, the bitmap
+  // is 2^15 bits (32K) in size, requiring 512B (+ minor overhead).
+  static constexpr size_t kMaxBuddyOrder = 14;
+  using BackingAllocator = BitmapBuddyAllocator<kMaxBuddyOrder>;
 
   struct FreeSlot : public ::pw::IntrusiveForwardList<FreeSlot>::Item {};
 
@@ -178,7 +179,10 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
 
   static constexpr size_t kMetadataBlockSize = 1024;
 
-  static constexpr size_t kMinBlockSize = BackingAllocator::kMinOuterSize;
+  // The minimum buddy block size. Given kMaxBuddyOrder, the buddy allocator can
+  // support allocations from 256B to 4MB.
+  static constexpr size_t kMinBlockSize = 256;
+
   static constexpr size_t kMaxBlocksPerDataFlow = 64;
   static constexpr size_t kSlotsPerBlock =
       (kMetadataBlockSize - kBuddyHeaderSize - kFirstSlotOffset) /
@@ -218,7 +222,6 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
   void deallocateMetadata(void *ptr);
   MetadataBlockHeader *getMetadataBlock(void *ptr);
 
-  // Buddy Allocator: Min block size 256B, up to 16 buckets (covers 8MB)
   BackingAllocator mBuddyAllocator;
 
   // Metadata tracking

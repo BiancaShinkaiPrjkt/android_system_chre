@@ -71,11 +71,17 @@ class GenericBitmapBuddyAllocator : public pw::allocator::AbstractAllocator {
     kSplitOrAllocated = false,
   };
 
+  /** Initializes the bitmap storage and free block counts for the allocator. */
+  void initializeBitmap();
+
   /** Gets the state of the given node. */
   NodeState getState(size_t node) const;
 
   /** Sets the state of the given node. */
   void setState(size_t node, NodeState state);
+
+  /** Sets the state of a range of nodes [startNode, endNode]. */
+  void setState(size_t startNode, size_t endNode, NodeState state);
 
   /** Returns the level of the given node index. */
   size_t getLevel(size_t node) const;
@@ -115,34 +121,33 @@ class GenericBitmapBuddyAllocator : public pw::allocator::AbstractAllocator {
 };
 
 /**
- * Variant templated on the depth of the tree which contains the metadata
- * storage, the size of which depends only on the template parameter.
+ * Variant templated on the maximum order of the tree which contains the
+ * metadata storage, the size of which depends only on the template parameter.
  */
-template <size_t kNumLevels_>
+template <size_t kMaxOrder>
 class BitmapBuddyAllocator : public GenericBitmapBuddyAllocator {
  public:
-  static_assert(kNumLevels_ > 0, "kNumLevels_ must be greater than 0");
+  static constexpr size_t kNumLevels = kMaxOrder + 1;
 
   /**
    * Constructs the allocator.
    *
    * @param region The managed memory region. Must be at least
-   * minBlockSize << (kNumLevelsParam - 1)
+   * minBlockSize << kMaxOrder
    * @param minBlockSize The minimum allocation unit (must be a power of 2)
    */
   BitmapBuddyAllocator(pw::ByteSpan region, size_t minBlockSize)
-      : GenericBitmapBuddyAllocator(
-            region.first(minBlockSize << (kNumLevels_ - 1)), minBlockSize,
-            kNumLevels_, mMapStorage, mFreeCountsStorage) {
-    PW_ASSERT(region.size() >= (minBlockSize << (kNumLevels_ - 1)));
+      : GenericBitmapBuddyAllocator(region, minBlockSize, kNumLevels,
+                                    mMapStorage, mFreeCountsStorage) {
+    PW_ASSERT(region.size() >= minBlockSize);
   }
 
  private:
-  static constexpr size_t kMapBits = 1ULL << kNumLevels_;
+  static constexpr size_t kMapBits = 1ULL << kNumLevels;
   static constexpr size_t kMapWords = (kMapBits + 63) / 64;
 
   std::array<uint64_t, kMapWords> mMapStorage;
-  std::array<uint32_t, kNumLevels_> mFreeCountsStorage;
+  std::array<uint32_t, kNumLevels> mFreeCountsStorage;
 };
 
 }  // namespace android::contexthub::data_flow

@@ -260,7 +260,7 @@ class DataFlowTestApp : public TestNanoapp {
             break;
           }
           case TEST_CREATE_VARIABLE_DATA_FLOW_OPTIMIZED: {
-            mExpectedMinCapacity = 191;
+            mExpectedMinCapacity = 192;
             mExpectedSinkDomains = CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP;
             mExpectedPermissions = CHRE_MESSAGE_PERMISSION_NONE;
             mExpectExactCapacity = true;

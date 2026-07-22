@@ -19,22 +19,72 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 
 #include "pw_assert/assert.h"
-#include "pw_bytes/bit.h"
+#include "pw_bytes/bit.h"  // IWYU pragma: keep for bit_width and countr_zero
 #include "pw_bytes/span.h"
-#include "pw_result/result.h"
-#include "pw_status/status.h"
 
 namespace android::contexthub::data_flow {
 
 namespace {
 
 /** Returns a bitmask over the range [startBit, endBit]. */
-inline uint64_t getBitmask(size_t startBit, size_t endBit) {
+constexpr uint64_t getBitmask(size_t startBit, size_t endBit) {
   return endBit - startBit + 1 < 64
              ? ((1ULL << (endBit - startBit + 1)) - 1) << startBit
              : ~0ULL;
+}
+
+/**
+ * Returns a tuple containing (wordIdx, endNodeInWord, mask) for the word
+ * covering the given node up to endNode:
+ * - wordIdx is the index of the word containing the given node in the bitmap
+ * - endNodeInWord is last node in the same word that is within the range of
+ *   [node, endNode].
+ * - mask is a bitmask which when applied to the word containing node will
+ *   select nodes in the range [node, endNodeInWord].
+ */
+constexpr std::tuple<size_t, size_t, uint64_t> getWordMask(size_t node,
+                                                           size_t endNode) {
+  size_t wordIdx = node / 64;
+  size_t bitStart = node % 64;
+  size_t lastNodeInWord = wordIdx * 64 + 63;
+  size_t endNodeInWord = std::min(lastNodeInWord, endNode);
+  size_t bitEnd = endNodeInWord % 64;
+  uint64_t mask = getBitmask(bitStart, bitEnd);
+  return {wordIdx, endNodeInWord, mask};
+}
+
+/** Returns the maximum alignment given a minimum power of 2 block size. */
+constexpr size_t getMaxAlignment(size_t minBlockSize) {
+  return std::max(alignof(std::max_align_t), minBlockSize);
+}
+
+/** Returns the usable aligned memory region for the allocator. */
+pw::ByteSpan getUsableRegion(pw::ByteSpan region, size_t minBlockSize,
+                             size_t numLevels) {
+  PW_ASSERT(minBlockSize > 0);
+  PW_ASSERT((minBlockSize & (minBlockSize - 1)) == 0);
+  PW_ASSERT(numLevels > 0);
+
+  // Align the start of the region to ensure that any allocation will be able to
+  // satisfy the maximum alignment requirement.
+  const size_t kMaxAlignment = getMaxAlignment(minBlockSize);
+  uintptr_t startAddr = reinterpret_cast<uintptr_t>(region.data());
+  size_t misalignment = startAddr % kMaxAlignment;
+  if (misalignment != 0) {
+    size_t pad = kMaxAlignment - misalignment;
+    PW_ASSERT(region.size() >= pad + minBlockSize);
+    region = region.subspan(pad);
+  }
+
+  // Cap the usable size of the region based on the tracking bitmap capacity and
+  // minimum block size.
+  size_t maxCapacity = minBlockSize << (numLevels - 1);
+  size_t usableSize = std::min(region.size(), maxCapacity);
+  usableSize = (usableSize / minBlockSize) * minBlockSize;
+  return region.first(usableSize);
 }
 
 }  // namespace
@@ -43,29 +93,67 @@ GenericBitmapBuddyAllocator::GenericBitmapBuddyAllocator(
     pw::ByteSpan region, size_t minBlockSize, size_t numLevels,
     pw::span<uint64_t> mapStorage, pw::span<uint32_t> freeCountsStorage)
     : pw::allocator::AbstractAllocator(kCapabilities),
-      mRegion(region),
+      mRegion(getUsableRegion(region, minBlockSize, numLevels)),
       kMinBlockSize(minBlockSize),
       kNumLevels(numLevels),
       mMap(mapStorage),
       mFreeCounts(freeCountsStorage) {
-  PW_ASSERT(minBlockSize > 0);
-  PW_ASSERT((minBlockSize & (minBlockSize - 1)) == 0);
-  PW_ASSERT(numLevels > 0);
   PW_ASSERT(mapStorage.size() >= ((1ULL << numLevels) + 63) / 64);
   PW_ASSERT(freeCountsStorage.size() >= numLevels);
-  PW_ASSERT((reinterpret_cast<uintptr_t>(region.data()) &
-             (getMaxAlignment() - 1)) == 0);
+  initializeBitmap();
+}
 
-  // All nodes are initialized to 1 (free or descended from a whole free or
-  // allocated node).
+void GenericBitmapBuddyAllocator::initializeBitmap() {
+  // Initialize the bitmap to all free (or whole ancestor) and the free counts
+  // to zero.
   std::fill(mMap.begin(), mMap.end(), ~0ULL);
   std::fill(mFreeCounts.begin(), mFreeCounts.end(), 0U);
-  // Only the root node starts free.
-  mFreeCounts[0] = 1;
+
+  // Iterate through the levels, identifying unusable nodes and updating the
+  // free counts as required.
+  for (size_t level = 0; level < kNumLevels; ++level) {
+    size_t blockSize = kMinBlockSize << (kNumLevels - 1 - level);
+    size_t blocksInside = mRegion.size() / blockSize;
+
+    // If there are an odd number of blocks in this level, one is necessarily
+    // available because it cannot be coalesced up.
+    mFreeCounts[level] = blocksInside & 1;
+
+    size_t startNode = 1ULL << level;
+    size_t endNode = (1ULL << (level + 1)) - 1;
+    size_t firstSplitNode = startNode + blocksInside;
+    if (firstSplitNode > endNode) {
+      continue;  // All nodes in this level are usable.
+    }
+
+    size_t firstWord = firstSplitNode / 64;
+    size_t lastWord = endNode / 64;
+    size_t firstFullWord = (firstSplitNode + 63) / 64;
+    size_t endFullWord = (endNode + 1) / 64;
+
+    // Mark out-of-bounds nodes in the first word if it straddles the usable
+    // memory boundary.
+    if (firstSplitNode % 64 != 0) {
+      size_t firstWordEndNode = std::min(endNode, firstWord * 64 + 63);
+      setState(firstSplitNode, firstWordEndNode, NodeState::kSplitOrAllocated);
+    }
+
+    // Mark out-of-bounds nodes in the last word if it does not end on a word
+    // boundary and was not already covered by the first word.
+    if ((endNode + 1) % 64 != 0 && lastWord >= firstFullWord) {
+      size_t lastWordStartNode = std::max(firstSplitNode, lastWord * 64);
+      setState(lastWordStartNode, endNode, NodeState::kSplitOrAllocated);
+    }
+
+    // Bulk-zero any whole words entirely covered by out-of-bounds nodes.
+    if (firstFullWord < endFullWord) {
+      std::fill(mMap.begin() + firstFullWord, mMap.begin() + endFullWord, 0ULL);
+    }
+  }
 }
 
 size_t GenericBitmapBuddyAllocator::getMaxAlignment() const {
-  return std::max(alignof(std::max_align_t), kMinBlockSize);
+  return ::android::contexthub::data_flow::getMaxAlignment(kMinBlockSize);
 }
 
 void *GenericBitmapBuddyAllocator::DoAllocate(Layout layout) {
@@ -149,6 +237,22 @@ void GenericBitmapBuddyAllocator::setState(size_t node, NodeState state) {
   }
 }
 
+void GenericBitmapBuddyAllocator::setState(size_t startNode, size_t endNode,
+                                           NodeState state) {
+  PW_ASSERT(startNode <= endNode);
+  PW_ASSERT(startNode / 64 < mMap.size());
+  PW_ASSERT(endNode / 64 < mMap.size());
+  while (startNode <= endNode) {
+    auto [wordIdx, endNodeInWord, mask] = getWordMask(startNode, endNode);
+    if (state == NodeState::kFreeOrWholeAncestor) {
+      mMap[wordIdx] |= mask;
+    } else {
+      mMap[wordIdx] &= ~mask;
+    }
+    startNode = endNodeInWord + 1;
+  }
+}
+
 size_t GenericBitmapBuddyAllocator::getLevel(size_t node) const {
   return cpp20::bit_width(node) - 1;
 }
@@ -165,12 +269,7 @@ size_t GenericBitmapBuddyAllocator::scanLevelForFreeNode(size_t level) const {
   while (node <= endNode) {
     // Find the word containing the starting node, masking it for bits within
     // the given level.
-    size_t wordIdx = node / 64;
-    size_t bitStart = node % 64;
-    size_t lastNodeInWord = wordIdx * 64 + 63;
-    size_t endNodeInWord = std::min(lastNodeInWord, endNode);
-    size_t bitEnd = endNodeInWord % 64;
-    uint64_t mask = getBitmask(bitStart, bitEnd);
+    auto [wordIdx, endNodeInWord, mask] = getWordMask(node, endNode);
     uint64_t word = mMap[wordIdx] & mask;
 
     // Find and validate a candidate free node. On failure, skip the subtree of
