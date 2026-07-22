@@ -115,7 +115,9 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
                 case ChreAudioConcurrencyTest.MessageType.TEST_RESULT_VALUE: {
                     try {
                         result = ChreTestCommon.TestResult.parseFrom(message.getMessageBody());
-                        Log.d(TAG, "Got test result message with code: " + result.getCode());
+                        Log.d(TAG, "Got test result message with code: " + result.getCode()
+                                + (result.hasErrorMessage() ? ", error message: "
+                                        + result.getErrorMessage().toStringUtf8() : ""));
                     } catch (InvalidProtocolBufferException e) {
                         Log.e(TAG, "Failed to parse message: " + e.getMessage());
                     }
@@ -193,8 +195,14 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         if (mTestResult.get() == null) {
             assertWithMessage("No test result received").fail();
         } else {
-            assertThat(mTestResult.get().getCode())
-                    .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
+            if (mTestResult.get().hasErrorMessage()) {
+                assertWithMessage(mTestResult.get().getErrorMessage().toStringUtf8())
+                        .that(mTestResult.get().getCode())
+                        .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
+            } else {
+                assertThat(mTestResult.get().getCode())
+                        .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
+            }
         }
     }
 
