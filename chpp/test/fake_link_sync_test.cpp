@@ -27,6 +27,7 @@
 #include "chpp/app.h"
 #include "chpp/clients/wifi.h"
 #include "chpp/common/wifi.h"
+#include "chpp/common/wifi_types.h"
 #include "chpp/link.h"
 #include "chpp/log.h"
 #include "chpp/macros.h"
@@ -559,6 +560,83 @@ TEST_F(FakeLinkWithClientSyncTests, ReopenFromBrokenLink) {
   deliverRxPacket(ackForReset);
 
   ASSERT_NO_FATAL_FAILURE(waitForReopenRequest());
+}
+
+TEST_F(FakeLinkWithClientSyncTests, MalformedWifiScanEventNotificationDoesNotCrash) {
+  static bool scan_callback_called = false;
+  scan_callback_called = false;
+  static struct chrePalWifiCallbacks kCallbacks = {};
+  kCallbacks.scanEventCallback = [](struct chreWifiScanEvent *event) {
+    if (event != nullptr) {
+      scan_callback_called = true;
+      chppPalWifiGetApi(CHPP_PAL_WIFI_API_VERSION)->releaseScanEvent(event);
+    }
+  };
+  const struct chrePalWifiApi *api =
+      chppPalWifiGetApi(CHPP_PAL_WIFI_API_VERSION);
+  ASSERT_NO_FATAL_FAILURE(openWifiPal(api, &kCallbacks));
+  ASSERT_NO_FATAL_FAILURE(waitForWifiClientOpenState(CHPP_OPEN_STATE_OPENED));
+
+  struct ChppWifiScanEventWithHeader appData = {};
+  appData.header = {
+      .handle = CHPP_SERVICE_HANDLE_OF_INDEX(0),
+      .type = CHPP_MESSAGE_TYPE_SERVICE_NOTIFICATION,
+      .transaction = 0,
+      .error = CHPP_APP_ERROR_NONE,
+      .command = CHPP_WIFI_REQUEST_SCAN_ASYNC,
+  };
+
+  appData.payload.version = CHRE_WIFI_SCAN_EVENT_VERSION;
+  appData.payload.resultCount = 1;
+  appData.payload.resultTotal = 1;
+  appData.payload.results.length = 0;
+
+  std::span<uint8_t, sizeof(appData)> payloadSpan(
+      reinterpret_cast<uint8_t *>(&appData), sizeof(appData));
+
+  auto pkt = generatePacketWithPayload<sizeof(appData)>(
+      /*ackSeq=*/1, /*seq=*/2, &payloadSpan);
+
+  deliverRxPacket(pkt);
+  EXPECT_TRUE(scan_callback_called);
+}
+
+TEST_F(FakeLinkWithClientSyncTests, MalformedWifiRangingEventNotificationDoesNotCrash) {
+  static bool ranging_callback_called = false;
+  ranging_callback_called = false;
+  static struct chrePalWifiCallbacks kCallbacks = {};
+  kCallbacks.rangingEventCallback = [](uint8_t /*errorCode*/, struct chreWifiRangingEvent *event) {
+    if (event != nullptr) {
+      ranging_callback_called = true;
+      chppPalWifiGetApi(CHPP_PAL_WIFI_API_VERSION)->releaseRangingEvent(event);
+    }
+  };
+  const struct chrePalWifiApi *api =
+      chppPalWifiGetApi(CHPP_PAL_WIFI_API_VERSION);
+  ASSERT_NO_FATAL_FAILURE(openWifiPal(api, &kCallbacks));
+  ASSERT_NO_FATAL_FAILURE(waitForWifiClientOpenState(CHPP_OPEN_STATE_OPENED));
+
+  struct ChppWifiRangingEventWithHeader appData = {};
+  appData.header = {
+      .handle = CHPP_SERVICE_HANDLE_OF_INDEX(0),
+      .type = CHPP_MESSAGE_TYPE_SERVICE_NOTIFICATION,
+      .transaction = 0,
+      .error = CHPP_APP_ERROR_NONE,
+      .command = CHPP_WIFI_REQUEST_RANGING_ASYNC,
+  };
+
+  appData.payload.version = CHRE_WIFI_RANGING_EVENT_VERSION;
+  appData.payload.resultCount = 1;
+  appData.payload.results.length = 0;
+
+  std::span<uint8_t, sizeof(appData)> payloadSpan(
+      reinterpret_cast<uint8_t *>(&appData), sizeof(appData));
+
+  auto pkt = generatePacketWithPayload<sizeof(appData)>(
+      /*ackSeq=*/1, /*seq=*/2, &payloadSpan);
+
+  deliverRxPacket(pkt);
+  EXPECT_TRUE(ranging_callback_called);
 }
 
 class FakeLinkWithTestClientSyncTests : public FakeLinkSyncTests {
