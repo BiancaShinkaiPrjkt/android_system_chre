@@ -510,8 +510,8 @@ pw::Result<Queue *> ProducerBase::initQueue(const AllocatorRegion &region,
 ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
                            pw::allocator::Layout blockLayout,
                            uint32_t blockCapacity, uint32_t dataOffset,
-                           size_t maxBlockCount, size_t minBlockCount,
-                           DataNotifier &dataNotifier,
+                           size_t minIncrement, size_t maxBlockCount,
+                           size_t minBlockCount, DataNotifier &dataNotifier,
                            RemoteNotifyFn remoteNotifyFn,
                            MemoryAccess *memAccess,
                            pw::Allocator *localAllocator)
@@ -527,7 +527,8 @@ ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
       kOpportunisticBlockUnlinkingSlack(blockCapacity / 2),
       mMinBlockCountTarget(minBlockCount),
       mMaxBlockCountTarget(maxBlockCount),
-      mBlockCount(minBlockCount) {
+      mBlockCount(minBlockCount),
+      mMinIncrement(minIncrement) {
   mDefaultConsumerDescPool.emplace(*mRegion.allocator, getSinkMetadataLayout());
 }
 
@@ -602,7 +603,7 @@ pw::Status ProducerBase::setMaxBlockCountTarget(size_t count, bool /*force*/) {
   }
   count = std::min(mBlockCount - mMaxBlockCountTarget,
                    (mAvailable - diffToBlockBoundary) / kBlockCapacity);
-  return unlinkAndDeallocateBlocks(count);
+  return unlinkAndDeallocateBlocks(mCurrBlock, count);
 }
 
 void ProducerBase::setMinBlockCountTarget(size_t count) {
@@ -629,9 +630,12 @@ pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
   PW_TRY_ASSIGN(uint32_t size, checkAvailable(count, /*allOrNothing=*/true));
   // Since allOrNothing is set, the returned size must be what we requested.
   PW_ASSERT(size == count);
-  return reserveNoCheck(count).transform([this](pw::ByteSpan span) {
-    PW_ASSERT(mPendingWrite);
-    mPendingWrite->update(span.size());
+  struct {
+    ProducerBase *self;
+    size_t count;
+  } reserveContext{.self = this, .count = count};
+  return reserveNoCheck(count).transform([&reserveContext](pw::ByteSpan span) {
+    reserveContext.self->finalizeReservation(reserveContext.count, span.size());
     return span;
   });
 }
@@ -780,17 +784,38 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
 }
 
 pw::Result<pw::ByteSpan> ProducerBase::reserveNoCheck(size_t count) {
-  // Return a span over the next available contiguous region.
-  auto *begin =
-      blockData(mCurrBlock->blockHeader, kDataOffset) + mCurrBlockIndex;
-  uint32_t advance = count;
-  if (advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
-                        kBlockCapacity, mCurrBlockIndex, advance)) {
-    PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
-                          /*doOneTimeTransitionOps=*/true,
-                          /*writeIndex=*/nullptr));
+  PW_ASSERT(mPendingWrite);
+  if (!count) {
+    return pw::ByteSpan{};
   }
-  return pw::ByteSpan(begin, advance);
+  do {
+    // Return a span over the next available contiguous region.
+    auto *begin =
+        blockData(mCurrBlock->blockHeader, kDataOffset) + mCurrBlockIndex;
+    uint32_t advance = count;
+    if (advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
+                          kBlockCapacity, mCurrBlockIndex, advance)) {
+      PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
+                            /*doOneTimeTransitionOps=*/true,
+                            /*writeIndex=*/nullptr));
+    }
+    PW_ASSERT(advance <= count);
+    if (advance > 0) {
+      return pw::ByteSpan(begin, advance);
+    }
+  } while (true);
+  return pw::Status::Internal();
+}
+
+void ProducerBase::finalizeReservation(size_t desired, size_t actual) {
+  PW_ASSERT(actual <= desired);
+  if (auto diff = desired - actual; diff) {
+    mPendingWrite->update(actual);
+    mAvailable += diff;
+    if (mExpansionCount) {
+      mExpansionFreeAvailability += diff;
+    }
+  }
 }
 
 pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
@@ -905,7 +930,7 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
                                         bool doOneTimeTransitionOps,
                                         const uint32_t *writeIndex) {
   if (doOneTimeTransitionOps) {
-    updateBlockListAtBoundary();
+    PW_TRY(updateBlockListAtBoundary(block));
   }
   BlockHeader *blockHeader = block->blockHeader;
   PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
@@ -957,11 +982,11 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
   return pw::OkStatus();
 }
 
-pw::Status ProducerBase::updateBlockListAtBoundary() {
+pw::Status ProducerBase::updateBlockListAtBoundary(ShadowBlockNode *currBlock) {
   // Check if block list modifications should be skipped.
   if (mUnavailableFromSkip > 0 || mNoSkipBlock || mShouldNotSkipFromCurrBlock ||
       mShouldNotSkipFromNextBlock) {
-    if (mNoSkipBlock == mCurrBlock && !mSetNoSkipBlock) {
+    if (mNoSkipBlock == currBlock && !mSetNoSkipBlock) {
       // We have wrapped back around to the no-skip block and are leaving it. It
       // is safe to skip from this block again (on the next pass).
       mNoSkipBlock = nullptr;
@@ -978,21 +1003,22 @@ pw::Status ProducerBase::updateBlockListAtBoundary() {
   }
   if (mBlockCount < mMinBlockCountTarget) {
     PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
-                  getNextBlock(*mCurrBlock, "updateBlockListAtBoundary"));
+                  getNextBlock(*currBlock, "updateBlockListAtBoundary"));
     auto [head, tail, count] = allocateBlockChain(
         mRegion, *mLocalAllocator, kBlockLayout, kBlockCapacity,
         mMinBlockCountTarget - mBlockCount, getInitBlockFn());
     if (!count) {
       return pw::OkStatus();
     }
+    mNoSkipBlock = currBlock;
     mAvailable += count * kBlockCapacity;
     ScopedEpochUpdate epochUpdate(*this, mBlockCount + count);
     ::chre::AtomicUint32Ref(tail->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, nextBlock->blockHeader));
     tail->next = nextBlock;
-    ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
+    ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head->blockHeader));
-    mCurrBlock->next = head;
+    currBlock->next = head;
   } else if ((mBlockCount > mMaxBlockCountTarget &&
               mRawAvailable >= kBlockCapacity) ||
              (mBlockCount > mMinBlockCountTarget &&
@@ -1010,14 +1036,15 @@ pw::Status ProducerBase::updateBlockListAtBoundary() {
       count = std::min(mRawAvailable / kBlockCapacity,
                        mBlockCount - mMaxBlockCountTarget);
     }
-    PW_TRY(unlinkAndDeallocateBlocks(count));
+    PW_TRY(unlinkAndDeallocateBlocks(currBlock, count));
     // Ensure any overwritten consumers are correctly flagged.
     mRecheckAvailable = true;
   }
   return pw::OkStatus();
 }
 
-pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
+pw::Status ProducerBase::unlinkAndDeallocateBlocks(ShadowBlockNode *currBlock,
+                                                   size_t count) {
   if (mSetNoSkipBlock || count == 0) {
     return pw::OkStatus();
   } else if (mNoSkipBlock) {
@@ -1030,10 +1057,10 @@ pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
       "ProducerBase::unlinkAndDeallocatedBlocks: Removing %zu blocks at %u, "
       "count %zu",
       count, mWriteIndex, mBlockCount);
-  mNoSkipBlock = mCurrBlock;
+  mNoSkipBlock = currBlock;
   mSetNoSkipBlock = true;
   PW_TRY_ASSIGN(ShadowBlockNode * next,
-                getNextBlock(*mCurrBlock, "unlinkAndDeallocateBlocks"));
+                getNextBlock(*currBlock, "unlinkAndDeallocateBlocks"));
   auto *newNext = next;
   for (size_t i = 0; i < count; ++i) {
     if (mNoSkipBlock == newNext) {
@@ -1043,9 +1070,9 @@ pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
     PW_TRY_ASSIGN(newNext, getNextBlock(*newNext, "unlinkAndDeallocateBlocks"));
   }
   incrementEpoch(/*start=*/true);
-  ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
+  ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
       .store(toOffset(mRegion.base, newNext->blockHeader));
-  mCurrBlock->next = newNext;  // Update the shadow block list.
+  currBlock->next = newNext;  // Update the shadow block list.
   mBlockCount -= count;
   incrementEpoch(/*start=*/false);
   mAvailable -= count * kBlockCapacity;
@@ -1085,7 +1112,6 @@ pw::Status ProducerBase::updateWriteIndex(ShadowBlockNode *tailBlock,
 }
 
 void ProducerBase::updateAvailable(uint32_t increment) {
-  auto tail = mWriteIndex + mReserved;
   mRawAvailable = mAvailable =
       capacity() - mReserved;  // Reset available counts.
   // Only consider consumers that are in a valid state or are overwritten.
@@ -1098,21 +1124,18 @@ void ProducerBase::updateAvailable(uint32_t increment) {
   forAllConsumers(
       excludeMask,
       [this](internal::ConsumerNode &node, uint32_t producerFlags,
-             uint32_t tail, uint32_t increment) {
+             uint32_t increment) {
         auto readIndex = ::chre::AtomicUint32Ref(node.desc->readIndex).load();
-        auto diff = writeReadDiff(tail, readIndex);
+        auto baseDiff = writeReadDiff(mWriteIndex, readIndex);
+        auto rem = baseDiff % mMinIncrement;
+        auto diff =
+            mReserved + (rem ? baseDiff + (mMinIncrement - rem) : baseDiff);
         bool overwritable = node.policy.overwrite == OverwritePolicy::kAllowed;
         bool overwritten = false;
         const auto kCapacity = capacity();
-        // For the purposes of flagging kOverwrite and kBlocking, only reduce
-        // the available space due to skipping to a new block once we move back
-        // to the original blocks from the fresh blocks.
-        uint32_t skipReductionForFlagging = 0;
-        if (mUnavailableFromSkip && !mExpansionCountCountdown) {
-          skipReductionForFlagging = mUnavailableFromSkip;
-        }
         if (overwritable) {
-          if (diff + increment > kCapacity - skipReductionForFlagging) {
+          if (diff + increment > kCapacity - mUnavailableFromSkip &&
+              (!increment || increment > mExpansionFreeAvailability)) {
             // If the consumer is behind by more than the current capacity or
             // would be if the increment is applied, mark it overwritten.
             setConsumerFlag(node, producerFlags, ProducerFlags::kOverwrite);
@@ -1120,7 +1143,8 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           }
         } else {
           PW_ASSERT(diff <= kCapacity);
-          if (diff + increment >= kCapacity - skipReductionForFlagging) {
+          if (diff + increment >= kCapacity - mUnavailableFromSkip &&
+              (!increment || increment >= mExpansionFreeAvailability)) {
             // If the queue is at capacity or would be if the increment is
             // applied and the consumer cannot be overwritten, indicate that the
             // producer is blocked.
@@ -1142,7 +1166,7 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           mRawAvailable = std::min(mRawAvailable, kMaxAvailable);
         }
       },
-      tail, increment);
+      increment);
   if (mExpansionCount) {
     // Before we have moved through the fresh blocks from an expansion, we get
     // free available space as no consumers could possibly block the producer.
@@ -2163,24 +2187,26 @@ VariableDataProducer::VariableDataProducer(
     size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
     RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
     pw::Allocator *localAllocator)
-    : ProducerBase(region, queue,
-                   internal::variableDataBlockLayout(blockCapacity),
-                   internal::variableDataBlockCapacity(blockCapacity),
-                   offsetof(internal::VariableDataBlock, data), maxBlockCount,
-                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-                   memAccess, localAllocator) {}
+    : ProducerBase(
+          region, queue, internal::variableDataBlockLayout(blockCapacity),
+          internal::variableDataBlockCapacity(blockCapacity),
+          offsetof(internal::VariableDataBlock, data),
+          sizeof(internal::VariableElementHeader), maxBlockCount, minBlockCount,
+          dataNotifier, std::move(remoteNotifyFn), memAccess, localAllocator) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   if (mCurrentHdrPtr) {
     // We are extending an existing reservation.
     auto totalSize =
-        internal::alignTo(count, alignof(internal::VariableElementHeader));
+        internal::alignTo(count + mReserved,
+                          alignof(internal::VariableElementHeader)) -
+        mReserved;
     ScopedPendingWrite pendingWrite(*this, totalSize);
     PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
     PW_ASSERT(size == totalSize);
     PW_TRY_ASSIGN(auto reservation, reserveNoCheck(count));
-    pendingWrite.update(reservation.size());
+    finalizeReservation(totalSize, reservation.size());
     mCurrentHdrPtr->sizeBytes += reservation.size();
     return reservation;
   }
@@ -2203,8 +2229,8 @@ pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
     // next contiguous chunk.
     PW_TRY_ASSIGN(reservation, reserveNoCheck(count));
   }
-  pendingWrite.update(reservation.size() +
-                      sizeof(internal::VariableElementHeader));
+  finalizeReservation(
+      totalSize, reservation.size() + sizeof(internal::VariableElementHeader));
   mCurrentHdrPtr->sizeBytes = reservation.size();
   return reservation;
 }
@@ -2679,10 +2705,9 @@ UntypedProducer::UntypedProducer(const AllocatorRegion &region,
                    internal::getBlockLayout(blockCapacity, elementSize,
                                             elementAlignment),
                    blockCapacity * elementSize,
-                   internal::getDataOffset(elementAlignment), maxBlockCount,
-                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-                   memAccess, localAllocator),
-      mElementSize(elementSize),
+                   internal::getDataOffset(elementAlignment), elementSize,
+                   maxBlockCount, minBlockCount, dataNotifier,
+                   std::move(remoteNotifyFn), memAccess, localAllocator),
       mElementAlignment(elementAlignment) {}
 
 pw::Result<UntypedConsumer> UntypedConsumer::createLocal(

@@ -281,6 +281,7 @@ class ProducerBase {
         mMinBlockCountTarget = other.mMinBlockCountTarget;
         mMaxBlockCountTarget = other.mMaxBlockCountTarget;
         mBlockCount = other.mBlockCount;
+        mMinIncrement = other.mMinIncrement;
         mReserved = other.mReserved;
         mAvailable = other.mAvailable;
         mRawAvailable = other.mRawAvailable;
@@ -555,9 +556,10 @@ class ProducerBase {
    */
   ProducerBase(const AllocatorRegion &region, Queue &queue,
                pw::allocator::Layout blockLayout, uint32_t blockCapacity,
-               uint32_t dataOffset, size_t maxBlockCount, size_t minBlockCount,
-               DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-               MemoryAccess *memAccess, pw::Allocator *localAllocator);
+               uint32_t dataOffset, size_t minIncrement, size_t maxBlockCount,
+               size_t minBlockCount, DataNotifier &dataNotifier,
+               RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+               pw::Allocator *localAllocator);
 
   /**
    * Converts from an offset to a block header.
@@ -603,6 +605,17 @@ class ProducerBase {
    * @return On success, the next contiguous region of up to count bytes
    */
   pw::Result<pw::ByteSpan> reserveNoCheck(size_t count);
+
+  /**
+   * Updates state following a successful reservation.
+   *
+   * This is called after one or more successful reserveNoCheck() calls to
+   * finalize the total reservation size.
+   *
+   * @param desired The desired reservation size.
+   * @param actual The actual size, <= desired.
+   */
+  void finalizeReservation(size_t desired, size_t actual);
 
   /**
    * Allocates new blocks and inserts them into the block ring.
@@ -686,17 +699,21 @@ class ProducerBase {
    * allocate and insert fresh blocks.
    *
    * NOTE: This function is expected to be called within enterNextBlock().
+   *
+   * @param currBlock The current block node being transitioned from.
    */
-  pw::Status updateBlockListAtBoundary();
+  pw::Status updateBlockListAtBoundary(ShadowBlockNode *currBlock);
 
   /**
    * Unlinks and deallocates the given number of blocks from the block ring.
    *
    * Starts with the block after the current block.
    *
+   * @param currBlock The current block node being transitioned from.
    * @param count The number of blocks to unlink and deallocate.
    */
-  pw::Status unlinkAndDeallocateBlocks(size_t count);
+  pw::Status unlinkAndDeallocateBlocks(ShadowBlockNode *currBlock,
+                                       size_t count);
 
   /**
    * Updates the write index.
@@ -898,6 +915,7 @@ class ProducerBase {
   size_t mMinBlockCountTarget;
   size_t mMaxBlockCountTarget;
   size_t mBlockCount;
+  size_t mMinIncrement;
   // Represents the amount of space beyond the current write index reserved for
   // a future write. This can be either user visible (i.e. due to
   // reserve()) or a transient account during a push() after the operation is
