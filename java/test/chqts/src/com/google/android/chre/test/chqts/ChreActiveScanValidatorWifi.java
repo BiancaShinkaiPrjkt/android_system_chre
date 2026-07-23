@@ -18,6 +18,7 @@ package com.google.android.chre.test.chqts;
 
 import static com.google.common.truth.Truth.assertWithMessage;
 
+import android.content.pm.PackageManager;
 import android.hardware.location.NanoAppBinary;
 import android.net.wifi.ScanResult;
 import android.net.wifi.WifiScanner;
@@ -25,8 +26,6 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.test.platform.app.InstrumentationRegistry;
-
-import com.android.compatibility.common.util.ShellIdentityUtils;
 
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.SettingsUtil;
@@ -290,8 +289,18 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
 
         java.util.concurrent.Future<?> gatherFuture = startGatheringEvents();
         try {
-            PowerMode[] powerModeValues = {PowerMode.LOW_LATENCY, PowerMode.LOW_POWER,
-                    PowerMode.HIGH_ACCURACY};
+            boolean hasNetworkStackPermission =
+                    mContext.checkSelfPermission("android.permission.NETWORK_STACK")
+                            == PackageManager.PERMISSION_GRANTED;
+            if (!hasNetworkStackPermission) {
+                Log.w(TAG, "App does not have NETWORK_STACK permission. "
+                        + "Only testing LOW_LATENCY scan type.");
+            }
+
+            PowerMode[] powerModeValues = hasNetworkStackPermission
+                    ? new PowerMode[]{PowerMode.LOW_LATENCY, PowerMode.LOW_POWER,
+                            PowerMode.HIGH_ACCURACY}
+                    : new PowerMode[]{PowerMode.LOW_LATENCY};
             boolean[] enableDfsValues = {false, true};
 
             for (PowerMode powerMode : powerModeValues) {
@@ -439,8 +448,7 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
         };
 
         mApScanStartTime.set(System.currentTimeMillis());
-        ShellIdentityUtils.invokeWithShellPermissions(
-                () -> mWifiScanner.startScan(settings, mApScanListener));
+        mWifiScanner.startScan(settings, mApScanListener);
     }
 
     private void triggerChreScan(PowerMode powerMode, boolean enableDfs) {

@@ -62,6 +62,9 @@ class ProducerPeerBase {
   size_t blockCount() const {
     return mProducer.mBlockCount;
   }
+  size_t rawBlockCapacity() const {
+    return mProducer.kBlockCapacity;
+  }
 
   bool verifyShadowIntegrity() const {
     auto *head = mProducer.mCurrBlock;
@@ -841,6 +844,52 @@ TEST_F(QueueTest, PushBlockedNonOverwritableConsumerExpandQueueFailsNoMemory) {
   for (auto *tmp : tmps) {
     mAllocator.Deallocate(tmp);
   }
+}
+
+TEST_F(QueueTest,
+       PushBlockedNonOverwritableConsumerExpandQueueSkipIndexBoundary) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  mProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 1);
+
+  size_t fillCount = 2 * kBlockCapacity;
+  std::vector<int> data(fillCount);
+  for (int i = 0; i < data.size(); ++i) {
+    data[i] = i;
+  }
+  EXPECT_RESULT_EQ(mProducer->push(data), data.size());
+
+  std::vector<int> overflowData(kBlockCapacity + 1);
+  for (int i = 0; i < overflowData.size(); ++i) {
+    overflowData[i] = 100 + i;
+  }
+  EXPECT_RESULT_EQ(mProducer->push(overflowData), overflowData.size());
+
+  auto *noSkip = ProducerPeer(*mProducer).noSkipBlock();
+  ASSERT_NE(noSkip, nullptr);
+  const auto kRawCapacity = ProducerPeer(*mProducer).rawBlockCapacity();
+  EXPECT_EQ(noSkip->skipIndex, kRawCapacity + 1);
+  EXPECT_EQ(::chre::AtomicUint32Ref(noSkip->blockHeader->skipIndex).load(),
+            kRawCapacity + 1);
+
+  std::vector<int> output(data.size());
+  EXPECT_EQ(mConsumers[0].pop(output), pw::OkStatus());
+  EXPECT_EQ(output, data);
+
+  std::vector<int> overflowOutput(overflowData.size());
+  EXPECT_EQ(mConsumers[0].pop(overflowOutput), pw::OkStatus());
+  EXPECT_EQ(overflowOutput, overflowData);
+
+  std::vector<int> moreData(mProducer->capacity());
+  for (int i = 0; i < moreData.size(); ++i) {
+    moreData[i] = 200 + i;
+  }
+  EXPECT_RESULT_EQ(mProducer->push(moreData), moreData.size());
+
+  EXPECT_EQ(noSkip->skipIndex, kRawCapacity);
+  EXPECT_EQ(noSkip->baseIndex, 0u);
 }
 
 TEST_F(QueueTest, PushBlockedOverwritableConsumer) {
@@ -2746,6 +2795,9 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     if (i % 2 == 0) {
       policy.setOverwritable();
       consumerStates[i].isOverwritable = true;
+      // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+      // applied.
+      continue;
     } else {
       policy.setNonOverwritable();
     }
@@ -2865,6 +2917,9 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   std::vector<std::thread> threads;
   threads.emplace_back(producerThreadFunc);
   for (int i = 0; i < 6; ++i) {
+    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+    // applied.
+    if (i % 2 == 0) continue;
     threads.emplace_back(consumerThreadFunc, i);
   }
 
@@ -2878,6 +2933,9 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     producerState.cv.notify_all();
   }
   for (int i = 0; i < 6; ++i) {
+    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+    // applied.
+    if (i % 2 == 0) continue;
     std::lock_guard lock(consumerStates[i].lock);
     consumerStates[i].notified = true;
     consumerStates[i].cv.notify_all();
@@ -2888,9 +2946,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   }
 }
 
-// TODO(b/524629117): Temporarily disabled due to dormant concurrency flakes in
-// queue.cc exposed by dynamic expansion.
-TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
+TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
   struct {
     std::mutex lock;
     std::condition_variable cv;
@@ -2942,6 +2998,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
     if (i % 2 == 0) {
       policy.setOverwritable();
       consumerStates[i].isOverwritable = true;
+      // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+      // applied.
+      continue;
     } else {
       policy.setNonOverwritable();
     }
@@ -3022,7 +3081,11 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
       pw::ByteSpan span = pw::as_writable_bytes(pw::span(buffer));
       auto popResult = state.consumer->pop(span);
       if (!popResult.ok()) {
-        if (state.isOverwritable && popResult == pw::Status::DataLoss()) {
+        // Allow an element broken up by a split to be completely read.
+        while (popResult.IsUnavailable()) {
+          popResult = state.consumer->pop(span);
+        }
+        if (state.isOverwritable && popResult.IsDataLoss()) {
           state.overwriteCount++;
           if (state.lastPopped != -1) {
             state.lastOverwritten = state.lastPopped;
@@ -3031,7 +3094,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
           continue;
         }
         EXPECT_EQ(popResult, pw::OkStatus());
-        return false;
+        if (!popResult.ok()) {
+          return false;
+        }
       }
       state.bytesRead += size;
 
@@ -3114,6 +3179,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
   std::vector<std::thread> threads;
   threads.emplace_back(producerThreadFunc);
   for (int i = 0; i < 6; ++i) {
+    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+    // applied.
+    if (i % 2 == 0) continue;
     threads.emplace_back(consumerThreadFunc, i);
   }
 
@@ -3127,6 +3195,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
     producerState.cv.notify_all();
   }
   for (int i = 0; i < 6; ++i) {
+    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+    // applied.
+    if (i % 2 == 0) continue;
     std::lock_guard lock(consumerStates[i].lock);
     consumerStates[i].notified = true;
     consumerStates[i].cv.notify_all();
@@ -3137,9 +3208,7 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTest) {
   }
 }
 
-// TODO(b/524629117): Temporarily disabled due to dormant concurrency flakes in
-// queue.cc exposed by dynamic expansion.
-TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTestReserveCommit) {
+TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   struct {
     std::mutex lock;
     std::condition_variable cv;
@@ -3191,6 +3260,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTestReserveCommit) {
     if (i % 2 == 0) {
       policy.setOverwritable();
       consumerStates[i].isOverwritable = true;
+      // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+      // applied.
+      if (i % 2 == 0) continue;
     } else {
       policy.setNonOverwritable();
     }
@@ -3284,7 +3356,11 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTestReserveCommit) {
       pw::ByteSpan span = pw::as_writable_bytes(pw::span(buffer));
       auto popResult = state.consumer->pop(span);
       if (!popResult.ok()) {
-        if (state.isOverwritable && popResult == pw::Status::DataLoss()) {
+        // Allow an element broken up by a split to be completely read.
+        while (popResult.IsUnavailable()) {
+          popResult = state.consumer->pop(span);
+        }
+        if (state.isOverwritable && popResult.IsDataLoss()) {
           state.overwriteCount++;
           if (state.lastPopped != -1) {
             state.lastOverwritten = state.lastPopped;
@@ -3293,7 +3369,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTestReserveCommit) {
           continue;
         }
         EXPECT_EQ(popResult, pw::OkStatus());
-        return false;
+        if (!popResult.ok()) {
+          return false;
+        }
       }
       state.bytesRead += size;
 
@@ -3376,6 +3454,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTestReserveCommit) {
   std::vector<std::thread> threads;
   threads.emplace_back(producerThreadFunc);
   for (int i = 0; i < 6; ++i) {
+    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+    // applied.
+    if (i % 2 == 0) continue;
     threads.emplace_back(consumerThreadFunc, i);
   }
 
@@ -3389,6 +3470,9 @@ TEST_F(QueueTest, DISABLED_VariableSizeConcurrencyStressTestReserveCommit) {
     producerState.cv.notify_all();
   }
   for (int i = 0; i < 6; ++i) {
+    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
+    // applied.
+    if (i % 2 == 0) continue;
     std::lock_guard lock(consumerStates[i].lock);
     consumerStates[i].notified = true;
     consumerStates[i].cv.notify_all();

@@ -183,8 +183,8 @@ TEST_F(DataFlowAllocatorTest, CostModelTinyPayloadTable) {
   verifyConfig(10, 64, 2048, 1024, 22, 1);
   // Max = 4096 -> 43x1024B (cFinal:97, maxBlock:43, minBlock:1)
   verifyConfig(10, 64, 4096, 1024, 43, 1);
-  // Max = 8192 -> 42x2048B (cFinal:199, maxBlock:42, minBlock:1)
-  verifyConfig(10, 64, 8192, 2048, 42, 1);
+  // Max = 8192 -> 41x2048B (cFinal:199, maxBlock:41, minBlock:1)
+  verifyConfig(10, 64, 8192, 2048, 41, 1);
 
   // Min = 256
   // Max = 256 -> 3x1024B (cFinal:97, maxBlock:3, minBlock:3)
@@ -197,8 +197,8 @@ TEST_F(DataFlowAllocatorTest, CostModelTinyPayloadTable) {
   verifyConfig(10, 256, 2048, 1024, 22, 3);
   // Max = 4096 -> 43x1024B (cFinal:97, maxBlock:43, minBlock:3)
   verifyConfig(10, 256, 4096, 1024, 43, 3);
-  // Max = 8192 -> 21x4096B (cFinal:404, maxBlock:21, minBlock:1)
-  verifyConfig(10, 256, 8192, 4096, 21, 1);
+  // Max = 8192 -> 41x2048B (cFinal:199, maxBlock:41, minBlock:2)
+  verifyConfig(10, 256, 8192, 2048, 41, 2);
   // Max = 16384 -> 41x4096B (cFinal:404, maxBlock:41, minBlock:1)
   verifyConfig(10, 256, 16384, 4096, 41, 1);
   // Max = 32768 -> 41x8192B (cFinal:814, maxBlock:41, minBlock:1)
@@ -239,22 +239,22 @@ TEST_F(DataFlowAllocatorTest, CostModelMediumPayloadTable) {
   verifyConfig(200, 4, 32, 1024, 8, 1);
   // Max = 64 -> 16x1024B (cFinal:4, maxBlock:16, minBlock:1)
   verifyConfig(200, 4, 64, 1024, 16, 1);
-  // Max = 128 -> 32x1024B (cFinal:4, maxBlock:32, minBlock:1)
-  verifyConfig(200, 4, 128, 1024, 32, 1);
-  // Max = 29x2048B (cFinal:9, maxBlock:29, minBlock:1)
-  verifyConfig(200, 4, 256, 2048, 29, 1);
-  // Max = 512 -> 26x4096B (cFinal:20, maxBlock:26, minBlock:1)
-  verifyConfig(200, 4, 512, 4096, 26, 1);
+  // Max = 128 -> 13x2048B (cFinal:10, maxBlock:13, minBlock:1)
+  verifyConfig(200, 4, 128, 2048, 13, 1);
+  // Max = 256 -> 26x2048B (cFinal:10, maxBlock:26, minBlock:1)
+  verifyConfig(200, 4, 256, 2048, 26, 1);
+  // Max = 512 -> 52x2048B (cFinal:10, maxBlock:52, minBlock:1)
+  verifyConfig(200, 4, 512, 2048, 52, 1);
 
   // Row 3: Min = 16
   // Max = 16 -> 1x4096B (cFinal:20, maxBlock:1, minBlock:1)
   verifyConfig(200, 16, 16, 4096, 1, 1);
   // Max = 32 -> 2x4096B (cFinal:20, maxBlock:2, minBlock:1)
   verifyConfig(200, 16, 32, 4096, 2, 1);
-  // Max = 64 -> 4x4096B (cFinal:20, maxBlock:4, minBlock:1)
-  verifyConfig(200, 16, 64, 4096, 4, 1);
-  // Max = 128 -> 7x4096B (cFinal:20, maxBlock:7, minBlock:1)
-  verifyConfig(200, 16, 128, 4096, 7, 1);
+  // Max = 64 -> 7x2048B (cFinal:10, maxBlock:7, minBlock:2)
+  verifyConfig(200, 16, 64, 2048, 7, 2);
+  // Max = 128 -> 13x2048B (cFinal:10, maxBlock:13, minBlock:2)
+  verifyConfig(200, 16, 128, 2048, 13, 2);
   // Max = 256 -> 13x4096B (cFinal:20, maxBlock:13, minBlock:1)
   verifyConfig(200, 16, 256, 4096, 13, 1);
   // Max = 512 -> 26x4096B (cFinal:20, maxBlock:26, minBlock:1)
@@ -265,14 +265,14 @@ TEST_F(DataFlowAllocatorTest, CostModelMediumPayloadTable) {
   verifyConfig(200, 16, 2048, 8192, 52, 1);
 
   // Row 4: Min = 64
-  // Max = 64 -> 1x16384B (cFinal:81, maxBlock:1, minBlock:1)
-  verifyConfig(200, 64, 64, 16384, 1, 1);
-  // Max = 128 -> 7x4096B (cFinal:20, maxBlock:7, minBlock:4)
-  verifyConfig(200, 64, 128, 4096, 7, 4);
-  // Max = 256 -> 13x4096B (cFinal:20, maxBlock:13, minBlock:4)
-  verifyConfig(200, 64, 256, 4096, 13, 4);
-  // Max = 512 -> 13x8192B (cFinal:40, maxBlock:13, minBlock:2)
-  verifyConfig(200, 64, 512, 8192, 13, 2);
+  // Max = 64 -> 7x2048B (cFinal:10, maxBlock:7, minBlock:7)
+  verifyConfig(200, 64, 64, 2048, 7, 7);
+  // Max = 128 -> 13x2048B (cFinal:10, maxBlock:13, minBlock:7)
+  verifyConfig(200, 64, 128, 2048, 13, 7);
+  // Max = 256 -> 26x2048B (cFinal:10, maxBlock:26, minBlock:7)
+  verifyConfig(200, 64, 256, 2048, 26, 7);
+  // Max = 512 -> 52x2048B (cFinal:10, maxBlock:52, minBlock:7)
+  verifyConfig(200, 64, 512, 2048, 52, 7);
   // Max = 1024 -> 13x16384B (cFinal:81, maxBlock:13, minBlock:1)
   verifyConfig(200, 64, 1024, 16384, 13, 1);
   // Max = 2048 -> 26x16384B (cFinal:81, maxBlock:26, minBlock:1)

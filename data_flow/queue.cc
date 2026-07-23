@@ -290,6 +290,9 @@ std::byte *blockData(BlockHeader *block, uint32_t dataOffset) {
 bool advanceContiguous(uint32_t blockBaseIndex, uint32_t blockSkipIndex,
                        uint32_t blockCapacity, uint32_t &blockIndex,
                        uint32_t &count) {
+  if (blockSkipIndex == blockCapacity + 1) {
+    blockSkipIndex = blockCapacity;
+  }
   PW_ASSERT(blockIndex < blockCapacity);
   PW_ASSERT(blockSkipIndex <= blockCapacity);
   PW_ASSERT(blockBaseIndex < blockCapacity);
@@ -510,8 +513,8 @@ pw::Result<Queue *> ProducerBase::initQueue(const AllocatorRegion &region,
 ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
                            pw::allocator::Layout blockLayout,
                            uint32_t blockCapacity, uint32_t dataOffset,
-                           size_t maxBlockCount, size_t minBlockCount,
-                           DataNotifier &dataNotifier,
+                           size_t minIncrement, size_t maxBlockCount,
+                           size_t minBlockCount, DataNotifier &dataNotifier,
                            RemoteNotifyFn remoteNotifyFn,
                            MemoryAccess *memAccess,
                            pw::Allocator *localAllocator)
@@ -527,7 +530,8 @@ ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
       kOpportunisticBlockUnlinkingSlack(blockCapacity / 2),
       mMinBlockCountTarget(minBlockCount),
       mMaxBlockCountTarget(maxBlockCount),
-      mBlockCount(minBlockCount) {
+      mBlockCount(minBlockCount),
+      mMinIncrement(minIncrement) {
   mDefaultConsumerDescPool.emplace(*mRegion.allocator, getSinkMetadataLayout());
 }
 
@@ -602,7 +606,7 @@ pw::Status ProducerBase::setMaxBlockCountTarget(size_t count, bool /*force*/) {
   }
   count = std::min(mBlockCount - mMaxBlockCountTarget,
                    (mAvailable - diffToBlockBoundary) / kBlockCapacity);
-  return unlinkAndDeallocateBlocks(count);
+  return unlinkAndDeallocateBlocks(mCurrBlock, count);
 }
 
 void ProducerBase::setMinBlockCountTarget(size_t count) {
@@ -629,9 +633,12 @@ pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
   PW_TRY_ASSIGN(uint32_t size, checkAvailable(count, /*allOrNothing=*/true));
   // Since allOrNothing is set, the returned size must be what we requested.
   PW_ASSERT(size == count);
-  return reserveNoCheck(count).transform([this](pw::ByteSpan span) {
-    PW_ASSERT(mPendingWrite);
-    mPendingWrite->update(span.size());
+  struct {
+    ProducerBase *self;
+    size_t count;
+  } reserveContext{.self = this, .count = count};
+  return reserveNoCheck(count).transform([&reserveContext](pw::ByteSpan span) {
+    reserveContext.self->finalizeReservation(reserveContext.count, span.size());
     return span;
   });
 }
@@ -738,8 +745,7 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
       // at a time (it is in progress until the producer makes it all the way
       // around the expanded queue once). Also disallow expansion for one round
       // after deallocating blocks to allow the change to saturate.
-      if (mBlockCount < mMaxBlockCountTarget && !mExpansionCount &&
-          !mUnavailableFromSkip && mCurrBlock != mNoSkipBlock &&
+      if (mBlockCount < mMaxBlockCountTarget && !mNoSkipBlock &&
           !mShouldNotSkipFromCurrBlock) {
         auto needed = count - mAvailable;
         auto request = std::min((needed + kBlockCapacity - 1) / kBlockCapacity,
@@ -780,17 +786,38 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
 }
 
 pw::Result<pw::ByteSpan> ProducerBase::reserveNoCheck(size_t count) {
-  // Return a span over the next available contiguous region.
-  auto *begin =
-      blockData(mCurrBlock->blockHeader, kDataOffset) + mCurrBlockIndex;
-  uint32_t advance = count;
-  if (advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
-                        kBlockCapacity, mCurrBlockIndex, advance)) {
-    PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
-                          /*doOneTimeTransitionOps=*/true,
-                          /*writeIndex=*/nullptr));
+  PW_ASSERT(mPendingWrite);
+  if (!count) {
+    return pw::ByteSpan{};
   }
-  return pw::ByteSpan(begin, advance);
+  do {
+    // Return a span over the next available contiguous region.
+    auto *begin =
+        blockData(mCurrBlock->blockHeader, kDataOffset) + mCurrBlockIndex;
+    uint32_t advance = count;
+    if (advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
+                          kBlockCapacity, mCurrBlockIndex, advance)) {
+      PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
+                            /*doOneTimeTransitionOps=*/true,
+                            /*writeIndex=*/nullptr));
+    }
+    PW_ASSERT(advance <= count);
+    if (advance > 0) {
+      return pw::ByteSpan(begin, advance);
+    }
+  } while (true);
+  return pw::Status::Internal();
+}
+
+void ProducerBase::finalizeReservation(size_t desired, size_t actual) {
+  PW_ASSERT(actual <= desired);
+  if (auto diff = desired - actual; diff) {
+    mPendingWrite->update(actual);
+    mAvailable += diff;
+    if (mExpansionCount) {
+      mExpansionFreeAvailability += diff;
+    }
+  }
 }
 
 pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
@@ -834,6 +861,9 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
       // We are skipping from the middle of a block to the new block, so set
       // the skip index appropriately.
       PW_TRY(updateSkipIndex(mCurrBlock, blockIndex));
+    } else {
+      // Blocks were added at the boundary without skipping middle data.
+      PW_TRY(updateSkipIndex(mCurrBlock, kBlockCapacity + 1));
     }
     ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head->blockHeader));
@@ -905,20 +935,17 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
                                         bool doOneTimeTransitionOps,
                                         const uint32_t *writeIndex) {
   if (doOneTimeTransitionOps) {
-    updateBlockListAtBoundary();
+    PW_TRY(updateBlockListAtBoundary(block));
   }
   BlockHeader *blockHeader = block->blockHeader;
   PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
                 getNextBlock(*block, "enterNextBlock"));
   // If the next block was skipped from on the last visit, set its base
   // index to that skip index and reset the skip index.
-  if (doOneTimeTransitionOps && nextBlock->skipIndex != kBlockCapacity) {
+  if (doOneTimeTransitionOps && nextBlock->skipIndex < kBlockCapacity) {
     // Remove the unavailable count from the original skip.
     mUnavailableFromSkip = 0;
     PW_ASSERT(mExpansionCount == 0);
-    // Delay skipping by one block to allow consumers to move into the next
-    // block correctly.
-    mShouldNotSkipFromNextBlock = true;
     // Update the indexes, updating the epoch around the operation.
     ScopedEpochUpdate epochUpdate(*this);
     PW_TRY(updateBaseIndex(nextBlock, nextBlock->skipIndex));
@@ -930,7 +957,7 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
         getIndexCorrection(*writeIndex, nextBlock->baseIndex, kBlockCapacity);
   }
   // Check if we are skipping into the next block.
-  if (block->skipIndex != kBlockCapacity) {
+  if (block->skipIndex < kBlockCapacity) {
     if (doOneTimeTransitionOps) {
       // Start the countdown of the additional blocks. Once it hits zero, the
       // unavailable count will be applied to available space calculations.
@@ -957,42 +984,46 @@ pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
   return pw::OkStatus();
 }
 
-pw::Status ProducerBase::updateBlockListAtBoundary() {
+pw::Status ProducerBase::updateBlockListAtBoundary(ShadowBlockNode *currBlock) {
   // Check if block list modifications should be skipped.
-  if (mUnavailableFromSkip > 0 || mNoSkipBlock || mShouldNotSkipFromCurrBlock ||
-      mShouldNotSkipFromNextBlock) {
-    if (mNoSkipBlock == mCurrBlock && !mSetNoSkipBlock) {
+  if (mNoSkipBlock || mShouldNotSkipFromCurrBlock) {
+    if (mNoSkipBlock == currBlock && !mSetNoSkipBlock) {
+      // Safely clear the marker that new blocks were added at this block
+      // boundary without skipping.
+      if (currBlock->skipIndex == kBlockCapacity + 1) {
+        ScopedEpochUpdate epochUpdate(*this);
+        PW_TRY(updateSkipIndex(currBlock, kBlockCapacity));
+      }
       // We have wrapped back around to the no-skip block and are leaving it. It
       // is safe to skip from this block again (on the next pass).
       mNoSkipBlock = nullptr;
-    }
-    mSetNoSkipBlock = false;
-    if (mShouldNotSkipFromNextBlock) {
-      // Apply a one block delay for skipping after clearing the skip index.
+      // Delay block list modifications by one block to let consumers pass
+      // through the current next block pointer safely.
       mShouldNotSkipFromCurrBlock = true;
     } else {
       mShouldNotSkipFromCurrBlock = false;
     }
-    mShouldNotSkipFromNextBlock = false;
+    mSetNoSkipBlock = false;
     return pw::OkStatus();
   }
   if (mBlockCount < mMinBlockCountTarget) {
     PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
-                  getNextBlock(*mCurrBlock, "updateBlockListAtBoundary"));
+                  getNextBlock(*currBlock, "updateBlockListAtBoundary"));
     auto [head, tail, count] = allocateBlockChain(
         mRegion, *mLocalAllocator, kBlockLayout, kBlockCapacity,
         mMinBlockCountTarget - mBlockCount, getInitBlockFn());
     if (!count) {
       return pw::OkStatus();
     }
+    mNoSkipBlock = currBlock;
     mAvailable += count * kBlockCapacity;
     ScopedEpochUpdate epochUpdate(*this, mBlockCount + count);
     ::chre::AtomicUint32Ref(tail->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, nextBlock->blockHeader));
     tail->next = nextBlock;
-    ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
+    ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head->blockHeader));
-    mCurrBlock->next = head;
+    currBlock->next = head;
   } else if ((mBlockCount > mMaxBlockCountTarget &&
               mRawAvailable >= kBlockCapacity) ||
              (mBlockCount > mMinBlockCountTarget &&
@@ -1010,14 +1041,15 @@ pw::Status ProducerBase::updateBlockListAtBoundary() {
       count = std::min(mRawAvailable / kBlockCapacity,
                        mBlockCount - mMaxBlockCountTarget);
     }
-    PW_TRY(unlinkAndDeallocateBlocks(count));
+    PW_TRY(unlinkAndDeallocateBlocks(currBlock, count));
     // Ensure any overwritten consumers are correctly flagged.
     mRecheckAvailable = true;
   }
   return pw::OkStatus();
 }
 
-pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
+pw::Status ProducerBase::unlinkAndDeallocateBlocks(ShadowBlockNode *currBlock,
+                                                   size_t count) {
   if (mSetNoSkipBlock || count == 0) {
     return pw::OkStatus();
   } else if (mNoSkipBlock) {
@@ -1030,10 +1062,10 @@ pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
       "ProducerBase::unlinkAndDeallocatedBlocks: Removing %zu blocks at %u, "
       "count %zu",
       count, mWriteIndex, mBlockCount);
-  mNoSkipBlock = mCurrBlock;
+  mNoSkipBlock = currBlock;
   mSetNoSkipBlock = true;
   PW_TRY_ASSIGN(ShadowBlockNode * next,
-                getNextBlock(*mCurrBlock, "unlinkAndDeallocateBlocks"));
+                getNextBlock(*currBlock, "unlinkAndDeallocateBlocks"));
   auto *newNext = next;
   for (size_t i = 0; i < count; ++i) {
     if (mNoSkipBlock == newNext) {
@@ -1043,9 +1075,9 @@ pw::Status ProducerBase::unlinkAndDeallocateBlocks(size_t count) {
     PW_TRY_ASSIGN(newNext, getNextBlock(*newNext, "unlinkAndDeallocateBlocks"));
   }
   incrementEpoch(/*start=*/true);
-  ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
+  ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
       .store(toOffset(mRegion.base, newNext->blockHeader));
-  mCurrBlock->next = newNext;  // Update the shadow block list.
+  currBlock->next = newNext;  // Update the shadow block list.
   mBlockCount -= count;
   incrementEpoch(/*start=*/false);
   mAvailable -= count * kBlockCapacity;
@@ -1085,7 +1117,6 @@ pw::Status ProducerBase::updateWriteIndex(ShadowBlockNode *tailBlock,
 }
 
 void ProducerBase::updateAvailable(uint32_t increment) {
-  auto tail = mWriteIndex + mReserved;
   mRawAvailable = mAvailable =
       capacity() - mReserved;  // Reset available counts.
   // Only consider consumers that are in a valid state or are overwritten.
@@ -1098,21 +1129,18 @@ void ProducerBase::updateAvailable(uint32_t increment) {
   forAllConsumers(
       excludeMask,
       [this](internal::ConsumerNode &node, uint32_t producerFlags,
-             uint32_t tail, uint32_t increment) {
+             uint32_t increment) {
         auto readIndex = ::chre::AtomicUint32Ref(node.desc->readIndex).load();
-        auto diff = writeReadDiff(tail, readIndex);
+        auto baseDiff = writeReadDiff(mWriteIndex, readIndex);
+        auto rem = baseDiff % mMinIncrement;
+        auto diff =
+            mReserved + (rem ? baseDiff + (mMinIncrement - rem) : baseDiff);
         bool overwritable = node.policy.overwrite == OverwritePolicy::kAllowed;
         bool overwritten = false;
         const auto kCapacity = capacity();
-        // For the purposes of flagging kOverwrite and kBlocking, only reduce
-        // the available space due to skipping to a new block once we move back
-        // to the original blocks from the fresh blocks.
-        uint32_t skipReductionForFlagging = 0;
-        if (mUnavailableFromSkip && !mExpansionCountCountdown) {
-          skipReductionForFlagging = mUnavailableFromSkip;
-        }
         if (overwritable) {
-          if (diff + increment > kCapacity - skipReductionForFlagging) {
+          if (diff + increment > kCapacity - mUnavailableFromSkip &&
+              (!increment || increment > mExpansionFreeAvailability)) {
             // If the consumer is behind by more than the current capacity or
             // would be if the increment is applied, mark it overwritten.
             setConsumerFlag(node, producerFlags, ProducerFlags::kOverwrite);
@@ -1120,7 +1148,8 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           }
         } else {
           PW_ASSERT(diff <= kCapacity);
-          if (diff + increment >= kCapacity - skipReductionForFlagging) {
+          if (diff + increment >= kCapacity - mUnavailableFromSkip &&
+              (!increment || increment >= mExpansionFreeAvailability)) {
             // If the queue is at capacity or would be if the increment is
             // applied and the consumer cannot be overwritten, indicate that the
             // producer is blocked.
@@ -1134,7 +1163,7 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           // because the producer cannot progress into the next block from the
           // expansion blocks until the slowest non-overwritable consumers leave
           // the skipped block and enter that next block.
-          const auto kMaxAvailable = kCapacity - diff;
+          const auto kMaxAvailable = kCapacity > diff ? kCapacity - diff : 0;
           auto available = kMaxAvailable > mUnavailableFromSkip
                                ? kMaxAvailable - mUnavailableFromSkip
                                : 0;
@@ -1142,7 +1171,7 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           mRawAvailable = std::min(mRawAvailable, kMaxAvailable);
         }
       },
-      tail, increment);
+      increment);
   if (mExpansionCount) {
     // Before we have moved through the fresh blocks from an expansion, we get
     // free available space as no consumers could possibly block the producer.
@@ -1584,6 +1613,8 @@ pw::Status ConsumerBase::checkStateInternal() {
       return pw::Status::DataLoss();
     }
     case ProducerFlags::kBlocking:
+      notifyProducer();
+      clearFlags();
       // This state is used to trigger a notification to the producer on a
       // read. Since we can't force the user to read, it isn't worth surfacing
       // to the user.
@@ -1637,7 +1668,6 @@ pw::Result<pw::ConstByteSpan> ConsumerBase::peekInternal(size_t count) {
 pw::Status ConsumerBase::releaseInternal(size_t count) {
   PW_TRY(checkStateInternal());
   PW_TRY(releaseNoNotify(count));
-  maybeNotifyOnRead();
   return checkStateInternal();
 }
 
@@ -1666,9 +1696,7 @@ pw::Status ConsumerBase::releaseNoNotify(size_t count) {
 
 pw::Status ConsumerBase::popInternal(pw::ByteSpan data) {
   PW_TRY(checkStateInternal());
-  PW_TRY(popNoNotify(data));
-  maybeNotifyOnRead();
-  return pw::OkStatus();
+  return popNoNotify(data);
 }
 
 pw::Status ConsumerBase::popNoNotify(pw::ByteSpan data) {
@@ -1695,7 +1723,7 @@ pw::Status ConsumerBase::resync(size_t offset) {
         offset, mAvailable);
   } else if (offset < mAvailable) {
     PW_TRY(advanceReadIndex(mAvailable - offset, /*buf=*/std::nullopt));
-    maybeNotifyOnRead();
+    PW_TRY(checkStateInternal());
     mAvailable -= offset;
   }
   return pw::OkStatus();
@@ -1782,13 +1810,6 @@ pw::Result<size_t> ConsumerBase::advanceReadIndex(
   ::chre::AtomicUint32Ref(mDesc->readIndex).store(readIndex + advanced);
   mDesc->indexCorrection = static_cast<int32_t>(correction);
   return advanced;
-}
-
-void ConsumerBase::maybeNotifyOnRead() {
-  if (getProducerFlags(mCurrentFlags) == ProducerFlags::kBlocking) {
-    notifyProducer();
-    clearFlags();
-  }
 }
 
 pw::Status ConsumerBase::handleOverwrite() {
@@ -1881,7 +1902,11 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
   newData.readInBlock = data.readInBlock;
   auto effectiveReadIndex =
       ::chre::AtomicUint32Ref(mDesc->readIndex).load() + advanceOverReadIndex;
-  if (data.skipIndex == newData.skipIndex &&
+  auto effectiveSkipIndex =
+      data.skipIndex > kBlockCapacity ? kBlockCapacity : data.skipIndex;
+  auto newEffectiveSkipIndex =
+      newData.skipIndex > kBlockCapacity ? kBlockCapacity : newData.skipIndex;
+  if (effectiveSkipIndex == newEffectiveSkipIndex &&
       data.baseIndex == newData.baseIndex) {
     // The following condition catches this specific case: this consumer was
     // up-to-date with the producer at the base of a block, after which the
@@ -1891,7 +1916,8 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
     // indices match, but the next block is new. So we infer that the consumer
     // should skip immediately to the new next block.
     if (data.nextBlockOffset != newData.nextBlockOffset &&
-        blockIndex == data.baseIndex &&
+        blockIndex == data.baseIndex && data.skipIndex == kBlockCapacity &&
+        newData.skipIndex == kBlockCapacity &&
         // Check that an expansion has occurred, guarding against a case where
         // shrinking the queue at the block boundary changed the
         // nextBlockOffset.
@@ -1905,7 +1931,7 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
       data = newData;
     }
   } else if (data.baseIndex != newData.baseIndex) {
-    if (data.skipIndex == kBlockCapacity) {
+    if (data.skipIndex >= kBlockCapacity) {
       // The base index has changed, but our original state didn't capture the
       // skip index. Infer the skip index from the new base index and continue
       // to the new next block.
@@ -1918,7 +1944,7 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
       // the producer should follow the updated base index, so ignore the new
       // data.
     }
-  } else if (data.skipIndex != kBlockCapacity) {
+  } else if (data.skipIndex < kBlockCapacity) {
     // This catches the case that we captured the original skip index in our
     // block, but the producer has wrapped back around to the block, reset the
     // base index (which must have been our skip index), and skipped again.
@@ -2163,24 +2189,26 @@ VariableDataProducer::VariableDataProducer(
     size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
     RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
     pw::Allocator *localAllocator)
-    : ProducerBase(region, queue,
-                   internal::variableDataBlockLayout(blockCapacity),
-                   internal::variableDataBlockCapacity(blockCapacity),
-                   offsetof(internal::VariableDataBlock, data), maxBlockCount,
-                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-                   memAccess, localAllocator) {}
+    : ProducerBase(
+          region, queue, internal::variableDataBlockLayout(blockCapacity),
+          internal::variableDataBlockCapacity(blockCapacity),
+          offsetof(internal::VariableDataBlock, data),
+          sizeof(internal::VariableElementHeader), maxBlockCount, minBlockCount,
+          dataNotifier, std::move(remoteNotifyFn), memAccess, localAllocator) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   if (mCurrentHdrPtr) {
     // We are extending an existing reservation.
     auto totalSize =
-        internal::alignTo(count, alignof(internal::VariableElementHeader));
+        internal::alignTo(count + mReserved,
+                          alignof(internal::VariableElementHeader)) -
+        mReserved;
     ScopedPendingWrite pendingWrite(*this, totalSize);
     PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
     PW_ASSERT(size == totalSize);
     PW_TRY_ASSIGN(auto reservation, reserveNoCheck(count));
-    pendingWrite.update(reservation.size());
+    finalizeReservation(totalSize, reservation.size());
     mCurrentHdrPtr->sizeBytes += reservation.size();
     return reservation;
   }
@@ -2203,8 +2231,8 @@ pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
     // next contiguous chunk.
     PW_TRY_ASSIGN(reservation, reserveNoCheck(count));
   }
-  pendingWrite.update(reservation.size() +
-                      sizeof(internal::VariableElementHeader));
+  finalizeReservation(
+      totalSize, reservation.size() + sizeof(internal::VariableElementHeader));
   mCurrentHdrPtr->sizeBytes = reservation.size();
   return reservation;
 }
@@ -2492,14 +2520,6 @@ pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
     return pw::Status::InvalidArgument();
   }
   buffer = buffer.subspan(0, size);
-  if (size > mAvailable) {
-    PW_LOG_ERROR(
-        "VariableDataConsumer::pop: Available %zu is smaller than "
-        "element size %zu",
-        mAvailable, size);
-    disableAndNotify();
-    return pw::Status::Internal();
-  }
   PW_TRY(Base::popNoNotify(buffer));
   // Move the read index to the start of the next element, notifying the
   // producer if required.
@@ -2507,7 +2527,6 @@ pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
   auto offset = size & (kAlignment - 1);
   auto adjustment = offset ? kAlignment - offset : 0;
   PW_TRY(Base::releaseNoNotify(adjustment));
-  maybeNotifyOnRead();
   mCurrentHdr.reset();
   return pw::OkStatus();
 }
@@ -2525,7 +2544,6 @@ pw::Status VariableDataConsumer::resyncInternal(size_t offset) {
   // Fast-forward through elements until the offset is reached.
   while (mAvailable > offset) {
     PW_TRY(releaseNoNotify());
-    maybeNotifyOnRead();
   }
   return checkStateInternal();
 }
@@ -2679,10 +2697,9 @@ UntypedProducer::UntypedProducer(const AllocatorRegion &region,
                    internal::getBlockLayout(blockCapacity, elementSize,
                                             elementAlignment),
                    blockCapacity * elementSize,
-                   internal::getDataOffset(elementAlignment), maxBlockCount,
-                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-                   memAccess, localAllocator),
-      mElementSize(elementSize),
+                   internal::getDataOffset(elementAlignment), elementSize,
+                   maxBlockCount, minBlockCount, dataNotifier,
+                   std::move(remoteNotifyFn), memAccess, localAllocator),
       mElementAlignment(elementAlignment) {}
 
 pw::Result<UntypedConsumer> UntypedConsumer::createLocal(

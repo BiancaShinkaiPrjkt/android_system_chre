@@ -70,11 +70,9 @@ class UntypedProducer : protected internal::ProducerBase {
   // Moveable.
   UntypedProducer(UntypedProducer &&other)
       : ProducerBase(std::move(other)),
-        mElementSize(other.mElementSize),
         mElementAlignment(other.mElementAlignment) {}
   UntypedProducer &operator=(UntypedProducer &&other) {
     ProducerBase::operator=(std::move(other));
-    mElementSize = other.mElementSize;
     mElementAlignment = other.mElementAlignment;
     return *this;
   }
@@ -99,7 +97,7 @@ class UntypedProducer : protected internal::ProducerBase {
 
   /** @return the size of each element in bytes. */
   size_t getElementSize() const {
-    return mElementSize;
+    return mMinIncrement;
   }
 
   /** @return the alignment of each element. */
@@ -123,7 +121,7 @@ class UntypedProducer : protected internal::ProducerBase {
    * @return If available, a span over the next up-to-count elements.
    */
   pw::Result<pw::ByteSpan> reserve(size_t count) {
-    return ProducerBase::reserve(count * mElementSize);
+    return ProducerBase::reserve(count * mMinIncrement);
   }
 
   /**
@@ -133,7 +131,7 @@ class UntypedProducer : protected internal::ProducerBase {
    * @return pw::OkStatus() on success.
    */
   pw::Status commit(size_t count) {
-    return ProducerBase::commit(count * mElementSize);
+    return ProducerBase::commit(count * mMinIncrement);
   }
 
   /**
@@ -148,12 +146,12 @@ class UntypedProducer : protected internal::ProducerBase {
    */
   pw::Result<size_t> push(pw::ConstByteSpan elements,
                           bool allOrNothing = true) {
-    if (elements.size() % mElementSize != 0) {
+    if (elements.size() % mMinIncrement != 0) {
       return pw::Status::InvalidArgument();
     }
     PW_TRY_ASSIGN(size_t numBytes,
                   ProducerBase::push(pw::as_bytes(elements), allOrNothing));
-    return numBytes / mElementSize;
+    return numBytes / mMinIncrement;
   }
 
   /**
@@ -163,12 +161,12 @@ class UntypedProducer : protected internal::ProducerBase {
    * @return the size of the queue.
    */
   size_t size(bool includeReserved = false) {
-    return ProducerBase::size(includeReserved) / mElementSize;
+    return ProducerBase::size(includeReserved) / mMinIncrement;
   }
 
   /** @return the current queue capacity. */
   size_t capacity() const {
-    return ProducerBase::capacity() / mElementSize;
+    return ProducerBase::capacity() / mMinIncrement;
   }
 
  protected:
@@ -179,7 +177,6 @@ class UntypedProducer : protected internal::ProducerBase {
                   RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
                   pw::Allocator *localAllocator);
 
-  size_t mElementSize;
   size_t mElementAlignment;
 };
 

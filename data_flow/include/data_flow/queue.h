@@ -517,9 +517,9 @@ class Producer : protected internal::ProducerBase {
            MemoryAccess *memAccess, pw::Allocator *localAllocator)
       : Base(region, queue, internal::blockLayout<ElementType>(blockCapacity),
              blockCapacity * sizeof(ElementType),
-             offsetof(internal::Block<ElementType>, data), maxBlockCount,
-             minBlockCount, dataNotifier, std::move(remoteNotifyFn), memAccess,
-             localAllocator) {}
+             offsetof(internal::Block<ElementType>, data), sizeof(ElementType),
+             maxBlockCount, minBlockCount, dataNotifier,
+             std::move(remoteNotifyFn), memAccess, localAllocator) {}
 };
 
 template <typename ElementType>
@@ -969,7 +969,6 @@ class VariableDataConsumer : protected internal::ConsumerBase {
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
     PW_TRY(checkStateInternal());
     PW_TRY(releaseNoNotify());
-    maybeNotifyOnRead();
     return checkStateInternal();
   }
 

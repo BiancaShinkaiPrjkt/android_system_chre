@@ -35,8 +35,11 @@ constexpr int32_t kDefaultRegionId = 0;
 //! The region size.
 constexpr size_t kRegionSize = 1024 * 1024;
 
+//! The minimum alignment required by region allocators (matches minimum block size).
+constexpr size_t kMinRegionAlignment = 256;
+
 //! The region buffer.
-std::byte gRegionBuffer[kRegionSize];
+alignas(kMinRegionAlignment) std::byte gRegionBuffer[kRegionSize];
 
 //! The region for testing. If set, the region is from a test.
 std::optional<android::contexthub::data_flow::Region> gRegion = std::nullopt;
@@ -54,7 +57,7 @@ PlatformSharedDataRegionManager::allocateDataFlowRegionAsync(
   uintptr_t cookie = mCookie++;
   int32_t regionId = mUseNewRegionEachTime ? mNextRegionId++ : kDefaultRegionId;
   if (mUseNewRegionEachTime) {
-    void *buf = std::malloc(kRegionSize);
+    void *buf = std::aligned_alloc(kMinRegionAlignment, kRegionSize);
     if (buf == nullptr) {
       return pw::Status::ResourceExhausted();
     }

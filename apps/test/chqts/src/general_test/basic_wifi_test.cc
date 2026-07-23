@@ -133,9 +133,10 @@ void testRequestScanAsync() {
  * @param centerFrequency center frequency of a WiFi scan result.
  * @param band band 2.4/5 GHz.
  * @param apiVersion CHRE API version.
+ * @param fieldName name of the frequency field being validated.
  */
 void validateFreqAndChannel(uint32_t centerFrequency, uint8_t band,
-                            uint32_t apiVersion) {
+                            uint32_t apiVersion, const char *fieldName) {
   uint32_t startFrequency = 0;
   uint8_t maxChannelNumber = 0;
   if (band == CHRE_WIFI_BAND_2_4_GHZ) {
@@ -151,12 +152,16 @@ void validateFreqAndChannel(uint32_t centerFrequency, uint8_t band,
   } else {
     LOGE("Invalid band for wifi scan result. Band: %" PRIu8, band);
   }
-
-  if ((centerFrequency - startFrequency) % 5 != 0) {
-    LOGE("centerFrequency - %" PRIu32
-         " must be a multiple of 5,"
-         "got centerFrequency: %" PRIu32,
-         startFrequency, centerFrequency);
+  if (centerFrequency == 0) {
+    LOGW("%s is 0 for band %" PRIu8, fieldName, band);
+    return;
+  }
+  if (centerFrequency < startFrequency ||
+      (centerFrequency - startFrequency) % 5 != 0) {
+    LOGE("%s (%" PRIu32 ") must be >= %" PRIu32
+         " and (%s - %" PRIu32 ") must be a multiple of 5",
+         fieldName, centerFrequency, startFrequency, fieldName,
+         startFrequency);
     if (apiVersion >= CHRE_API_VERSION_1_12) {
       EXPECT_FAIL_RETURN("Invalid center frequency for wifi scan result.");
     }
@@ -164,10 +169,10 @@ void validateFreqAndChannel(uint32_t centerFrequency, uint8_t band,
 
   uint32_t channelNumber = (centerFrequency - startFrequency) / 5;
   if (channelNumber < 1 || channelNumber > maxChannelNumber) {
-    LOGE("channelNumber must be between 1 and %" PRIu8
-         ","
+    LOGE("channelNumber for %s must be between 1 and %" PRIu8
+         ", "
          "got channelNumber: %" PRIu32,
-         maxChannelNumber, channelNumber);
+         fieldName, maxChannelNumber, channelNumber);
     if (apiVersion >= CHRE_API_VERSION_1_12) {
       EXPECT_FAIL_RETURN("Invalid primary channel for wifi scan result.");
     }
@@ -187,11 +192,13 @@ void validateCenterFreq(const chreWifiScanResult &result, uint32_t apiVersion) {
           "channelWidth is 20MHZ");
     }
   } else {
-    validateFreqAndChannel(result.centerFreqPrimary, result.band, apiVersion);
+    validateFreqAndChannel(result.centerFreqPrimary, result.band, apiVersion,
+                           "centerFreqPrimary");
   }
 
   if (result.channelWidth == CHRE_WIFI_CHANNEL_WIDTH_80_PLUS_80_MHZ) {
-    validateFreqAndChannel(result.centerFreqSecondary, result.band, apiVersion);
+    validateFreqAndChannel(result.centerFreqSecondary, result.band, apiVersion,
+                           "centerFreqSecondary");
   } else {
     EXPECT_EQ_OR_RETURN(
         result.centerFreqSecondary, 0,
@@ -659,6 +666,13 @@ void BasicWifiTest::validateWifiScanEvent(const chreWifiScanEvent *eventData) {
 void BasicWifiTest::validateWifiScanResult(uint8_t count,
                                            const chreWifiScanResult *results) {
   for (uint8_t i = 0; i < count; ++i) {
+    LOGI("Scan result [%" PRIu8 "]: band %" PRIu8 ", channelWidth %" PRIu8
+         ", primaryChannel %" PRIu32 ", centerFreqPrimary %" PRIu32
+         ", centerFreqSecondary %" PRIu32 ", rssi %" PRId8,
+         i, results[i].band, results[i].channelWidth, results[i].primaryChannel,
+         results[i].centerFreqPrimary, results[i].centerFreqSecondary,
+         results[i].rssi);
+
     if (results[i].ssidLen > CHRE_WIFI_SSID_MAX_LEN) {
       EXPECT_FAIL_RETURN_UINT8("Got unexpected ssidLen %d", results[i].ssidLen);
     }
@@ -673,7 +687,7 @@ void BasicWifiTest::validateWifiScanResult(uint8_t count,
     validateRssi(results[i].rssi);
 
     validateFreqAndChannel(results[i].primaryChannel, results[i].band,
-                           mApiVersion);
+                           mApiVersion, "primaryChannel");
     validateCenterFreq(results[i], mApiVersion);
     if (mWifiCapabilities & CHRE_WIFI_CAPABILITIES_VENUE_INFO) {
       validateVenueInfo(results[i]);

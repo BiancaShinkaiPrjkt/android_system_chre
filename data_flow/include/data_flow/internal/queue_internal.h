@@ -281,6 +281,7 @@ class ProducerBase {
         mMinBlockCountTarget = other.mMinBlockCountTarget;
         mMaxBlockCountTarget = other.mMaxBlockCountTarget;
         mBlockCount = other.mBlockCount;
+        mMinIncrement = other.mMinIncrement;
         mReserved = other.mReserved;
         mAvailable = other.mAvailable;
         mRawAvailable = other.mRawAvailable;
@@ -292,7 +293,6 @@ class ProducerBase {
         mMemAccessCnt = other.mMemAccessCnt;
         mExpansionCountCountdown = other.mExpansionCountCountdown;
         mSetNoSkipBlock = other.mSetNoSkipBlock;
-        mShouldNotSkipFromNextBlock = other.mShouldNotSkipFromNextBlock;
         mShouldNotSkipFromCurrBlock = other.mShouldNotSkipFromCurrBlock;
         mRecheckAvailable = other.mRecheckAvailable;
         mDefaultConsumerDescPool.reset();
@@ -555,9 +555,10 @@ class ProducerBase {
    */
   ProducerBase(const AllocatorRegion &region, Queue &queue,
                pw::allocator::Layout blockLayout, uint32_t blockCapacity,
-               uint32_t dataOffset, size_t maxBlockCount, size_t minBlockCount,
-               DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-               MemoryAccess *memAccess, pw::Allocator *localAllocator);
+               uint32_t dataOffset, size_t minIncrement, size_t maxBlockCount,
+               size_t minBlockCount, DataNotifier &dataNotifier,
+               RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+               pw::Allocator *localAllocator);
 
   /**
    * Converts from an offset to a block header.
@@ -603,6 +604,17 @@ class ProducerBase {
    * @return On success, the next contiguous region of up to count bytes
    */
   pw::Result<pw::ByteSpan> reserveNoCheck(size_t count);
+
+  /**
+   * Updates state following a successful reservation.
+   *
+   * This is called after one or more successful reserveNoCheck() calls to
+   * finalize the total reservation size.
+   *
+   * @param desired The desired reservation size.
+   * @param actual The actual size, <= desired.
+   */
+  void finalizeReservation(size_t desired, size_t actual);
 
   /**
    * Allocates new blocks and inserts them into the block ring.
@@ -686,17 +698,21 @@ class ProducerBase {
    * allocate and insert fresh blocks.
    *
    * NOTE: This function is expected to be called within enterNextBlock().
+   *
+   * @param currBlock The current block node being transitioned from.
    */
-  pw::Status updateBlockListAtBoundary();
+  pw::Status updateBlockListAtBoundary(ShadowBlockNode *currBlock);
 
   /**
    * Unlinks and deallocates the given number of blocks from the block ring.
    *
    * Starts with the block after the current block.
    *
+   * @param currBlock The current block node being transitioned from.
    * @param count The number of blocks to unlink and deallocate.
    */
-  pw::Status unlinkAndDeallocateBlocks(size_t count);
+  pw::Status unlinkAndDeallocateBlocks(ShadowBlockNode *currBlock,
+                                       size_t count);
 
   /**
    * Updates the write index.
@@ -898,6 +914,7 @@ class ProducerBase {
   size_t mMinBlockCountTarget;
   size_t mMaxBlockCountTarget;
   size_t mBlockCount;
+  size_t mMinIncrement;
   // Represents the amount of space beyond the current write index reserved for
   // a future write. This can be either user visible (i.e. due to
   // reserve()) or a transient account during a push() after the operation is
@@ -915,15 +932,9 @@ class ProducerBase {
   // Set to true when mNoSkipBlock is set and cleared when moving to the next
   // block.
   bool mSetNoSkipBlock = false;
-  // Set when clearing the skip index on the current block to indicate that the
-  // next block should not be skipped from. This avoids the case that at the
-  // start of the next block we skip due to an old consumer in the current block
-  // that was not initially aware of the original skip. That consumer could
-  // follow the old skip, then be stuck because the *next* next block was
-  // overwritten by the subsequent skip.
-  bool mShouldNotSkipFromNextBlock = false;
-  // Set when clearing mShouldNotSkipFromNextBlock, then unset on the next block
-  // transition.
+  // Set when clearing mNoSkipBlock to defer block list modifications by one
+  // block to allow consumers to move past the current next block pointer
+  // safely.
   bool mShouldNotSkipFromCurrBlock = false;
   // Set to indicate that the next checkAvailable() call should always update
   // mAvailable (thus also re-checking consumers for overwrite) even if
@@ -1196,9 +1207,6 @@ class ConsumerBase {
       uint32_t &correction, uint32_t absIndex, size_t count,
       std::optional<pw::ByteSpan> buf = std::nullopt,
       bool stopOnNextBlock = false);
-
-  /** Depending on whether the producer is blocked, notify it on read. */
-  void maybeNotifyOnRead();
 
   /**
    * Attempts to restore this instance to a valid state after being overwritten.

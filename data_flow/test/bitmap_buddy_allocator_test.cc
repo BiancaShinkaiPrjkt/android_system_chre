@@ -29,9 +29,10 @@ namespace android::contexthub::data_flow {
 namespace {
 
 constexpr size_t kMinBlockSize = 256;
-// Levels 0 to 9 (Leaves = 512 blocks, total capacity = 131072 bytes)
-constexpr size_t kNumLevels = 10;
-constexpr size_t kCapacity = kMinBlockSize << (kNumLevels - 1);
+// Orders 0 to 9 (Leaves = 512 blocks, total capacity = 131072 bytes)
+constexpr size_t kMaxOrder = 9;
+constexpr size_t kNumLevels = kMaxOrder + 1;
+constexpr size_t kCapacity = kMinBlockSize << kMaxOrder;
 constexpr size_t kNumMinBlocks = kCapacity / kMinBlockSize;
 
 class BitmapBuddyAllocatorTest : public ::testing::Test {
@@ -40,7 +41,7 @@ class BitmapBuddyAllocatorTest : public ::testing::Test {
 };
 
 TEST_F(BitmapBuddyAllocatorTest, SingleAllocationAndDeallocation) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *ptr = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
@@ -52,7 +53,7 @@ TEST_F(BitmapBuddyAllocatorTest, SingleAllocationAndDeallocation) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, MultipleAllocations) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *ptr1 = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
@@ -67,7 +68,7 @@ TEST_F(BitmapBuddyAllocatorTest, MultipleAllocations) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, FullCapacityAllocation) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *ptr = allocator.Allocate(Layout(kCapacity, kMinBlockSize));
@@ -81,7 +82,7 @@ TEST_F(BitmapBuddyAllocatorTest, FullCapacityAllocation) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, SplittingAndCoalescing) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   // Allocate all 512 min blocks
@@ -106,7 +107,7 @@ TEST_F(BitmapBuddyAllocatorTest, SplittingAndCoalescing) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, RejectAlignmentAboveMaximum) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   const size_t kMaxAlignment = allocator.getMaxAlignment();
@@ -121,7 +122,7 @@ TEST_F(BitmapBuddyAllocatorTest, RejectAlignmentAboveMaximum) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, HigherLevelsBitmaskScanning) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   // Allocate half capacity (level 1, size 2048)
@@ -150,7 +151,7 @@ TEST_F(BitmapBuddyAllocatorTest, HigherLevelsBitmaskScanning) {
 
 TEST_F(BitmapBuddyAllocatorTest,
        PotentialFreeNodeValidationWithAllocatedAncestor) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   // Allocate half capacity (level 1, 2048 bytes), which occupies the first half
@@ -186,7 +187,7 @@ TEST_F(BitmapBuddyAllocatorTest,
 /// pw::allocator::BuddyAllocator.
 
 TEST_F(BitmapBuddyAllocatorTest, AllocateSmall) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *ptr = allocator.Allocate(Layout(16, 1));
@@ -195,7 +196,7 @@ TEST_F(BitmapBuddyAllocatorTest, AllocateSmall) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, AllocateExcessiveSize) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *ptr = allocator.Allocate(Layout(kCapacity * 2, 1));
@@ -203,7 +204,7 @@ TEST_F(BitmapBuddyAllocatorTest, AllocateExcessiveSize) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, AllocateExcessiveAlignment) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *ptr = allocator.Allocate(Layout(kMinBlockSize, kCapacity * 2));
@@ -211,7 +212,7 @@ TEST_F(BitmapBuddyAllocatorTest, AllocateExcessiveAlignment) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, CoalesceRightThenLeftDeallocation) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   void *p1 = allocator.Allocate(Layout(512, kMinBlockSize));
@@ -230,12 +231,116 @@ TEST_F(BitmapBuddyAllocatorTest, CoalesceRightThenLeftDeallocation) {
 }
 
 TEST_F(BitmapBuddyAllocatorTest, InvalidDeallocation) {
-  BitmapBuddyAllocator<kNumLevels> allocator(
+  BitmapBuddyAllocator<kMaxOrder> allocator(
       pw::as_writable_bytes(pw::span(mBuffer)), kMinBlockSize);
 
   allocator.Deallocate(nullptr);
   allocator.Deallocate(reinterpret_cast<void *>(0x12345678));
   allocator.Deallocate(mBuffer + 1);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, PartialCapacityPowerOfTwoAllocation) {
+  // Initialize with half of the maximum capacity (65536 bytes when kCapacity is 131072)
+  BitmapBuddyAllocator<kMaxOrder> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer, kCapacity / 2)), kMinBlockSize);
+
+  void *ptr = allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  EXPECT_NE(ptr, nullptr);
+  EXPECT_GE(ptr, mBuffer);
+  EXPECT_LT(ptr, mBuffer + (kCapacity / 2));
+
+  // Any further allocation should fail since we exhausted the partial capacity
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
+
+  allocator.Deallocate(ptr);
+
+  // Verify we can re-allocate after freeing
+  void *ptr2 = allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  EXPECT_NE(ptr2, nullptr);
+  allocator.Deallocate(ptr2);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, PartialCapacityNonPowerOfTwoAllocation) {
+  // Initialize with 3/4 of the maximum capacity (98304 bytes when kCapacity is 131072)
+  const size_t kPartialSize = (kCapacity / 2) + (kCapacity / 4);
+  BitmapBuddyAllocator<kMaxOrder> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer, kPartialSize)), kMinBlockSize);
+
+  // We should be able to allocate one block of kCapacity / 2 and one block of kCapacity / 4
+  void *ptr1 = allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  void *ptr2 = allocator.Allocate(Layout(kCapacity / 4, kMinBlockSize));
+  EXPECT_NE(ptr1, nullptr);
+  EXPECT_NE(ptr2, nullptr);
+
+  // Any further allocation should fail since we exhausted the 3/4 partial capacity
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
+
+  allocator.Deallocate(ptr1);
+  allocator.Deallocate(ptr2);
+
+  // Verify we can re-allocate both blocks after freeing
+  void *ptr3 = allocator.Allocate(Layout(kCapacity / 2, kMinBlockSize));
+  void *ptr4 = allocator.Allocate(Layout(kCapacity / 4, kMinBlockSize));
+  EXPECT_NE(ptr3, nullptr);
+  EXPECT_NE(ptr4, nullptr);
+  allocator.Deallocate(ptr3);
+  allocator.Deallocate(ptr4);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, UnalignedRegionStart) {
+  // Pass a region starting at an unaligned offset within a buffer.
+  alignas(kMinBlockSize) uint8_t buffer[kCapacity + kMinBlockSize];
+  const size_t kUnalignedOffset = 7;
+  pw::ByteSpan unalignedRegion =
+      pw::as_writable_bytes(pw::span(buffer + kUnalignedOffset, kCapacity));
+
+  BitmapBuddyAllocator<kMaxOrder> allocator(unalignedRegion, kMinBlockSize);
+
+  const size_t kMaxAlignment = allocator.getMaxAlignment();
+  void *ptr = allocator.Allocate(Layout(kMinBlockSize, kMaxAlignment));
+  EXPECT_NE(ptr, nullptr);
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(ptr) % kMaxAlignment, 0U);
+  EXPECT_GE(ptr, buffer + kUnalignedOffset);
+  allocator.Deallocate(ptr);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, SmallerNonPowerOfTwoRegion) {
+  // Region smaller than bitmap capacity (kCapacity) and not a power of 2, with
+  // trailing non-multiple bytes.
+  const size_t kNumBlocks = 3;
+  const size_t kExtraBytes = 57;
+  const size_t kRegionSize = kNumBlocks * kMinBlockSize + kExtraBytes;
+
+  BitmapBuddyAllocator<kMaxOrder> allocator(
+      pw::as_writable_bytes(pw::span(mBuffer, kRegionSize)), kMinBlockSize);
+
+  // We should be able to allocate 3 minimum blocks (usable size is capped to 3 * kMinBlockSize).
+  void *ptr1 = allocator.Allocate(Layout(2 * kMinBlockSize, kMinBlockSize));
+  void *ptr2 = allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize));
+  EXPECT_NE(ptr1, nullptr);
+  EXPECT_NE(ptr2, nullptr);
+
+  // Any further allocation should fail since 3 * kMinBlockSize capacity is exhausted.
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
+
+  allocator.Deallocate(ptr1);
+  allocator.Deallocate(ptr2);
+}
+
+TEST_F(BitmapBuddyAllocatorTest, LargerNonPowerOfTwoRegion) {
+  // Region larger than bitmap capacity (kCapacity) and not a power of 2.
+  alignas(kMinBlockSize) uint8_t largeBuffer[kCapacity + 3 * kMinBlockSize + 42];
+  BitmapBuddyAllocator<kMaxOrder> allocator(
+      pw::as_writable_bytes(pw::span(largeBuffer)), kMinBlockSize);
+
+  // Allocating full capacity should succeed.
+  void *fullPtr = allocator.Allocate(Layout(kCapacity, kMinBlockSize));
+  EXPECT_NE(fullPtr, nullptr);
+
+  // Any additional allocation beyond kCapacity must fail.
+  EXPECT_EQ(allocator.Allocate(Layout(kMinBlockSize, kMinBlockSize)), nullptr);
+
+  allocator.Deallocate(fullPtr);
 }
 
 }  // namespace

@@ -1830,6 +1830,7 @@ filegroup {
         "platform/linux/platform_log.cc",
         "platform/linux/platform_debug_dump_manager.cc",
         "data_flow/queue.cc",
+        "data_flow/bitmap_buddy_allocator.cc",
         "data_flow/data_flow_allocator.cc",
         "data_flow/non_intrusive_pool.cc",
     ],
