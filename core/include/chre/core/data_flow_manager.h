@@ -28,6 +28,7 @@
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/pigweed/default_pw_allocator.h"
+#include "chre/util/system/debug_dump.h"
 #include "chre/util/system/message_common.h"
 #include "chre_api/chre/data_flow.h"
 #include "chre_api/chre/msg.h"
@@ -563,6 +564,13 @@ class DataFlowManager : public NonCopyable {
    */
   void onNanoappUnload(uint16_t instanceId, uint64_t appId);
 
+  /**
+   * Logs the state of the data flows to the debug dump buffer.
+   *
+   * @param debugDump The debug dump wrapper to log to.
+   */
+  void logStateToBuffer(DebugDumpWrapper &debugDump) const;
+
  private:
   //! The configuration for the block size and count for a data flow.
   struct BlockConfig {
@@ -770,6 +778,50 @@ class DataFlowManager : public NonCopyable {
 
   //! Asserts that this function is called on a CHRE event loop thread.
   void validateContext() const;
+
+  /**
+   * Helper function for logStateToBuffer to log the properties of a data flow.
+   */
+  void logDataFlowProperties(DebugDumpWrapper &debugDump,
+                             const NanoappDataFlow &dataFlow) const;
+
+  /**
+   * Helper function for logStateToBuffer to log the queue metadata.
+   */
+  void logQueueMetadata(
+      DebugDumpWrapper &debugDump,
+      const android::contexthub::data_flow::internal::Queue *queue,
+      uint32_t queueOffset) const;
+
+  /**
+   * Helper function for logStateToBuffer to log the producer descriptor.
+   */
+  void logProducerDesc(
+      DebugDumpWrapper &debugDump,
+      const android::contexthub::data_flow::internal::ProducerDesc *desc) const;
+
+  /**
+   * Helper function for logStateToBuffer to log the block list.
+   */
+  template <typename ProducerType>
+  void logBlockList(DebugDumpWrapper &debugDump,
+                    const android::contexthub::data_flow::Region &region,
+                    const ProducerType &prod) const;
+
+  /**
+   * Helper function for logStateToBuffer to log the sinks.
+   */
+  template <typename ConsumerListType>
+  void logSinks(DebugDumpWrapper &debugDump,
+                const ConsumerListType &consumers) const;
+
+  /**
+   * Helper function for logStateToBuffer to log the state of a producer.
+   */
+  template <typename ProducerType>
+  void logProducerState(DebugDumpWrapper &debugDump,
+                        const NanoappDataFlow &dataFlow,
+                        const ProducerType &prod) const;
 
   //! Creates the producer for the given data flow.
   //! @param dataFlow The active data flow for which to create a producer.

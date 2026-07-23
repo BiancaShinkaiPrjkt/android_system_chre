@@ -19,6 +19,7 @@
 #include <cinttypes>
 #include <cstring>
 
+#include "chre/core/data_flow_manager.h"
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/multi_threading_api_mutex.h"
 #include "chre/core/settings.h"
@@ -103,6 +104,9 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
 #ifdef CHRE_BLE_SUPPORT_ENABLED
   eventLoopManager->getBleRequestManager().logStateToBuffer(mDebugDump);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  eventLoopManager->getDataFlowManager().logStateToBuffer(mDebugDump);
+#endif
   eventLoopManager->getSettingManager().logStateToBuffer(mDebugDump);
   logStateToBuffer(mDebugDump);
 

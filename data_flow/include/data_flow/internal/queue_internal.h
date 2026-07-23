@@ -283,6 +283,18 @@ uint32_t getProducerDescEpoch(const ProducerDesc &desc);
 /** Base class for Producers of any ElementType. */
 class ProducerBase {
  public:
+  using ConsumerList = pw::containers::future::IntrusiveList<ConsumerNode>;
+
+  const Queue *getQueue() const {
+    return mQueue;
+  }
+  const ProducerDesc *getProducerDesc() const {
+    return mDesc;
+  }
+  const ConsumerList &getConsumerList() const {
+    return mConsumerList;
+  }
+
   // Move-only.
   ProducerBase(const ProducerBase &) = delete;
   ProducerBase &operator=(const ProducerBase &) = delete;
@@ -352,6 +364,15 @@ class ProducerBase {
 
   /** @return the offset of the queue from the base of its allocator region. */
   uint32_t getQueueOffset() const;
+
+  /**
+   * Iterates over the shadow block list and applies the callback to each block.
+   *
+   * @param callback Function-like object with signature:
+   *                 void(const ShadowBlockNode &block, uint32_t offset)
+   */
+  template <typename Function>
+  void forEachBlock(Function callback) const;
 
   /**
    * Disables this instance and signals to consumers to clean up.
@@ -484,9 +505,6 @@ class ProducerBase {
  protected:
   friend class ::android::contexthub::data_flow::ConsumerManager;
   friend class ::android::contexthub::data_flow::DataNotifier;
-
-  /** Type for intrusive list tracking consumers. */
-  using ConsumerList = pw::containers::future::IntrusiveList<ConsumerNode>;
 
   /** ProducerBase states. */
   enum class State : uint8_t {
@@ -1410,7 +1428,20 @@ inline uint32_t toOffset(uintptr_t base, void *ptr) {
   if (addr < base || addr - base > UINT32_MAX) {
     return kOffsetInvalid;
   }
-  return addr - base;
+  return static_cast<uint32_t>(addr - base);
+}
+
+template <typename Function>
+inline void ProducerBase::forEachBlock(Function callback) const {
+  if (mTailBlock == nullptr) return;
+  const ShadowBlockNode *curr = mTailBlock;
+  size_t count = 0;
+  do {
+    uint32_t offset = toOffset(mRegion.base, curr->blockHeader);
+    callback(*curr, offset);
+    curr = curr->next;
+    count++;
+  } while (curr != nullptr && curr != mTailBlock && count < mBlockCount);
 }
 
 // Returns a pointer to the object at given offset from shmemBase or nullptr.
