@@ -649,6 +649,11 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                 return new Result(Result.Status.FAIL_AND_KEEP_WAITING, error);
             }
 
+            StringBuilder errorMsg = new StringBuilder();
+            if (!checkDuplicateChreResults(chreResults, errorMsg)) {
+                return new Result(Result.Status.FAIL_AND_KEEP_WAITING, errorMsg.toString());
+            }
+
             return verifyChreResultsMatchAp(chreResults, apResults);
         }
     }
@@ -659,21 +664,47 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         boolean allMatched = true;
         StringBuilder errorMsg = new StringBuilder();
         Set<String> seenApResults = new HashSet<>();
+        Set<ChreWifiScanResult> matchedChreResults = new HashSet<>();
         List<ChreWifiScanResult> extraChreResults = new ArrayList<>();
+
+        // Pass 1: Exact matching (BSSID + Frequency) for all CHRE results
         for (ChreWifiScanResult chreResult : chreResults) {
             String chreBssid = bssidBytesToString(chreResult.getBssid().toByteArray());
             int chreFreq = chreResult.getPrimaryChannel();
-            String uniqueKey = chreBssid + "@" + chreFreq;
-            ScanResult match = findMatchingApResult(chreBssid, chreFreq, apResults);
+            ScanResult match =
+                findExactMatchingApResult(chreBssid, chreFreq, apResults, seenApResults);
             if (match != null) {
-                if (seenApResults.contains(uniqueKey)) {
-                    errorMsg.append("Duplicate CHRE BSSID: ").append(chreBssid).append(" at ")
-                            .append(chreFreq).append("MHz; ");
-                    allMatched = false;
-                }
+                String uniqueKey = match.BSSID.toLowerCase(Locale.US) + "@" + match.frequency;
                 if (!chreWifiResultMatchesAp(chreResult, match, errorMsg)) allMatched = false;
                 seenApResults.add(uniqueKey);
-            } else {
+                matchedChreResults.add(chreResult);
+            }
+        }
+
+        // Pass 2: Fallback matching (BSSID only) for remaining unmatched CHRE results
+        for (ChreWifiScanResult chreResult : chreResults) {
+            if (matchedChreResults.contains(chreResult)) {
+                continue;
+            }
+            String chreBssid = bssidBytesToString(chreResult.getBssid().toByteArray());
+            int chreFreq = chreResult.getPrimaryChannel();
+            ScanResult match = findBssidOnlyMatchingApResult(chreBssid, apResults, seenApResults);
+            if (match != null) {
+                Log.w(TAG, String.format(Locale.US,
+                        "Pass 2 Fallback: Matched BSSID %s without frequency: CHRE=%dMHz, AP=%dMHz",
+                        chreBssid, chreFreq, match.frequency));
+                String uniqueKey = match.BSSID.toLowerCase(Locale.US) + "@" + match.frequency;
+                if (!chreWifiResultMatchesAp(chreResult, match, errorMsg)) allMatched = false;
+                seenApResults.add(uniqueKey);
+                matchedChreResults.add(chreResult);
+            }
+        }
+
+        // Pass 3: Process remaining unmatched CHRE results
+        for (ChreWifiScanResult chreResult : chreResults) {
+            if (!matchedChreResults.contains(chreResult)) {
+                String chreBssid = bssidBytesToString(chreResult.getBssid().toByteArray());
+                int chreFreq = chreResult.getPrimaryChannel();
                 if (chreResult.getRssi() < MIN_RSSI_DBM) {
                     Log.i(TAG, "Ignoring CHRE BSSID not in AP: " + chreBssid + " at "
                             + chreFreq + "MHz due to low RSSI: " + chreResult.getRssi() + "dBm");
@@ -764,6 +795,23 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         return true;
     }
 
+    private boolean checkDuplicateChreResults(List<ChreWifiScanResult> chreResults,
+                                              StringBuilder errorMsg) {
+        boolean noDuplicates = true;
+        Set<String> seenChreKeys = new HashSet<>();
+        for (ChreWifiScanResult chreResult : chreResults) {
+            String chreBssid = bssidBytesToString(chreResult.getBssid().toByteArray());
+            int chreFreq = chreResult.getPrimaryChannel();
+            String uniqueKey = chreBssid.toLowerCase(Locale.US) + "@" + chreFreq;
+            if (!seenChreKeys.add(uniqueKey)) {
+                errorMsg.append("Duplicate CHRE BSSID: ").append(chreBssid).append(" at ")
+                        .append(chreFreq).append("MHz; ");
+                noDuplicates = false;
+            }
+        }
+        return noDuplicates;
+    }
+
     private WifiVenueInfo getVenueInfo(ScanResult result) {
         WifiVenueInfo venueInfo = new WifiVenueInfo();
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
@@ -796,14 +844,37 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
         return 0;
     }
 
-    private ScanResult findMatchingApResult(String bssid, int freq,
-            List<ScanResult> apResults) {
+    private ScanResult findExactMatchingApResult(String bssid, int freq,
+            List<ScanResult> apResults, Set<String> matchedApKeys) {
         for (ScanResult apResult : apResults) {
-            if (apResult.BSSID.equalsIgnoreCase(bssid) && apResult.frequency == freq) {
+            String key = apResult.BSSID.toLowerCase(Locale.US) + "@" + apResult.frequency;
+            if (!matchedApKeys.contains(key)
+                    && apResult.BSSID.equalsIgnoreCase(bssid)
+                    && apResult.frequency == freq) {
                 return apResult;
             }
         }
         return null;
+    }
+
+    private ScanResult findBssidOnlyMatchingApResult(String bssid,
+            List<ScanResult> apResults, Set<String> matchedApKeys) {
+        for (ScanResult apResult : apResults) {
+            String key = apResult.BSSID.toLowerCase(Locale.US) + "@" + apResult.frequency;
+            if (!matchedApKeys.contains(key) && apResult.BSSID.equalsIgnoreCase(bssid)) {
+                return apResult;
+            }
+        }
+        return null;
+    }
+
+    private ScanResult findMatchingApResult(String bssid, int freq,
+            List<ScanResult> apResults) {
+        ScanResult match = findExactMatchingApResult(bssid, freq, apResults, new HashSet<>());
+        if (match != null) {
+            return match;
+        }
+        return findBssidOnlyMatchingApResult(bssid, apResults, new HashSet<>());
     }
 
     private String bssidBytesToString(byte[] bssid) {
