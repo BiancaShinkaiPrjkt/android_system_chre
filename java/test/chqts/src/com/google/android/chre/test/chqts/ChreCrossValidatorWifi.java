@@ -724,6 +724,11 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                             + chreFreq + "MHz due to low RSSI: " + chreResult.getRssi() + "dBm");
                     continue;
                 }
+                if (chreResult.getSsid().isEmpty()) {
+                    Log.i(TAG, "Ignoring CHRE BSSID not in AP: " + chreBssid + " at "
+                            + chreFreq + "MHz due to empty SSID (hidden network)");
+                    continue;
+                }
                 String chreLog = String.format(Locale.US,
                         "BSSID: %s, SSID: \"%s\", RSSI: %ddBm, Band: %d, Ch: %dMHz, Age: %dms",
                         chreBssid, chreResult.getSsid(), chreResult.getRssi(),
@@ -749,6 +754,11 @@ public class ChreCrossValidatorWifi extends ContextHubChreApiTestExecutor {
                     Log.i(TAG, "Ignoring AP BSSID not in CHRE: " + bssid + " at "
                             + apResult.frequency + "MHz due to low RSSI: " + apResult.level
                             + "dBm");
+                    continue;
+                }
+                if (apResult.SSID == null || apResult.SSID.isEmpty()) {
+                    Log.i(TAG, "Ignoring AP BSSID not in CHRE: " + bssid + " at "
+                            + apResult.frequency + "MHz due to empty SSID (hidden network)");
                     continue;
                 }
                 String apLog = String.format(Locale.US,
