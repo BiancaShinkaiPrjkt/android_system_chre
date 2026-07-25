@@ -500,7 +500,8 @@ struct chreDataFlowInvalidated {
 /**
  * nanoappHandleEvent argument: struct chreDataFlowNewDataAlert.
  *
- * Event sent when data is available in the data flow for consumption.
+ * Event sent when data is available in the data flow for consumption (sent to
+ * sinks), or when space becomes available to write (sent to sources).
  */
 #define CHRE_EVENT_DATA_FLOW_ALERT CHRE_DATA_FLOW_EVENT_ID(5)
 
