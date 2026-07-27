@@ -33,12 +33,17 @@ cc_library {
     srcs: [
         "ContextHubCallback.cpp",
         "ContextHubEndpointCallback.cpp",
-        "MotionContextChreClient.cpp",
-        "MotionContextMsg.cpp",
+        "MotionContextService.cpp",
+        "ClientHandler.cpp",
+        "MotionContextChreClientImpl.cpp",
+        "MessageUtils.cpp",
     ],
     static_libs: [
         "chre_client",
         "motioncontext_proto",
+    ],
+    export_static_lib_headers: [
+        "chre_client",
     ],
     shared_libs: [
         "libbase",
@@ -49,6 +54,9 @@ cc_library {
         "libutils",
         "liblog",
     ],
+    export_shared_lib_headers: [
+        "android.hardware.contexthub-V5-ndk",
+    ],
     cflags: [
         "-Wthread-safety",
     ],
@@ -58,7 +66,7 @@ cc_test {
     name: "motioncontext_chre_client_test",
     vendor: true,
     srcs: [
-        "MotionContextChreClientTest.cpp",
+        "MotionContextChreClientImplTest.cpp",
     ],
     static_libs: [
         "chre_client",
@@ -80,3 +88,28 @@ cc_test {
         "-Wthread-safety",
     ],
 }
+
+cc_test {
+    name: "motioncontext_service_test",
+    vendor: true,
+    srcs: [
+        "MotionContextServiceTest.cpp",
+    ],
+    static_libs: [
+        "libgmock",
+        "libgtest_main",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.motioncontext-V1-ndk",
+        "libutils",
+        "liblog",
+        "motioncontext_chre_client",
+    ],
+    cflags: [
+        "-Wthread-safety",
+    ],
+}
+
+

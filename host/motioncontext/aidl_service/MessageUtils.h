@@ -17,6 +17,7 @@
 #pragma once
 
 #include <aidl/android/hardware/contexthub/Message.h>
+#include <aidl/android/hardware/motioncontext/ErrorCode.h>
 #include <aidl/android/hardware/motioncontext/MotionEvent.h>
 #include <aidl/android/hardware/motioncontext/MotionState.h>
 #include <aidl/android/hardware/motioncontext/MotionSubscription.h>
@@ -24,10 +25,16 @@
 
 namespace aidl::android::hardware::motioncontext::util {
 
-// Utilities for creating and parsing messages to be sent to and received from
-// the nanoapp, translating between aidl hal definitions and unimoc proto
-// formats.
-
+/**
+ * @file MessageUtils.h
+ * @brief Utilities for translating between AIDL types and Protobuf payloads.
+ *
+ * Usage:
+ * Provides static helper methods to serialize AIDL objects (like
+ * MotionSubscription) into ContextHubMessage wrappers containing Unimoc
+ * Protobuf payloads, and similarly parses binary ContextHubMessage payloads
+ * back into Protobuf or AIDL structures.
+ */
 // Generates enable/disable messages to send to the nanoapp.
 ::aidl::android::hardware::contexthub::Message
 createEnableMotionContextMessage();
@@ -59,5 +66,10 @@ bool parseMotionContextErrorCallback(
 // delivery.
 ::aidl::android::hardware::motioncontext::MotionEvent convertToAidlMotionEvent(
     const unimoc::MotionEvent &unimoc_event);
+
+// Converts a unimoc::MotionContextError to an aidl-based ErrorCode for client
+// delivery.
+::aidl::android::hardware::motioncontext::ErrorCode convertToAidlErrorCode(
+    const unimoc::MotionContextError &unimoc_error);
 
 }  // namespace aidl::android::hardware::motioncontext::util

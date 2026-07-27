@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 
-#include "MotionContextChreClient.h"
+#include "MotionContextChreClientImpl.h"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <aidl/android/hardware/contexthub/BnEndpointCommunication.h>
 
-#include "MotionContextMsg.h"
+#include "MessageUtils.h"
 #include "unimoc.pb.h"
 
 namespace aidl::android::hardware::motioncontext {
@@ -94,41 +94,40 @@ class MockEndpointCommunication : public BnEndpointCommunication {
 
 class MotionContextChreClientTestPeer {
  public:
-  static std::unique_ptr<MotionContextChreClient,
-                         std::function<void(MotionContextChreClient *)>>
+  static std::unique_ptr<MotionContextChreClientImpl,
+                         std::function<void(MotionContextChreClientImpl *)>>
   createClient() {
-    return std::unique_ptr<MotionContextChreClient,
-                           std::function<void(MotionContextChreClient *)>>(
-        new MotionContextChreClient(),
-        [](MotionContextChreClient *p) { delete p; });
+    return std::unique_ptr<MotionContextChreClientImpl,
+                           std::function<void(MotionContextChreClientImpl *)>>(
+        new MotionContextChreClientImpl(), [](MotionContextChreClientImpl *p) { delete p; });
   }
 
   static void setEndpointCommunication(
-      MotionContextChreClient &client,
+      MotionContextChreClientImpl &client,
       std::shared_ptr<IEndpointCommunication> endpointCommunication) {
     std::lock_guard<std::mutex> lock(client.mClientMutex);
     client.mEndpointCommunication = endpointCommunication;
   }
 
-  static void setSessionId(MotionContextChreClient &client,
-                           uint16_t sessionId) {
+  static void setSessionId(MotionContextChreClientImpl &client, uint16_t sessionId) {
     std::lock_guard<std::mutex> lock(client.mClientMutex);
     client.mSessionId = sessionId;
   }
 
-  static void setSessionOpen(MotionContextChreClient &client, bool isOpen) {
+  static void setSessionOpen(MotionContextChreClientImpl &client, bool isOpen) {
     std::lock_guard<std::mutex> lock(client.mClientMutex);
     client.mIsSessionOpen = isOpen;
   }
 
   static void setMotionEventCallback(
-      MotionContextChreClient &client,
-      MotionContextChreClient::MotionEventCallback callback) {
-    client.mMotionEventCallback = callback;
+      MotionContextChreClientImpl &client,
+      MotionContextChreClientImpl::MotionEventCallback callback) {
+    std::lock_guard<std::mutex> lock(client.mClientMutex);
+    client.mCallbacks.onMotionEvent = callback;
   }
 
-  static void onMessageReceived(MotionContextChreClient &client,
-                                int32_t sessionId, const Message &message) {
+  static void onMessageReceived(MotionContextChreClientImpl &client, int32_t sessionId,
+                                const Message &message) {
     client.onMessageReceived(sessionId, message);
   }
 };
@@ -142,8 +141,7 @@ class MotionContextChreClientTest : public ::testing::Test {
         *mClient, mMockEndpointComm);
   }
 
-  std::unique_ptr<MotionContextChreClient,
-                  std::function<void(MotionContextChreClient *)>>
+  std::unique_ptr<MotionContextChreClientImpl, std::function<void(MotionContextChreClientImpl *)>>
       mClient;
   std::shared_ptr<MockEndpointCommunication> mMockEndpointComm;
 };

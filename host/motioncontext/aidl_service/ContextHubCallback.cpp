@@ -16,7 +16,7 @@
 
 #include "ContextHubCallback.h"
 
-#define LOG_TAG "MotionContextChreClient"
+#define LOG_TAG "ContextHubCallback"
 
 #include <log/log.h>
 

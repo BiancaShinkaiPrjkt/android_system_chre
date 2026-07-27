@@ -27,6 +27,26 @@
 
 namespace aidl::android::hardware::motioncontext {
 
+/**
+ * @class ContextHubCallback
+ * @brief Handles core callbacks from the Context Hub HAL framework.
+ *
+ * Usage:
+ * Implements the BnContextHubCallback interface required by the CHRE HAL client
+ * library. Registered by MotionContextChreClientImpl during HAL initialization to receive
+ * hub-level events. Within the motioncontext service, this acts mostly as a
+ * logging sink or stub, as the primary payload data is routed through
+ * ContextHubEndpointCallback instead.
+ *
+ * Lifetime:
+ * Has the same lifetime as the underlying HalClient connection in
+ * MotionContextChreClientImpl (which ties to the daemon lifecycle). Kept alive by a
+ * shared_ptr managed by the HAL client framework.
+ *
+ * Thread-safety:
+ * Thread-safe. Callbacks are invoked concurrently via the binder thread pool
+ * originating from the CHRE HAL service.
+ */
 class ContextHubCallback
     : public ::aidl::android::hardware::contexthub::BnContextHubCallback {
  public:

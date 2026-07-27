@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-#include "MotionContextChreClient.h"
+#include "MotionContextChreClientImpl.h"
 
-#define LOG_TAG "MotionContextChreClient"
+#define LOG_TAG "MotionContextChreClientImpl"
 
 #include <android/binder_manager.h>
 #include <log/log.h>
@@ -24,7 +24,7 @@
 #include <cinttypes>
 #include <string>
 
-#include "MotionContextMsg.h"
+#include "MessageUtils.h"
 #include "chre_host/hal_client.h"
 #include "unimoc.pb.h"
 
@@ -34,7 +34,7 @@ using ::aidl::android::hardware::motioncontext::IMotionContext;
 using ::android::chre::HostEndpointInfo;
 using ::ndk::ScopedAStatus;
 
-void MotionContextChreClient::sendSubscriptionRequest(
+void MotionContextChreClientImpl::sendSubscriptionRequest(
     const std::vector<MotionSubscription> &in_subscriptions, int32_t client_id,
     int32_t in_cookie) {
   std::lock_guard<std::mutex> lock(mClientMutex);
@@ -52,7 +52,7 @@ void MotionContextChreClient::sendSubscriptionRequest(
   }
 }
 
-bool MotionContextChreClient::startUnimocEndpoint() {
+bool MotionContextChreClientImpl::startUnimocEndpoint() {
   std::lock_guard<std::mutex> lock(mClientMutex);
 
   // TODO(b/474367129): Add retry mechanisms, or higher error reporting
@@ -63,7 +63,7 @@ bool MotionContextChreClient::startUnimocEndpoint() {
     return false;
   }
 
-  // Register the MotionContext HAL endpoint
+  // Register the MotionContextService HAL endpoint
   ALOGD("Registering CHRE Client");
   if (!mIsMotionContextHalEndpointRegistered) {
     mEndpointCommunication->registerEndpoint(mMotionContextHalEndpointInfo);
@@ -83,15 +83,14 @@ bool MotionContextChreClient::startUnimocEndpoint() {
   return true;
 }
 
-void MotionContextChreClient::stopUnimocEndpoint() {
+void MotionContextChreClientImpl::stopUnimocEndpoint() {
   std::lock_guard<std::mutex> lock(mClientMutex);
 
   // Disable the Unimoc nanoapp
   Message disableMsg = util::createDisableMotionContextMessage();
-  if (mIsSessionOpen)
-  {
+  if (mIsSessionOpen) {
     if (!mEndpointCommunication->sendMessageToEndpoint(mSessionId, disableMsg)
-           .isOk()) {
+            .isOk()) {
       ALOGE("Failed to send disable motion context message");
     }
     mEndpointCommunication->closeEndpointSession(mSessionId,
@@ -99,8 +98,7 @@ void MotionContextChreClient::stopUnimocEndpoint() {
     mIsSessionOpen = false;
   }
 
-
-  // Unregister the MotionContext HAL endpoint
+  // Unregister the MotionContextService HAL endpoint
   if (mIsMotionContextHalEndpointRegistered) {
     mEndpointCommunication->unregisterEndpoint(mMotionContextHalEndpointInfo);
     mIsMotionContextHalEndpointRegistered = false;
@@ -110,7 +108,7 @@ void MotionContextChreClient::stopUnimocEndpoint() {
   mUnimocEndpointInfo.reset();
 }
 
-bool MotionContextChreClient::initCallbacks() {
+bool MotionContextChreClientImpl::initCallbacks() {
   // Create Context Hub client callback
   if (mCallback == nullptr) {
     mCallback =
@@ -133,7 +131,7 @@ bool MotionContextChreClient::initCallbacks() {
   return true;
 }
 
-bool MotionContextChreClient::initHalClient() {
+bool MotionContextChreClientImpl::initHalClient() {
   // Create the client
   if (mClient == nullptr) {
     mClient = HalClient::create(mCallback);
@@ -156,7 +154,7 @@ bool MotionContextChreClient::initHalClient() {
   return true;
 }
 
-bool MotionContextChreClient::registerEndpointHub() {
+bool MotionContextChreClientImpl::registerEndpointHub() {
   // Register the endpoint hub
   if (mEndpointCommunication != nullptr) {
     ALOGE("Endpoint communication already exists");
@@ -172,12 +170,13 @@ bool MotionContextChreClient::registerEndpointHub() {
   return true;
 }
 
-bool MotionContextChreClient::requestSessionIdRange() {
+bool MotionContextChreClientImpl::requestSessionIdRange() {
   // Request a session id range
-  if (mSessionId == ::android::chre::IEndpointCommunication::SESSION_ID_INVALID) {
+  if (mSessionId ==
+      ::android::chre::IEndpointCommunication::SESSION_ID_INVALID) {
     std::array<int32_t, 2> sessionIdRange;
     // Note, all clients of the motioncontext service share a common
-    // MotionContextChreClient, so only one SessionId is required.
+    // MotionContextChreClientImpl, so only one SessionId is required.
     if (!mEndpointCommunication
              ->requestSessionIdRange(/* size= */ 1, &sessionIdRange)
              .isOk()) {
@@ -185,7 +184,8 @@ bool MotionContextChreClient::requestSessionIdRange() {
       return false;
     }
     mSessionId = sessionIdRange[0];
-    if (mSessionId == ::android::chre::IEndpointCommunication::SESSION_ID_INVALID) {
+    if (mSessionId ==
+        ::android::chre::IEndpointCommunication::SESSION_ID_INVALID) {
       ALOGE("Failed to request session id range");
       return false;
     }
@@ -193,14 +193,12 @@ bool MotionContextChreClient::requestSessionIdRange() {
   return true;
 }
 
-bool MotionContextChreClient::connectChreClient() {
-  return initCallbacks() &&
-         initHalClient() &&
-         registerEndpointHub() &&
+bool MotionContextChreClientImpl::connectChreClient() {
+  return initCallbacks() && initHalClient() && registerEndpointHub() &&
          requestSessionIdRange();
 }
 
-std::optional<EndpointInfo> MotionContextChreClient::findUnimocEndpoint(
+std::optional<EndpointInfo> MotionContextChreClientImpl::findUnimocEndpoint(
     const std::vector<EndpointInfo> &endpoints) {
   for (const auto &endpoint : endpoints) {
     for (const auto &service : endpoint.services) {
@@ -213,7 +211,7 @@ std::optional<EndpointInfo> MotionContextChreClient::findUnimocEndpoint(
   return std::nullopt;
 }
 
-void MotionContextChreClient::onEndpointStarted(
+void MotionContextChreClientImpl::onEndpointStarted(
     const std::vector<EndpointInfo> &endpointInfos) {
   std::lock_guard<std::mutex> lock(mClientMutex);
   std::optional<EndpointInfo> unimocEndpointInfo =
@@ -224,7 +222,7 @@ void MotionContextChreClient::onEndpointStarted(
   }
 }
 
-void MotionContextChreClient::onEndpointStopped(
+void MotionContextChreClientImpl::onEndpointStopped(
     const std::vector<EndpointId> &endpointIds, Reason /*reason*/) {
   std::lock_guard<std::mutex> lock(mClientMutex);
 
@@ -242,8 +240,8 @@ void MotionContextChreClient::onEndpointStopped(
   }
 }
 
-void MotionContextChreClient::onMessageReceived(int32_t sessionId,
-                                                const Message &message) {
+void MotionContextChreClientImpl::onMessageReceived(int32_t sessionId,
+                                       const Message &message) {
   std::lock_guard<std::mutex> lock(mClientMutex);
   if (sessionId != mSessionId) {
     ALOGW("Received message for unknown session id %d", sessionId);
@@ -257,10 +255,10 @@ void MotionContextChreClient::onMessageReceived(int32_t sessionId,
     unimoc::MotionEventCallback callback;
     if (util::parseMotionEventCallback(message, &callback)) {
       if (callback.has_client_id() && callback.has_motion_event()) {
-        if (mMotionEventCallback) {
+        if (mCallbacks.onMotionEvent) {
           aidl::android::hardware::motioncontext::MotionEvent aidl_event =
               util::convertToAidlMotionEvent(callback.motion_event());
-          mMotionEventCallback(callback.client_id(), aidl_event);
+          mCallbacks.onMotionEvent(callback.client_id(), aidl_event);
           errorCode = ::aidl::android::hardware::contexthub::ErrorCode::OK;
         } else {
           ALOGE("No callback registered for motion event");
@@ -271,9 +269,27 @@ void MotionContextChreClient::onMessageReceived(int32_t sessionId,
     } else {
       ALOGE("Failed to parse motion event callback");
     }
+  } else if (message.type == unimoc::MOTION_CONTEXT_ERROR_CALLBACK) {
+    unimoc::MotionContextErrorCallback callback;
+    if (util::parseMotionContextErrorCallback(message, &callback)) {
+      if (callback.has_client_id() && callback.has_error() &&
+          callback.has_cookie()) {
+        if (mCallbacks.onMotionContextError) {
+          aidl::android::hardware::motioncontext::ErrorCode aidl_error =
+              util::convertToAidlErrorCode(callback.error());
+          mCallbacks.onMotionContextError(callback.client_id(), aidl_error,
+                                          callback.cookie());
+          errorCode = ::aidl::android::hardware::contexthub::ErrorCode::OK;
+        } else {
+          ALOGE("No callback registered for motion context error");
+        }
+      } else {
+        ALOGE("Received incomplete motion context error callback");
+      }
+    } else {
+      ALOGE("Failed to parse motion context error callback");
+    }
   }
-
-  // TODO(b/474367129): if (message.type == MOTION_CONTEXT_ERROR_CALLBACK) {
 
   if (message.flags & Message::FLAG_REQUIRES_DELIVERY_STATUS) {
     MessageDeliveryStatus status = {
@@ -289,7 +305,7 @@ void MotionContextChreClient::onMessageReceived(int32_t sessionId,
   }
 }
 
-void MotionContextChreClient::onEndpointSessionOpenRequest(
+void MotionContextChreClientImpl::onEndpointSessionOpenRequest(
     int32_t sessionId, const std::optional<std::string> &serviceDescriptor) {
   std::lock_guard<std::mutex> lock(mClientMutex);
   ALOGE(
@@ -300,8 +316,7 @@ void MotionContextChreClient::onEndpointSessionOpenRequest(
       sessionId, Reason::OPEN_ENDPOINT_SESSION_REQUEST_REJECTED);
 }
 
-void MotionContextChreClient::onCloseEndpointSession(int32_t sessionId,
-                                                     Reason reason) {
+void MotionContextChreClientImpl::onCloseEndpointSession(int32_t sessionId, Reason reason) {
   std::lock_guard<std::mutex> lock(mClientMutex);
   if (sessionId == mSessionId) {
     ALOGE("Unimoc endpoint session closed with reason %d",
@@ -311,7 +326,7 @@ void MotionContextChreClient::onCloseEndpointSession(int32_t sessionId,
   }
 }
 
-void MotionContextChreClient::onEndpointSessionOpenComplete(int32_t sessionId) {
+void MotionContextChreClientImpl::onEndpointSessionOpenComplete(int32_t sessionId) {
   std::lock_guard<std::mutex> lock(mClientMutex);
   if (sessionId == mSessionId) {
     ALOGV("Unimoc endpoint session successfully opened");
@@ -323,7 +338,7 @@ void MotionContextChreClient::onEndpointSessionOpenComplete(int32_t sessionId) {
   }
 }
 
-bool MotionContextChreClient::findUnimocEndpoint() {
+bool MotionContextChreClientImpl::findUnimocEndpoint() {
   if (!mUnimocEndpointInfo.has_value()) {
     std::vector<EndpointInfo> endpoints;
     if (!mClient->getEndpoints(&endpoints).isOk()) {
@@ -342,7 +357,7 @@ bool MotionContextChreClient::findUnimocEndpoint() {
   return true;
 }
 
-bool MotionContextChreClient::openSession() {
+bool MotionContextChreClientImpl::openSession() {
   if (!mUnimocEndpointInfo.has_value()) {
     ALOGE("Unimoc endpoint info is not available, cannot open session");
     return false;
@@ -362,7 +377,7 @@ bool MotionContextChreClient::openSession() {
   return true;
 }
 
-bool MotionContextChreClient::enableUnimocNanoapp() {
+bool MotionContextChreClientImpl::enableUnimocNanoapp() {
   ALOGD("Enabling Unimoc nanoapp");
   if (!mIsSessionOpen) {
     LOG_ALWAYS_FATAL("Unimoc nanoapp enable called without open session");
