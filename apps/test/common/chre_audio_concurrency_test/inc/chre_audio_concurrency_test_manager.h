@@ -19,6 +19,7 @@
 
 #include <cinttypes>
 
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/optional.h"
 #include "chre/util/singleton.h"
 #include "chre_api/chre.h"
@@ -72,10 +73,11 @@ class Manager {
    * @param hostEndpointId The test host endpoint ID.
    * @param step The test step.
    *
-   * @return nullptr if the message was handled correctly, otherwise an error
-   *     message string.
+   * @return An empty string builder if the message was handled correctly,
+   *     otherwise an error message string builder.
    */
-  const char *handleTestCommandMessage(uint16_t hostEndpointId, TestStep step);
+  FixedStringBuilder<64> handleTestCommandMessage(uint16_t hostEndpointId,
+                                                  TestStep step);
 
   /**
    * Processes data from CHRE.
@@ -107,10 +109,10 @@ class Manager {
    *
    * @param data The audio data.
    *
-   * @return nullptr if the audio data is valid, otherwise an error message
-   *     string.
+   * @return An empty string builder if the audio data is valid, otherwise an
+   *     error message string builder.
    */
-  const char *validateAudioDataEvent(const chreAudioDataEvent *data);
+  FixedStringBuilder<64> validateAudioDataEvent(const chreAudioDataEvent *data);
 
   /**
    * @param data The audio data.
