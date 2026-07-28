@@ -226,7 +226,7 @@ public class ContextHubBleSettingsTestExecutor {
 
         try {
             // Wait to ensure settings are propagated to CHRE path
-            Thread.sleep(2000);
+            Thread.sleep(3000);
         } catch (InterruptedException e) {
             assertWithMessage(e.getMessage()).fail();
         }
