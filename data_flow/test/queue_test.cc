@@ -146,17 +146,30 @@ class VarDataProducerPeer : public ProducerPeerBase<VariableDataProducer> {
       : ProducerPeerBase<VariableDataProducer>(producer) {}
 };
 
-class VarDataConsumerPeer {
+template <typename ConsumerType>
+class ConsumerPeerBase {
  public:
-  explicit VarDataConsumerPeer(VariableDataConsumer &consumer)
-      : mConsumer(consumer) {}
+  explicit ConsumerPeerBase(ConsumerType &consumer) : mConsumer(consumer) {}
 
   uint32_t readIndex() const {
     return ::chre::AtomicUint32Ref(mConsumer.mDesc->readIndex).load();
   }
 
- private:
-  VariableDataConsumer &mConsumer;
+ protected:
+  ConsumerType &mConsumer;
+};
+
+template <typename ElementType>
+class ConsumerPeer : public ConsumerPeerBase<Consumer<ElementType>> {
+ public:
+  explicit ConsumerPeer(Consumer<ElementType> &consumer)
+      : ConsumerPeerBase<Consumer<ElementType>>(consumer) {}
+};
+
+class VarDataConsumerPeer : public ConsumerPeerBase<VariableDataConsumer> {
+ public:
+  explicit VarDataConsumerPeer(VariableDataConsumer &consumer)
+      : ConsumerPeerBase<VariableDataConsumer>(consumer) {}
 };
 
 namespace {
@@ -2904,13 +2917,15 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     while (!stopTest.load(std::memory_order_relaxed)) {
       if (state.isNoNotify) {
         if (!popLoop(state)) {
+          auto readIndex = ConsumerPeer<int>(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d, producer near: %d, last "
-              "overwritten: %d, last restored: %d",
+              "overwrite count %d, state: %d, read index: %u, producer near: "
+              "%d, last overwritten: %d, last restored: %d",
               index, state.lastPopped, state.overwriteCount,
-              state.consumer->checkState().code(), producerState.data.load(),
-              state.lastOverwritten, state.lastRestored);
+              state.consumer->checkState().code(), readIndex,
+              producerState.data.load(), state.lastOverwritten,
+              state.lastRestored);
           return;
         }
         // This consumer will not be notified for new data. Sleep a bit to wait
@@ -2925,11 +2940,12 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
           state.notified = false;
         }
         if (!popLoop(state)) {
+          auto readIndex = ConsumerPeer<int>(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d, producer near: %d, last "
-              "overwritten: %d, last restored: %d",
-              index, state.lastPopped, state.overwriteCount,
+              "overwrite count %d, state: %d, read index: %u, producer near: "
+              "%d, last overwritten: %d, last restored: %d",
+              index, state.lastPopped, state.overwriteCount, readIndex,
               state.consumer->checkState().code(), producerState.data.load(),
               state.lastOverwritten, state.lastRestored);
           return;
@@ -3157,6 +3173,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
           auto maybeWriteIndex =
               VarDataProducerPeer(*mVarDataProducer).writeIndex();
           ssize_t writeIndex = maybeWriteIndex.ok() ? *maybeWriteIndex : -1;
+          auto readIndex = VarDataConsumerPeer(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
               "overwrite count %d, state: %d, producer near: %d, last "
@@ -3165,7 +3182,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
               index, state.lastPopped, state.overwriteCount,
               state.consumer->checkState().code(), producerState.data.load(),
               state.lastOverwritten, state.lastRestored, state.bytesRead,
-              writeIndex, VarDataConsumerPeer(*state.consumer).readIndex());
+              writeIndex, readIndex);
           return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -3181,6 +3198,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
           auto maybeWriteIndex =
               VarDataProducerPeer(*mVarDataProducer).writeIndex();
           ssize_t writeIndex = maybeWriteIndex.ok() ? *maybeWriteIndex : -1;
+          auto readIndex = VarDataConsumerPeer(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
               "overwrite count %d, state: %d, producer near: %d, last "
@@ -3189,7 +3207,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
               index, state.lastPopped, state.overwriteCount,
               state.consumer->checkState().code(), producerState.data.load(),
               state.lastOverwritten, state.lastRestored, state.bytesRead,
-              writeIndex, VarDataConsumerPeer(*state.consumer).readIndex());
+              writeIndex, readIndex);
           return;
         }
       }
@@ -3432,6 +3450,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
           auto maybeWriteIndex =
               VarDataProducerPeer(*mVarDataProducer).writeIndex();
           ssize_t writeIndex = maybeWriteIndex.ok() ? *maybeWriteIndex : -1;
+          auto readIndex = VarDataConsumerPeer(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
               "overwrite count %d, state: %d, producer near: %d, last "
@@ -3440,7 +3459,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
               index, state.lastPopped, state.overwriteCount,
               state.consumer->checkState().code(), producerState.data.load(),
               state.lastOverwritten, state.lastRestored, state.bytesRead,
-              writeIndex, VarDataConsumerPeer(*state.consumer).readIndex());
+              writeIndex, readIndex);
           return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -3456,6 +3475,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
           auto maybeWriteIndex =
               VarDataProducerPeer(*mVarDataProducer).writeIndex();
           ssize_t writeIndex = maybeWriteIndex.ok() ? *maybeWriteIndex : -1;
+          auto readIndex = VarDataConsumerPeer(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
               "overwrite count %d, state: %d, producer near: %d, last "
@@ -3464,7 +3484,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
               index, state.lastPopped, state.overwriteCount,
               state.consumer->checkState().code(), producerState.data.load(),
               state.lastOverwritten, state.lastRestored, state.bytesRead,
-              writeIndex, VarDataConsumerPeer(*state.consumer).readIndex());
+              writeIndex, readIndex);
           return;
         }
       }

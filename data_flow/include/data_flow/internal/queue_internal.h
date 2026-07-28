@@ -1213,9 +1213,12 @@ class ConsumerBase {
    *
    * If the block list epoch has not changed, attempts to fast forward the read
    * index. Otherwise, resyncs state to the producer, minus
-   * mOverwriteResetOffset.
+   * mOverwriteResetOffset. Also handles cases where an overaggressive overwrite
+   * flag can be ignored.
    *
-   * @return Returns pw::Status::Aborted() if the producer is gone.
+   * @return Returns pw::OkStatus() if the overwrite flag can be ignored,
+   * pw::Status::DataLoss() on successful fast-forward (or sync to producer),
+   * and pw::Status::Aborted()/Internal() on other errors.
    */
   pw::Status handleOverwrite();
 
@@ -1225,7 +1228,7 @@ class ConsumerBase {
    * @return pw::OkStatus() on success. See {@link #ConsumerBase::checkState()}
    * for error conditions.
    */
-  pw::Status updateAvailable();
+  pw::Status updateAvailable(bool log = false);
 
   /**
    * Fast-forwards the read index during overwrite recovery.
@@ -1236,6 +1239,15 @@ class ConsumerBase {
 
   /** Syncs to the producer. */
   virtual pw::Status syncToProducer();
+
+  /**
+   * Attempts to sync to the producer, then returns pw::Status::DataLoss(). For
+   * use in handleOverwrite().
+   */
+  pw::Status syncAndReportDataLoss() {
+    PW_TRY(syncToProducer());
+    return pw::Status::DataLoss();
+  }
 
   /**
    * Possibly updates the block header data for moving through the queue.

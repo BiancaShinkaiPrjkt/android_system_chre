@@ -304,6 +304,10 @@ template <typename ProducerType>
 class ProducerPeerBase;
 template <typename ElementType>
 class ProducerPeer;
+template <typename ConsumerType>
+class ConsumerPeerBase;
+template <typename ElementType>
+class ConsumerPeer;
 
 template <typename ElementType>
 class Producer : protected internal::ProducerBase {
@@ -699,6 +703,9 @@ class Consumer : protected internal::ConsumerBase {
   using Base::isOverwritable;
 
  protected:
+  friend class ConsumerPeerBase<Consumer<ElementType>>;
+  friend class ConsumerPeer<ElementType>;
+
   Consumer(const Region &region, internal::Queue &queue,
            internal::ConsumerDesc &desc, RemoteNotifyFn remoteNotifyFn,
            MemoryAccess *memAccess)
@@ -1012,6 +1019,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   using Base::size;
 
  protected:
+  friend class ConsumerPeerBase<VariableDataConsumer>;
   friend class VarDataConsumerPeer;
 
   VariableDataConsumer(const Region &region, internal::Queue &queue,
@@ -1062,6 +1070,30 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * conditions.
    */
   pw::Status overwriteFastForward(size_t offset) override;
+
+  /**
+   * Fast-forward to the nearest valid element boundary during overwrite.
+   *
+   * @return pw::OkStatus() on success, pw::Status::DataLoss() if the
+   * fast-forward was abandoned and we synced to producer, and
+   * pw::Status::Aborted()/Internal() for other errors.
+   */
+  pw::Status fastForwardToValidElement();
+
+  /**
+   * Skip through elements during overwrite handling until a threshold.
+   *
+   * The advance is limited by a maximum. The operation fails if either state
+   * cannot be validated before the actual update to the read index or if at any
+   * point the amount of data to be read exceeds the maximum limit.
+   *
+   * @param minAdvance The minimum threshold to pass while skipping elements.
+   * @param maxAdvance The limit beyond which we cannot advance.
+   * @return pw::OkStatus() on success, pw::Status::DataLoss() if the
+   * fast-forward was abandoned and we synced to producer, and
+   * pw::Status::Aborted()/Internal() for other errors.
+   */
+  pw::Status resyncInFastForward(size_t minAdvance, size_t maxAdvance);
 
   /** syncToProducer() override that resets state specific to this type. */
   pw::Status syncToProducer() override {
