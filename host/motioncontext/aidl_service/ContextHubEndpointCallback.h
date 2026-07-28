@@ -40,12 +40,33 @@ using ::aidl::android::hardware::contexthub::MessageDeliveryStatus;
 using ::aidl::android::hardware::contexthub::Reason;
 using ::ndk::ScopedAStatus;
 
-class MotionContextChreClient;
+class MotionContextChreClientImpl;
 
+/**
+ * @class ContextHubEndpointCallback
+ * @brief Handles endpoint-specific callbacks from the Context Hub HAL.
+ *
+ * Usage:
+ * Implements the BnEndpointCallback interface. This class is registered by
+ * MotionContextChreClientImpl to handle nanoapp endpoint session lifecycle events and
+ * incoming payloads (e.g., motion events). It effectively serves as a thin
+ * forwarding layer that immediately delegates back to MotionContextChreClientImpl for active
+ * session processing.
+ *
+ * Lifetime:
+ * Has the same lifetime as the underlying HalClient connection in
+ * MotionContextChreClientImpl (which ties to the daemon lifecycle). It accesses the
+ * MotionContextChreClientImpl singleton instance to prevent cyclic shared_ptr references.
+ *
+ * Thread-safety:
+ * Thread-safe. Callbacks originating from the CHRE HAL service are invoked concurrently via the
+ * binder thread pool. Implementations directly forward calls into the thread-safe
+ * MotionContextChreClientImpl singleton.
+ */
 class ContextHubEndpointCallback : public BnEndpointCallback {
  public:
-  ContextHubEndpointCallback(MotionContextChreClient &motionContextChreClient)
-      : mMotionContextChreClient(motionContextChreClient) {};
+  ContextHubEndpointCallback(MotionContextChreClientImpl &chreClientImpl)
+      : mChreClientImpl(chreClientImpl) {};
 
   ScopedAStatus onEndpointStarted(
       const std::vector<EndpointInfo> &endpointInfos) override;
@@ -69,7 +90,7 @@ class ContextHubEndpointCallback : public BnEndpointCallback {
       const std::vector<EndpointId> &destinationIds) override;
 
  private:
-  MotionContextChreClient &mMotionContextChreClient;
+  MotionContextChreClientImpl &mChreClientImpl;
 };
 
 }  // namespace aidl::android::hardware::motioncontext

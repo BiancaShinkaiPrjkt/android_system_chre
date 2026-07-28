@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "MotionContextMsg.h"
+#include "MessageUtils.h"
 
 #include <aidl/android/hardware/motioncontext/EventDeliveryReason.h>
 #include <aidl/android/hardware/motioncontext/MotionEvent.h>
@@ -135,6 +135,17 @@ MotionEvent convertToAidlMotionEvent(const unimoc::MotionEvent &unimoc_event) {
     event.sequenceNumber = unimoc_event.sequence_number();
   }
   return event;
+}
+
+ErrorCode convertToAidlErrorCode(
+    const unimoc::MotionContextError &unimoc_error) {
+  switch (unimoc_error) {
+    case unimoc::MOTION_CONTEXT_ERROR_MOTION_SUBSCRIPTION_FAILED:
+      return ErrorCode::MOTION_SUBSCRIPTION_FAILED;
+    case unimoc::MOTION_CONTEXT_ERROR_NO_ERROR:
+    default:
+      return ErrorCode::NO_ERROR;
+  }
 }
 
 }  // namespace aidl::android::hardware::motioncontext::util

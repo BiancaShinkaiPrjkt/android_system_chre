@@ -584,9 +584,11 @@ TEST_F(QueueTest, ConsumerManagerPruneConsumersSuccess) {
                      ConsumerPolicyBuilder().setOverwritable());
   auto consumerManager = mProducer->getConsumerManager();
 
-  EXPECT_EQ(consumerManager.pruneConsumers([&](const RemoteEndpointId &id) {
-    return id.aidlId.endpointId == consumerId.aidlId.endpointId;
-  }),
+  EXPECT_EQ(consumerManager
+                .pruneConsumers([&](const RemoteEndpointId &id) {
+                  return id.aidlId.endpointId == consumerId.aidlId.endpointId;
+                })
+                .status(),
             pw::OkStatus());
 
   int consumerCount = 0;
@@ -608,9 +610,11 @@ TEST_F(QueueTest, ConsumerManagerPruneConsumersSuccessMultiple) {
 
   // Prune the consumers with id 1 and 3.
   RemoteEndpointId consumerId2{.aidlId = {.hubId = 0, .endpointId = 2}};
-  EXPECT_EQ(consumerManager.pruneConsumers([&](const RemoteEndpointId &id) {
-    return id.aidlId.endpointId == 1 || id.aidlId.endpointId == 3;
-  }),
+  EXPECT_EQ(consumerManager
+                .pruneConsumers([&](const RemoteEndpointId &id) {
+                  return id.aidlId.endpointId == 1 || id.aidlId.endpointId == 3;
+                })
+                .status(),
             pw::OkStatus());
 
   int consumerCount = 0;
@@ -624,6 +628,28 @@ TEST_F(QueueTest, ConsumerManagerPruneConsumersSuccessMultiple) {
           });
   EXPECT_EQ(consumerCount, 1);
   EXPECT_TRUE(foundConsumer2);
+}
+
+TEST_F(QueueTest, ConsumerManagerPruneConsumersReturnsPrunedCount) {
+  std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
+  for (int i = 0; i < 3; ++i) {
+    consumerArgs.emplace_back(getEmptyRemoteNotifyFn(),
+                              ConsumerPolicyBuilder().setOverwritable());
+  }
+  initRemoteEndpoints(getEmptyRemoteNotifyFn(), consumerArgs);
+  auto consumerManager = mProducer->getConsumerManager();
+
+  auto noMatchResult = consumerManager.pruneConsumers(
+      [](const RemoteEndpointId &) { return false; });
+  ASSERT_TRUE(noMatchResult.ok());
+  EXPECT_EQ(*noMatchResult, 0u);
+
+  auto matchResult =
+      consumerManager.pruneConsumers([](const RemoteEndpointId &id) {
+        return id.aidlId.endpointId == 1 || id.aidlId.endpointId == 3;
+      });
+  ASSERT_TRUE(matchResult.ok());
+  EXPECT_EQ(*matchResult, 2u);
 }
 
 TEST_F(QueueTest, ConsumerManagerForAllConsumersExcludeMask) {
@@ -2211,7 +2237,8 @@ TEST_F(MemoryAccessTest, ProducerOperations) {
 
     verifyAcquireRelease(
         [&] {
-          EXPECT_EQ(consumerManager.pruneConsumers([](auto) { return false; }),
+          EXPECT_EQ(consumerManager.pruneConsumers([](auto) { return false; })
+                        .status(),
                     pw::OkStatus());
         },
         __LINE__);

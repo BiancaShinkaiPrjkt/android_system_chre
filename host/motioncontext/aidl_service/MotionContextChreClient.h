@@ -16,148 +16,85 @@
 
 #pragma once
 
-#include <aidl/android/hardware/contexthub/IContextHub.h>
-#include <aidl/android/hardware/contexthub/NanoappBinary.h>
-#include <aidl/android/hardware/motioncontext/IMotionContext.h>
-
-#include "ContextHubCallback.h"
-#include "ContextHubEndpointCallback.h"
-#include "chre_host/hal_client.h"
-
-#include <mutex>
-
-#include <android-base/thread_annotations.h>
+#include <aidl/android/hardware/motioncontext/ErrorCode.h>
+#include <aidl/android/hardware/motioncontext/MotionEvent.h>
+#include <aidl/android/hardware/motioncontext/MotionSubscription.h>
+#include <functional>
+#include <vector>
 
 namespace aidl::android::hardware::motioncontext {
 
-using ::aidl::android::hardware::contexthub::EndpointId;
-using ::aidl::android::hardware::contexthub::EndpointInfo;
-using ::aidl::android::hardware::contexthub::HubInfo;
-using ::aidl::android::hardware::contexthub::IContextHub;
-using ::aidl::android::hardware::contexthub::Message;
-using ::aidl::android::hardware::contexthub::Reason;
-using ::aidl::android::hardware::contexthub::VendorHubInfo;
-using ::aidl::android::hardware::motioncontext::IMotionContext;
-using ::android::chre::HalClient;
-using ::android::chre::IEndpointCommunication;
-
+/**
+ * @class MotionContextChreClient
+ * @brief Interface for the provider of the MotionContext service to communicate
+ * with the CHRE nanoapp.
+ *
+ * This interface defines the methods required to communicate with the Unimoc
+ * nanoapp running on CHRE, including starting/stopping endpoints and sending
+ * subscriptions.
+ */
 class MotionContextChreClient {
  public:
-  // Callback type for delivering motion events.
-  // int32_t: ID of the receiving client
-  // MotionEvent: the motion event to be delivered
+  /**
+   * @brief Callback type for delivering motion events.
+   * @param client_id The ID of the receiving client.
+   * @param event The motion event to be delivered.
+   */
   using MotionEventCallback = std::function<void(
-      int32_t, const aidl::android::hardware::motioncontext::MotionEvent &)>;
+      int32_t client_id,
+      const aidl::android::hardware::motioncontext::MotionEvent &event)>;
 
   /**
-   * @return A singleton instance of MotionContextChreClient.
+   * @brief Callback type for delivering motion context errors.
+   * @param client_id The ID of the receiving client.
+   * @param errorCode The error code.
+   * @param cookie The cookie associated with the request that caused the error.
    */
-  static MotionContextChreClient &Instance() {
-    static auto *instance = new MotionContextChreClient();
-    return *instance;
+  using MotionContextErrorCallback = std::function<void(
+      int32_t client_id,
+      aidl::android::hardware::motioncontext::ErrorCode errorCode,
+      int32_t cookie)>;
+
+  /**
+   * @struct Callbacks
+   * @brief Struct holding all callbacks for MotionContextChreClient.
+   */
+  struct Callbacks {
+    MotionEventCallback onMotionEvent;  ///< Callback for motion events.
+    MotionContextErrorCallback onMotionContextError;  ///< Callback for errors.
   };
 
-  /**
-   * Starts the Unimoc endpoint. This will connect to the CHRE HAL, register the
-   * MotionContext HAL endpoint, find the Unimoc endpoint, and open a session
-   * to it.
-   *
-   * @return true if the endpoint was successfully started.
-   */
-  bool startUnimocEndpoint();
+  virtual ~MotionContextChreClient() = default;
 
   /**
-   * Stops the Unimoc endpoint. This will disable the Unimoc nanoapp, close the
-   * session, and unregister the MotionContext HAL endpoint.
+   * @brief Starts the Unimoc endpoint connection.
+   * @return True if successfully started, false otherwise.
    */
-  void stopUnimocEndpoint();
+  virtual bool startUnimocEndpoint() = 0;
 
   /**
-   * Sends a motion subscription request to the Unimoc nanoapp.
-   *
-   * @param in_subscriptions The list of motion subscriptions.
-   * @param client_id The client ID.
-   * @param in_cookie The cookie to be returned in the motion event.
+   * @brief Stops the Unimoc endpoint connection.
    */
-  void sendSubscriptionRequest(
+  virtual void stopUnimocEndpoint() = 0;
+
+  /**
+   * @brief Sends a subscription request to the Unimoc nanoapp. When the criteria for one or more of
+   * the subscriptions is met, the nanoapp will send a motion event back to the service through the
+   * MotionEventCallback callback registered with setCallbacks().
+   *
+   * @param in_subscriptions List of motion subscriptions.
+   * @param client_id ID of the client making the request.
+   * @param in_cookie Cookie to be returned with response/events.
+   */
+  virtual void sendSubscriptionRequest(
       const std::vector<MotionSubscription> &in_subscriptions,
-      int32_t client_id, int32_t in_cookie);
+      int32_t client_id, int32_t in_cookie) = 0;
 
   /**
-   * Sets the callback to be invoked when a motion event is received.
-   *
-   * @param callback The motion event callback.
+   * @brief Sets the callbacks to receive events and errors from CHRE.
+   * @param callbacks The callbacks to set.
    */
-  void setMotionEventCallback(MotionEventCallback callback) {
-    mMotionEventCallback = callback;
-  }
-
- private:
-  friend class MotionContextChreClientTestPeer;
-  friend class ContextHubEndpointCallback;
-
-   // The service descriptor of the Unified Motion Context service
-  constexpr static char kUnimocServiceDescriptor[] =
-      "com.google.android.motioncontext";
-
-  // The name of the MotionContext HAL
-  constexpr static char kMotionContextHalName[] =
-      "android.hardware.motioncontext-service.generic";
-
-  // The hub ID of the MotionContext HAL
-  constexpr static uint64_t kMotionContextHalHubId = 0x706700106D000000L;
-
-  MotionContextChreClient() {
-    VendorHubInfo vendorHubInfo;
-    vendorHubInfo.name = kMotionContextHalName;
-    vendorHubInfo.version = 1;
-    mMotionContextHalHubInfo.hubId = kMotionContextHalHubId;
-    mMotionContextHalHubInfo.hubDetails = vendorHubInfo;
-    HalClient::EndpointInfoBuilder builder(
-        EndpointId{.id = 1, .hubId = kMotionContextHalHubId},
-        kMotionContextHalName);
-    mMotionContextHalEndpointInfo = builder.build();
-  };
-  ~MotionContextChreClient() {};
-
-  // Used by ContextHubEndpointCallback
-  // Corresponds to the IEndpointCallback interface implementation.
-  void onEndpointStarted(const std::vector<EndpointInfo> &endpointInfos);
-  void onEndpointStopped(const std::vector<EndpointId> &endpointIds,
-                         Reason reason);
-  void onMessageReceived(int32_t sessionId, const Message &message);
-  void onEndpointSessionOpenRequest(
-      int32_t sessionId, const std::optional<std::string> &serviceDescriptor);
-  void onCloseEndpointSession(int32_t sessionId, Reason reason);
-  void onEndpointSessionOpenComplete(int32_t sessionId);
-
-  // Helper functions to manage service connections
-  bool connectChreClient() REQUIRES(mClientMutex);
-  bool initCallbacks() REQUIRES(mClientMutex);
-  bool initHalClient() REQUIRES(mClientMutex);
-  bool registerEndpointHub() REQUIRES(mClientMutex);
-  bool requestSessionIdRange() REQUIRES(mClientMutex);
-  std::optional<EndpointInfo> findUnimocEndpoint(
-  const std::vector<EndpointInfo> &endpoints);
-  bool findUnimocEndpoint() REQUIRES(mClientMutex);
-  bool openSession() REQUIRES(mClientMutex);
-  bool enableUnimocNanoapp() REQUIRES(mClientMutex);
-
-  MotionEventCallback mMotionEventCallback;
-  std::mutex mClientMutex;
-  std::shared_ptr<HalClient> mClient GUARDED_BY(mClientMutex);
-  std::shared_ptr<ContextHubCallback> mCallback GUARDED_BY(mClientMutex);
-  std::shared_ptr<ContextHubEndpointCallback> mEndpointCallback
-      GUARDED_BY(mClientMutex);
-  std::shared_ptr<IEndpointCommunication> mEndpointCommunication
-      GUARDED_BY(mClientMutex);
-  HubInfo mMotionContextHalHubInfo GUARDED_BY(mClientMutex);
-  EndpointInfo mMotionContextHalEndpointInfo GUARDED_BY(mClientMutex);
-  bool mIsMotionContextHalEndpointRegistered GUARDED_BY(mClientMutex) = false;
-  std::optional<EndpointInfo> mUnimocEndpointInfo GUARDED_BY(mClientMutex);
-  int mSessionId GUARDED_BY(mClientMutex) =
-      ::android::chre::IEndpointCommunication::SESSION_ID_INVALID;
-  bool mIsSessionOpen GUARDED_BY(mClientMutex) = false;
+  virtual void setCallbacks(Callbacks callbacks) = 0;
 };
 
 }  // namespace aidl::android::hardware::motioncontext
