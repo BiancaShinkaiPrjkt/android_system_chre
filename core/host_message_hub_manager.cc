@@ -131,6 +131,11 @@ void HostMessageHubManager::registerHub(const MessageHubInfo &info) {
 }
 
 void HostMessageHubManager::unregisterHub(MessageHubId id) {
+  if (id == kInternalHubId) {
+    LOGE("Cannot unregister internal hub 0x%" PRIx64, id);
+    return;
+  }
+
   LockGuard<Mutex> lock(mHubsOpLock);
   if (!removeHub(id)) {
     LOGE("No host hub 0x%" PRIx64 " for unregister", id);
@@ -346,11 +351,16 @@ bool HostMessageHubManager::Hub::createLocked(
 
   pw::IntrusivePtr<Hub> hub(hubPtr);
   manager->addHub(hub);
+
+  // Create a local hub info and set the name to the buffer in hub instead
+  // of the input name pointer.
+  MessageHubInfo localInfo = info;
+  localInfo.name = hub->getName();
   std::optional<MessageRouter::MessageHub> maybeHub =
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
-      MessageRouterSingleton::get()->registerMessageHubV2(info, hub);
+      MessageRouterSingleton::get()->registerMessageHubV2(localInfo, hub);
 #else   // CHRE_DATA_FLOW_SUPPORT_ENABLED
-      MessageRouterSingleton::get()->registerMessageHub(info, hub);
+      MessageRouterSingleton::get()->registerMessageHub(localInfo, hub);
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
   if (!maybeHub) {
     LOGE("Failed to register host hub 0x%" PRIx64, info.id);
@@ -367,8 +377,12 @@ HostMessageHubManager::Hub::Hub(HostMessageHubManager *manager,
                                 pw::IntrusiveList<Endpoint> &endpoints,
                                 bool isInternal)
     : mManager(manager), mIsInternal(isInternal) {
-  std::strncpy(kName, name, kNameMaxLen);
-  kName[kNameMaxLen] = 0;
+  if (name != nullptr) {
+    std::strncpy(kName, name, kNameMaxLen);
+  } else {
+    kName[0] = '\0';
+  }
+  kName[kNameMaxLen] = '\0';
   mEndpoints.splice_after(mEndpoints.before_begin(), endpoints);
 }
 
