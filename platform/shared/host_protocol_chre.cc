@@ -240,14 +240,15 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         const auto *connectedMessage =
             static_cast<const fbs::HostEndpointConnected *>(
                 container->message());
-        struct chreHostEndpointInfo info;
+        struct chreHostEndpointInfo info = {};
         info.hostEndpointId = connectedMessage->host_endpoint();
         info.hostEndpointType = connectedMessage->type();
         if (connectedMessage->package_name() != nullptr &&
             connectedMessage->package_name()->size() > 0) {
           info.isNameValid = true;
-          size_t copyLen = MIN(connectedMessage->package_name()->size(),
-                               static_cast<size_t>(CHRE_MAX_ENDPOINT_NAME_LEN - 1));
+          size_t copyLen =
+              MIN(connectedMessage->package_name()->size(),
+                  static_cast<size_t>(CHRE_MAX_ENDPOINT_NAME_LEN - 1));
           memcpy(&info.packageName[0], connectedMessage->package_name()->data(),
                  copyLen);
           info.packageName[copyLen] = '\0';
@@ -257,11 +258,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         if (connectedMessage->attribution_tag() != nullptr &&
             connectedMessage->attribution_tag()->size() > 0) {
           info.isTagValid = true;
-          size_t copyLen = MIN(connectedMessage->attribution_tag()->size(),
-                               static_cast<size_t>(CHRE_MAX_ENDPOINT_TAG_LEN - 1));
+          size_t copyLen =
+              MIN(connectedMessage->attribution_tag()->size(),
+                  static_cast<size_t>(CHRE_MAX_ENDPOINT_TAG_LEN - 1));
           memcpy(&info.attributionTag[0],
-                 connectedMessage->attribution_tag()->data(),
-                 copyLen);
+                 connectedMessage->attribution_tag()->data(), copyLen);
           info.attributionTag[copyLen] = '\0';
         } else {
           info.isTagValid = false;
