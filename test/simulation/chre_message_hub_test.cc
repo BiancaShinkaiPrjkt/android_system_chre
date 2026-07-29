@@ -2251,5 +2251,42 @@ TEST_F(ChreMessageHubTest, SendMessageOnClosedSessionDoesNotDoubleFree) {
   EXPECT_EQ(ChreMsgDoubleFreeRaceTestApp::sFreeCallbackCount.load(), 1);
 }
 
+class StoppingNanoappMessageHubTestApp : public TestNanoapp {
+ public:
+  inline static std::atomic<uint32_t> sFreeCallbackCount{0};
+
+  explicit StoppingNanoappMessageHubTestApp(TestNanoappInfo info = {})
+      : TestNanoapp(info) {}
+
+  void end() override {
+    sFreeCallbackCount = 0;
+    static uint8_t buffer[10];
+    bool sendResult = chreMsgSend(
+        buffer, sizeof(buffer), /* messageType= */ 1, /* sessionId= */ 0,
+        CHRE_MESSAGE_PERMISSION_NONE,
+        [](void *, size_t) { sFreeCallbackCount++; });
+    EXPECT_FALSE(sendResult);
+    EXPECT_EQ(sFreeCallbackCount.load(), 1);
+
+    bool openResult = chreMsgSessionOpenAsync(1, 1, nullptr);
+    EXPECT_FALSE(openResult);
+
+    struct chreMsgServiceInfo service = {
+        .majorVersion = 1,
+        .minorVersion = 0,
+        .serviceDescriptor = "test",
+    };
+    bool publishResult = chreMsgPublishServices(&service, 1);
+    EXPECT_FALSE(publishResult);
+  }
+};
+
+TEST_F(ChreMessageHubTest, StoppingNanoappRejectsMessagesAndServices) {
+  uint64_t appId = loadNanoapp(MakeUnique<StoppingNanoappMessageHubTestApp>(
+      TestNanoappInfo{.name = "STOPPING_MSG_TEST", .id = 0x8899}));
+  unloadNanoapp(appId);
+  EXPECT_EQ(StoppingNanoappMessageHubTestApp::sFreeCallbackCount.load(), 1);
+}
+
 }  // namespace
 }  // namespace chre::message

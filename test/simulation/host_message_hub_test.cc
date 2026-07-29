@@ -629,5 +629,32 @@ TEST_F(HostMessageHubTest, ReceiveMessageSizeZero) {
   mEmbeddedHubIntf.sendMessage(nullptr, 1, 2, sessionId);
 }
 
+TEST_F(HostMessageHubTest, RegisterHubTemporaryName) {
+  char tempName[64];
+  std::strncpy(tempName, "TemporaryHub1", sizeof(tempName));
+  MessageHubInfo info1 = {.id = kHostHub.id, .name = tempName};
+  getManager().registerHub(info1);
+
+  // Overwrite the temporary buffer with a new name
+  std::strncpy(tempName, "TemporaryHub2", sizeof(tempName));
+  MessageHubInfo info2 = {.id = kHostHub.id + 1, .name = tempName};
+  getManager().registerHub(info2);
+
+  // Check that the name was not overwritten
+  EXPECT_TRUE(MessageRouterSingleton::get()->forEachMessageHub(
+      [](const MessageHubInfo &hub) {
+        if (hub.id == kHostHub.id) {
+          EXPECT_STREQ(hub.name, "TemporaryHub1");
+        } else if (hub.id == kHostHub.id + 1) {
+          EXPECT_STREQ(hub.name, "TemporaryHub2");
+        }
+        return false;
+      }));
+}
+
+TEST_F(HostMessageHubTest, UnregisterInternalHubIsIgnored) {
+  getManager().unregisterHub(HostMessageHubManager::kInternalHubId);
+}
+
 }  // namespace
 }  // namespace chre

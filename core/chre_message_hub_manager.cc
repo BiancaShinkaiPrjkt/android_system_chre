@@ -454,6 +454,10 @@ void ChreMessageHubManager::unregisterEndpoint(EndpointId endpointId) {
 void ChreMessageHubManager::cleanupEndpointResources(EndpointId endpointId) {
   CHRE_ASSERT(getCurrentEventLoop() != nullptr);
 
+  mAllocator.RemoveCallbackRecords([endpointId](const auto &record) {
+    return record.metadata.nanoappId == endpointId;
+  });
+
   {
     LockGuard<Mutex> lockGuard(mNanoappPublishedServicesMutex);
     for (size_t i = 0; i < mNanoappPublishedServices.size();) {

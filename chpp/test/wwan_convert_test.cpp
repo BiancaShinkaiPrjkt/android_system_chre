@@ -19,8 +19,13 @@
 
 #include <string.h>
 
+#include "chpp/app.h"
+#include "chpp/clients/wwan.h"
+#include "chpp/common/wwan.h"
 #include "chpp/common/wwan_types.h"
 #include "chpp/memory.h"
+#include "chre/pal/system.h"
+#include "chre/pal/wwan.h"
 
 namespace {
 
@@ -86,6 +91,53 @@ const chreWwanCellInfoResult kChreResultTwoCell = {
   .cellInfoCount = 2,
   .cells = kChreCells,
 };
+const chreWwanCellInfo kChreNrCells[] = {
+  {
+    .timeStamp = 1236,
+    .cellInfoType = CHRE_WWAN_CELL_INFO_TYPE_NR,
+    .timeStampType = CHRE_WWAN_CELL_TIMESTAMP_TYPE_MODEM,
+    .registered = 1,
+    .reserved = 0,
+    .CellInfo = {
+      .nr = {
+        .cellIdentityNr = {
+          .mcc = 123,
+          .mnc = 456,
+          .nci0 = 789,
+          .nci1 = 101,
+          .pci = 123,
+          .tac = 456,
+          .nrarfcn = 789,
+        },
+        .signalStrengthNr = {
+          .ssRsrp = 1,
+          .ssRsrq = 2,
+          .ssSinr = 3,
+          .csiRsrp = 4,
+          .csiRsrq = 5,
+          .csiSinr = 6,
+        }
+      }
+    }
+  }
+};
+const chreWwanExtCellInfo kChreExtNrCells[] = {
+  {
+    .extCellInfo = {
+       .nr = {
+          .timingAdvanceMicros = 1234,
+       }
+    }
+  }
+};
+const chreWwanCellInfoResult kChreResultNrCell = {
+  .errorCode = 0,
+  .cellInfoCount = 1,
+  .reserved = 0,
+  .cookie = nullptr,
+  .cells = kChreNrCells,
+  .extCellInfo = kChreExtNrCells,
+};
 // clang-format on
 
 void compareCellInfo(const chreWwanCellInfo *chre,
@@ -149,6 +201,23 @@ void compareCellInfo(const chreWwanCellInfo *chre,
                 chre->CellInfo.wcdma.signalStrengthWcdma.bitErrorRate);
       break;
 
+    case CHRE_WWAN_CELL_INFO_TYPE_NR:
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.mcc, chre->CellInfo.nr.cellIdentityNr.mcc);
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.mnc, chre->CellInfo.nr.cellIdentityNr.mnc);
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.nci0, chre->CellInfo.nr.cellIdentityNr.nci0);
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.nci1, chre->CellInfo.nr.cellIdentityNr.nci1);
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.pci, chre->CellInfo.nr.cellIdentityNr.pci);
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.tac, chre->CellInfo.nr.cellIdentityNr.tac);
+      EXPECT_EQ(chpp->CellInfo.nr.cellIdentityNr.nrarfcn, chre->CellInfo.nr.cellIdentityNr.nrarfcn);
+
+      EXPECT_EQ(chpp->CellInfo.nr.signalStrengthNr.ssRsrp, chre->CellInfo.nr.signalStrengthNr.ssRsrp);
+      EXPECT_EQ(chpp->CellInfo.nr.signalStrengthNr.ssRsrq, chre->CellInfo.nr.signalStrengthNr.ssRsrq);
+      EXPECT_EQ(chpp->CellInfo.nr.signalStrengthNr.ssSinr, chre->CellInfo.nr.signalStrengthNr.ssSinr);
+      EXPECT_EQ(chpp->CellInfo.nr.signalStrengthNr.csiRsrp, chre->CellInfo.nr.signalStrengthNr.csiRsrp);
+      EXPECT_EQ(chpp->CellInfo.nr.signalStrengthNr.csiRsrq, chre->CellInfo.nr.signalStrengthNr.csiRsrq);
+      EXPECT_EQ(chpp->CellInfo.nr.signalStrengthNr.csiSinr, chre->CellInfo.nr.signalStrengthNr.csiSinr);
+      break;
+
     default:
       // Other types not supported yet
       ASSERT_TRUE(false);
@@ -166,10 +235,18 @@ void testMalformedCellInfoResultDecoding(struct ChppWwanCellInfoResult *chpp,
   EXPECT_EQ(chreMalformed, nullptr);
   inputSize++;
 
-  chpp->cells.offset++;
+  if (chpp->extCellInfo.length > 0) {
+    chpp->extCellInfo.offset++;
+  } else {
+    chpp->cells.offset++;
+  }
   chreMalformed = chppWwanCellInfoResultToChre(chpp, inputSize);
   EXPECT_EQ(chreMalformed, nullptr);
-  chpp->cells.offset--;
+  if (chpp->extCellInfo.length > 0) {
+    chpp->extCellInfo.offset--;
+  } else {
+    chpp->cells.offset--;
+  }
 
   chpp->cells.length++;
   chreMalformed = chppWwanCellInfoResultToChre(chpp, inputSize);
@@ -400,12 +477,63 @@ TEST(WwanConvert, DecodeCellsLengthZeroValInfoCountNonZero) {
       .cookie = 0,
       .cells.offset = 0,
       .cells.length = 0,
+      .extCellInfo.offset = 0,
+      .extCellInfo.length = 0,
   };
 
   size_t outputSize = sizeof(struct ChppWwanCellInfoResult);
   chreWwanCellInfoResult *chre =
       chppWwanCellInfoResultToChre(&chpp, outputSize);
   EXPECT_EQ(chre, nullptr);
+}
+
+
+TEST(WwanConvert, EncodeDecodeNrCell) {
+  ChppWwanCellInfoResultWithHeader *chppWithHeader;
+  size_t outputSize;
+  bool result = chppWwanCellInfoResultFromChre(&kChreResultNrCell,
+                                               &chppWithHeader, &outputSize);
+  ASSERT_TRUE(result);
+  ASSERT_NE(chppWithHeader, nullptr);
+
+  ChppWwanCellInfoResult *chpp = &chppWithHeader->payload;
+  ChppWwanCellInfo *chppCell =
+      (ChppWwanCellInfo *)((uint8_t *)chpp + chpp->cells.offset);
+  ChppWwanExtCellInfo *chppExtCell =
+      (ChppWwanExtCellInfo *)((uint8_t *)chpp + chpp->extCellInfo.offset);
+
+  chpp->version = 100;  // ignored
+  chpp->reserved = 10;  // ignored
+  chpp->cookie = -10;   // ignored
+
+  size_t inputSize = outputSize - sizeof(struct ChppAppHeader);
+
+  chreWwanCellInfoResult *chre = chppWwanCellInfoResultToChre(chpp, inputSize);
+  ASSERT_NE(chre, nullptr);
+
+  EXPECT_EQ(chre->version, CHRE_WWAN_CELL_INFO_RESULT_VERSION);
+  EXPECT_EQ(chre->reserved, 0);
+  EXPECT_EQ(chre->cookie, (void *)0);
+
+  EXPECT_EQ(chre->errorCode, chpp->errorCode);
+  EXPECT_EQ(chre->errorCode, kChreResultNrCell.errorCode);
+  EXPECT_EQ(chre->cellInfoCount, chpp->cellInfoCount);
+  EXPECT_EQ(chre->cellInfoCount, kChreResultNrCell.cellInfoCount);
+
+  EXPECT_EQ(chre->cells[0].reserved, 0);
+  compareCellInfo(&kChreNrCells[0], chppCell);
+  compareCellInfo(&chre->cells[0], chppCell);
+
+  ASSERT_NE(chre->extCellInfo, nullptr);
+  EXPECT_EQ(chre->extCellInfo[0].extCellInfo.nr.timingAdvanceMicros,
+            chppExtCell[0].extCellInfo.nr.timingAdvanceMicros);
+  EXPECT_EQ(chre->extCellInfo[0].extCellInfo.nr.timingAdvanceMicros,
+            kChreExtNrCells[0].extCellInfo.nr.timingAdvanceMicros);
+
+  testMalformedCellInfoResultDecoding(chpp, inputSize);
+
+  chppFree(chppWithHeader);
+  chppFree(chre);
 }
 
 }  // namespace

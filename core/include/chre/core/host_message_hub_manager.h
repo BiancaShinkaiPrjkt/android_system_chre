@@ -204,6 +204,10 @@ class HostMessageHubManager : public NonCopyable {
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
   };
 
+  // The ID of the internal hub used to generate hub/endpoint registration
+  // callbacks.
+  static constexpr uint64_t kInternalHubId = 0xd4a6fb6b22c4cc90;
+
   HostMessageHubManager() = default;
   ~HostMessageHubManager();
 
@@ -420,6 +424,10 @@ class HostMessageHubManager : public NonCopyable {
       return mMessageHub;
     }
 
+    const char *getName() const {
+      return kName;
+    }
+
    private:
     friend class pw::Recyclable<Hub>;
 
@@ -528,10 +536,6 @@ class HostMessageHubManager : public NonCopyable {
    * @return An intrusive pointer to the hub, or null if not found.
    */
   pw::IntrusivePtr<Hub> getHub(message::MessageHubId id);
-
-  // The ID of the internal hub used to generate hub/endpoint registration
-  // callbacks.
-  static constexpr uint64_t kInternalHubId = 0xd4a6fb6b22c4cc90;
 
   HostCallback *mCb = nullptr;
   ChreAllocator mMsgAllocator;

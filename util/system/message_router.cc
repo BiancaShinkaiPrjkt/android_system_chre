@@ -324,12 +324,13 @@ bool MessageRouter::unregisterMessageHub(MessageHubId fromMessageHubId) {
     }
 
     bool success = false;
-    for (MessageHubRecord &messageHubRecord : mMessageHubs) {
-      if (messageHubRecord.info.id == fromMessageHubId) {
-        mMessageHubs.erase(&messageHubRecord);
+    for (size_t i = 0; i < mMessageHubs.size();) {
+      if (mMessageHubs[i].info.id == fromMessageHubId) {
+        mMessageHubs.erase(&mMessageHubs[i]);
         success = true;
       } else {
-        hubsToNotify.push_back(messageHubRecord.callback);
+        hubsToNotify.push_back(mMessageHubs[i].callback);
+        ++i;
       }
     }
     if (!success) {

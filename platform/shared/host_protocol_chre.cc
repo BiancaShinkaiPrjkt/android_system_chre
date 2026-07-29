@@ -153,6 +153,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         // Required field; verifier ensures that this is not null (though it
         // may be empty)
         const flatbuffers::Vector<uint8_t> *msgData = nanoappMsg->message();
+        if (msgData == nullptr) {
+          LOGE("NanoappMessage message is missing");
+          success = false;
+          break;
+        }
         HostMessageHandlers::handleNanoappMessage(
             nanoappMsg->app_id(), nanoappMsg->message_type(),
             nanoappMsg->host_endpoint(), msgData->data(), msgData->size(),
@@ -181,6 +186,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         const auto *request =
             static_cast<const fbs::LoadNanoappRequest *>(container->message());
         const flatbuffers::Vector<uint8_t> *appBinary = request->app_binary();
+        if (appBinary == nullptr) {
+          LOGE("LoadNanoappRequest app_binary is missing");
+          success = false;
+          break;
+        }
         const char *appBinaryFilename =
             getStringFromByteVector(request->app_binary_file_name());
         HostMessageHandlers::handleLoadNanoappRequest(
@@ -233,24 +243,26 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         struct chreHostEndpointInfo info;
         info.hostEndpointId = connectedMessage->host_endpoint();
         info.hostEndpointType = connectedMessage->type();
-        if (strlen(reinterpret_cast<const char *>(
-                connectedMessage->package_name()->data())) > 0) {
+        if (connectedMessage->package_name() != nullptr &&
+            connectedMessage->package_name()->size() > 0) {
           info.isNameValid = true;
+          size_t copyLen = MIN(connectedMessage->package_name()->size(),
+                               static_cast<size_t>(CHRE_MAX_ENDPOINT_NAME_LEN - 1));
           memcpy(&info.packageName[0], connectedMessage->package_name()->data(),
-                 MIN(connectedMessage->package_name()->size(),
-                     CHRE_MAX_ENDPOINT_NAME_LEN));
-          info.packageName[CHRE_MAX_ENDPOINT_NAME_LEN - 1] = '\0';
+                 copyLen);
+          info.packageName[copyLen] = '\0';
         } else {
           info.isNameValid = false;
         }
-        if (strlen(reinterpret_cast<const char *>(
-                connectedMessage->attribution_tag()->data())) > 0) {
+        if (connectedMessage->attribution_tag() != nullptr &&
+            connectedMessage->attribution_tag()->size() > 0) {
           info.isTagValid = true;
+          size_t copyLen = MIN(connectedMessage->attribution_tag()->size(),
+                               static_cast<size_t>(CHRE_MAX_ENDPOINT_TAG_LEN - 1));
           memcpy(&info.attributionTag[0],
                  connectedMessage->attribution_tag()->data(),
-                 MIN(connectedMessage->attribution_tag()->size(),
-                     CHRE_MAX_ENDPOINT_TAG_LEN));
-          info.attributionTag[CHRE_MAX_ENDPOINT_NAME_LEN - 1] = '\0';
+                 copyLen);
+          info.attributionTag[copyLen] = '\0';
         } else {
           info.isTagValid = false;
         }
@@ -295,8 +307,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::BtSocketOpen: {
         const auto *btSocketOpen =
             static_cast<const fbs::BtSocketOpen *>(container->message());
-        if (btSocketOpen->channelInfo_type() ==
-            fbs::ChannelInfo::LeCocChannelInfo) {
+        if (btSocketOpen->channelInfo() == nullptr) {
+          LOGE("BtSocketOpen channelInfo is missing");
+          success = false;
+        } else if (btSocketOpen->channelInfo_type() ==
+                   fbs::ChannelInfo::LeCocChannelInfo) {
           populateLeCocChannelInfo(btSocketOpen);
           success = true;
         } else if (btSocketOpen->channelInfo_type() ==
@@ -306,6 +321,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         } else {
           LOGW("Unsupported BT Socket Open Channel Info Type %" PRIu8,
                static_cast<uint8_t>(btSocketOpen->channelInfo_type()));
+          success = false;
         }
         break;
       }
@@ -336,14 +352,26 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::RegisterMessageHub: {
         const auto *msg =
             static_cast<const fbs::RegisterMessageHub *>(container->message());
+        if (msg->hub() == nullptr) {
+          LOGE("RegisterMessageHub hub is missing");
+          success = false;
+          break;
+        }
         MessageHubInfo hub{.id = static_cast<MessageHubId>(msg->hub()->id())};
         if (msg->hub()->details_type() ==
-            fbs::MessageHubDetails::VendorHubInfo) {
+                fbs::MessageHubDetails::VendorHubInfo &&
+            msg->hub()->details_as_VendorHubInfo() != nullptr) {
           hub.name = getStringFromByteVector(
               msg->hub()->details_as_VendorHubInfo()->name());
-        } else {
+        } else if (msg->hub()->details_type() ==
+                       fbs::MessageHubDetails::HubInfoResponse &&
+                   msg->hub()->details_as_HubInfoResponse() != nullptr) {
           hub.name = getStringFromByteVector(
               msg->hub()->details_as_HubInfoResponse()->name());
+        } else {
+          LOGE("RegisterMessageHub invalid or missing details");
+          success = false;
+          break;
         }
         if (msg->hub()->sharedDataCapabilities() != nullptr) {
           hub.sharedDataCapabilities = {
@@ -362,14 +390,21 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       }
 
       case fbs::ChreMessage::RegisterEndpoint: {
-        const auto *fbsEndpoint =
-            static_cast<const fbs::RegisterEndpoint *>(container->message())
-                ->endpoint();
+        const auto *regEndpoint =
+            static_cast<const fbs::RegisterEndpoint *>(container->message());
+        if (regEndpoint->endpoint() == nullptr ||
+            regEndpoint->endpoint()->id() == nullptr) {
+          LOGE("RegisterEndpoint missing endpoint or ID");
+          success = false;
+          break;
+        }
+        const auto *fbsEndpoint = regEndpoint->endpoint();
         auto *maybeName = getStringFromByteVector(fbsEndpoint->name());
         auto *maybeTag = getStringFromByteVector(fbsEndpoint->tag());
 
         std::optional<SharedDataSupportVersion> sharedDataSupportVersion;
-        if (fbsEndpoint->sharedDataSupportVersion() != nullptr) {
+        if (fbsEndpoint->sharedDataSupportVersion() != nullptr &&
+            fbsEndpoint->sharedDataSupportVersion()->version() != nullptr) {
           sharedDataSupportVersion = SharedDataSupportVersion{
               .version = {.major = fbsEndpoint->sharedDataSupportVersion()
                                        ->version()
@@ -397,6 +432,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
             LOG_OOM();
           } else {
             for (const auto &service : *fbsEndpoint->services()) {
+              if (service == nullptr) continue;
               auto *serviceDescriptor =
                   getStringFromByteVector(service->descriptor());
               if (!serviceDescriptor) continue;
@@ -421,6 +457,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::UnregisterEndpoint: {
         const auto *msg =
             static_cast<const fbs::UnregisterEndpoint *>(container->message());
+        if (msg->endpoint() == nullptr) {
+          LOGE("UnregisterEndpoint missing endpoint");
+          success = false;
+          break;
+        }
         getHostHubManager().unregisterEndpoint(msg->endpoint()->hubId(),
                                                msg->endpoint()->id());
         break;
@@ -429,6 +470,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::OpenEndpointSessionRequest: {
         const auto *msg = static_cast<const fbs::OpenEndpointSessionRequest *>(
             container->message());
+        if (msg->fromEndpoint() == nullptr || msg->toEndpoint() == nullptr) {
+          LOGE("OpenEndpointSessionRequest missing endpoints");
+          success = false;
+          break;
+        }
         getHostHubManager().openSession(
             msg->fromEndpoint()->hubId(), msg->fromEndpoint()->id(),
             msg->toEndpoint()->hubId(), msg->toEndpoint()->id(),
@@ -455,6 +501,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::EndpointSessionMessage: {
         const auto *msg = static_cast<const fbs::EndpointSessionMessage *>(
             container->message());
+        if (msg->data() == nullptr) {
+          LOGE("EndpointSessionMessage data is missing");
+          success = false;
+          break;
+        }
         pw::span<const std::byte> data = {
             reinterpret_cast<const std::byte *>(msg->data()->data()),
             msg->data()->size()};
@@ -469,6 +520,12 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::RegisterDataFlowSink: {
         const auto *msg = static_cast<const fbs::RegisterDataFlowSink *>(
             container->message());
+        if (msg->dataFlowId() == nullptr || msg->sourceId() == nullptr ||
+            msg->sinkId() == nullptr) {
+          LOGE("RegisterDataFlowSink missing IDs");
+          success = false;
+          break;
+        }
         message::DataFlowSinkRegistration reg;
         reg.dataFlowId = {.hubId = static_cast<message::MessageHubId>(
                               msg->dataFlowId()->hubId()),
@@ -509,6 +566,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::UnregisterDataFlowSink: {
         const auto *msg = static_cast<const fbs::UnregisterDataFlowSink *>(
             container->message());
+        if (msg->dataFlowId() == nullptr || msg->endpointId() == nullptr) {
+          LOGE("UnregisterDataFlowSink missing IDs");
+          success = false;
+          break;
+        }
         message::DataFlowSinkUnregistration unreg;
         unreg.dataFlowId = {
             .hubId =
@@ -525,6 +587,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::DataFlowStopped: {
         const auto *msg =
             static_cast<const fbs::DataFlowStopped *>(container->message());
+        if (msg->dataFlowId() == nullptr) {
+          LOGE("DataFlowStopped missing dataFlowId");
+          success = false;
+          break;
+        }
         message::DataFlowStopped stopped;
         stopped.dataFlowId = {
             .hubId =
@@ -537,6 +604,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
             LOG_OOM();
           } else {
             for (const auto &id : *msg->destinationIds()) {
+              if (id == nullptr) continue;
               destinationEndpoints.push_back(
                   {static_cast<message::MessageHubId>(id->hubId()),
                    static_cast<message::EndpointId>(id->id())});
@@ -553,6 +621,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::DataFlowAlert: {
         const auto *msg =
             static_cast<const fbs::DataFlowAlert *>(container->message());
+        if (msg->dataFlowId() == nullptr) {
+          LOGE("DataFlowAlert missing dataFlowId");
+          success = false;
+          break;
+        }
         message::DataFlowAlert alert;
         alert.dataFlowId = {
             .hubId =
@@ -566,6 +639,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
             LOG_OOM();
           } else {
             for (const auto &id : *msg->receiverIds()) {
+              if (id == nullptr) continue;
               receiverEndpoints.push_back(
                   {static_cast<message::MessageHubId>(id->hubId()),
                    static_cast<message::EndpointId>(id->id())});
