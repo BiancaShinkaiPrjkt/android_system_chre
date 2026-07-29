@@ -369,15 +369,19 @@ DRAM_REGION_FUNCTION void handleUnloadNanoappCallback(uint16_t /*type*/,
 
   constexpr size_t kInitialBufferSize = 52;
   auto builder = MakeUnique<ChreFlatBufferBuilder>(kInitialBufferSize);
-  HostProtocolChre::encodeUnloadNanoappResponse(*builder, cbData->hostClientId,
-                                                cbData->transactionId, success);
-
-  if (!enqueueMessage(PendingMessage::createFromFlatBufferBuilder(
-          PendingMessageType::UnloadNanoappResponse, builder.get()))) {
-    LOGE("Failed to send unload response to host: %x transactionID: 0x%x",
-         cbData->hostClientId, cbData->transactionId);
+  if (builder.isNull()) {
+    LOGE("Couldn't allocate memory for unload response");
   } else {
-    builder.release();
+    HostProtocolChre::encodeUnloadNanoappResponse(
+        *builder, cbData->hostClientId, cbData->transactionId, success);
+
+    if (!enqueueMessage(PendingMessage::createFromFlatBufferBuilder(
+            PendingMessageType::UnloadNanoappResponse, builder.get()))) {
+      LOGE("Failed to send unload response to host: %x transactionID: 0x%x",
+           cbData->hostClientId, cbData->transactionId);
+    } else {
+      builder.release();
+    }
   }
 
   memoryFree(data);
