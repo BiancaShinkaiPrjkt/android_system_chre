@@ -33,6 +33,10 @@ DynamicVectorBase::DynamicVectorBase(DynamicVectorBase &&other)
 bool DynamicVectorBase::doReserve(size_t newCapacity, size_t elementSize) {
   bool success = (newCapacity <= mCapacity);
   if (!success) {
+    if (elementSize != 0 && newCapacity > SIZE_MAX / elementSize) {
+      return false;
+    }
+
     void *newData = memoryAlloc(newCapacity * elementSize);
     if (newData != nullptr) {
       if (mData != nullptr) {
@@ -57,7 +61,7 @@ size_t DynamicVectorBase::getNextGrowthCapacity() const {
   if (mCapacity == 0) {
     newCapacity = 1;
   } else if (mSize == mCapacity) {
-    newCapacity = mCapacity * 2;
+    newCapacity = (mCapacity > SIZE_MAX / 2) ? SIZE_MAX : mCapacity * 2;
   } else {
     newCapacity = mCapacity;
   }
