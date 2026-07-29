@@ -1063,13 +1063,15 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   /**
    * Specialized overwrite fast-forwarding for variable-data queues.
    *
+   * @param state [in, out] The state to simulate advancing from. The updated
+   * state should only be used on success.
    * @param offset The number of recent bytes to attempt to preserve. If not an
    * element boundary, the read index will be advanced to the nearest element
    * past it.
-   * @return See {@link #internal::ConsumerBase::checkState()} for error
-   * conditions.
+   * @return The number of bytes advanced, or an error status.
    */
-  pw::Status overwriteFastForward(size_t offset) override;
+  pw::Status overwriteFastForward(SimulatedState &state,
+                                  size_t offset) override;
 
   /**
    * Fast-forward to the nearest valid element boundary during overwrite.
@@ -1078,7 +1080,7 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * fast-forward was abandoned and we synced to producer, and
    * pw::Status::Aborted()/Internal() for other errors.
    */
-  pw::Status fastForwardToValidElement();
+  pw::Status fastForwardToValidElement(SimulatedState &state);
 
   /**
    * Skip through elements during overwrite handling until a threshold.
@@ -1093,7 +1095,8 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * fast-forward was abandoned and we synced to producer, and
    * pw::Status::Aborted()/Internal() for other errors.
    */
-  pw::Status resyncInFastForward(size_t minAdvance, size_t maxAdvance);
+  pw::Status resyncInFastForward(SimulatedState &state, size_t minAdvance,
+                                 size_t maxAdvance);
 
   /** syncToProducer() override that resets state specific to this type. */
   pw::Status syncToProducer() override {

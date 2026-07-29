@@ -244,6 +244,42 @@ void setPendingWrite(ProducerDesc &desc, uint32_t value);
  */
 uint32_t getPendingWrite(const ProducerDesc &desc);
 
+/**
+ * Sets the value of the writeIndexOnSkip field in BlockHeader reserved storage.
+ *
+ * @param block The block header.
+ * @param value The value to set for the writeIndexOnSkip field.
+ */
+void setWriteIndexOnSkip(BlockHeader &block, uint32_t value);
+
+/**
+ * @return The value of the writeIndexOnSkip field in BlockHeader reserved
+ * storage.
+ *
+ * @param block The block header.
+ */
+uint32_t getWriteIndexOnSkip(const BlockHeader &block);
+
+/**
+ * Sets the value of the epoch field in ProducerDesc reserved storage.
+ *
+ * This epoch field protects the combined writeIndex and indexCorrection fields
+ * so a consumer syncing to the producer can obtain a consistent value. It is
+ * not necessary for the vast majority of consumer writeIndex reads, which can
+ * just depend on an atomic read of the writeIndex.
+ *
+ * @param desc The producer descriptor.
+ * @param value The value to set for the epoch field.
+ */
+void setProducerDescEpoch(ProducerDesc &desc, uint32_t value);
+
+/**
+ * @return The value of the epoch field in ProducerDesc reserved storage.
+ *
+ * @param desc The producer descriptor.
+ */
+uint32_t getProducerDescEpoch(const ProducerDesc &desc);
+
 /** Base class for Producers of any ElementType. */
 class ProducerBase {
  public:
@@ -1073,7 +1109,7 @@ class ConsumerBase {
     uint32_t nextBlockOffset;
     // NOTE: This write index is only relevant when determining whether or not
     // to skip based off of the skip index.
-    uint32_t writeIndexFromDesc;
+    uint32_t writeIndexOnSkip;
     uint32_t baseIndex;
     uint32_t skipIndex;
     uint32_t readInBlock = 0;
@@ -1086,6 +1122,27 @@ class ConsumerBase {
     ConsumerBase *self;
     explicit ScopedEpochUpdate(ConsumerBase &_self);
     ~ScopedEpochUpdate();
+  };
+
+  /**
+   * A state snapshot that can be used to advance over the queue without
+   * updating the consumer's shared memory state.
+   */
+  struct SimulatedState {
+    BlockHeaderData headBlock;
+    uint32_t readIndex;
+    uint32_t correction;
+    uint32_t blockIndex;
+    uint32_t advanceOverReadIndex = 0;
+
+    explicit SimulatedState(ConsumerBase &consumer)
+        : headBlock(consumer.mHeadBlock),
+          readIndex(consumer.mDesc->readIndex),
+          correction(static_cast<uint32_t>(consumer.mDesc->indexCorrection)),
+          blockIndex((readIndex + correction) % consumer.kBlockCapacity) {
+      consumer.updateBlockHeaderData(headBlock, blockIndex,
+                                     /*advanceOverReadIndex=*/0);
+    }
   };
 
   /**
@@ -1233,9 +1290,13 @@ class ConsumerBase {
   /**
    * Fast-forwards the read index during overwrite recovery.
    *
+   * @param state [in, out] The state to simulate advancing from. The output
+   * should only be used on success.
    * @param offset The number of recent bytes to attempt to preserve.
+   * @return pw::OkStatus() on success. See {@link
+   * #ConsumerBase::handleOverwrite()} for error conditions.
    */
-  virtual pw::Status overwriteFastForward(size_t offset);
+  virtual pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
 
   /** Syncs to the producer. */
   virtual pw::Status syncToProducer();
@@ -1273,7 +1334,7 @@ class ConsumerBase {
   pw::Result<ProducerDesc *> getProducerDesc();
 
   /** @return The current queue capacity in bytes. */
-  size_t capacity();
+  size_t capacity(std::optional<uint32_t> epoch = {});
 
   /** Disables this instance and notifies the producer. */
   void disableAndNotify();
