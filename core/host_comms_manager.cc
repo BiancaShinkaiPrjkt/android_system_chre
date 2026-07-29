@@ -465,7 +465,7 @@ void HostCommsManager::freeMessageToHost(MessageToHost *msgToHost) {
   CHRE_ASSERT(eventLoop != nullptr);
   if (msgToHost->toHostData.nanoappFreeFunction != nullptr) {
     GlobalApiUnlockGuard lock;
-    eventLoop->invokeMessageFreeFunction(
+    eventLoop->invokeMessageFreeCbByAppId(
         msgToHost->appId, msgToHost->toHostData.nanoappFreeFunction,
         msgToHost->message.data(), msgToHost->message.size());
   }

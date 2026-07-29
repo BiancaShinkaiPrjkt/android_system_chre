@@ -149,9 +149,9 @@ class EventLoop : public NonCopyable {
    * @param message Pointer to the message data
    * @param messageSize Size of the message
    */
-  void invokeMessageFreeFunction(uint64_t appId,
-                                 chreMessageFreeFunction *freeFunction,
-                                 void *message, size_t messageSize);
+  void invokeMessageFreeCbByAppId(uint64_t appId,
+                                  chreMessageFreeFunction *freeFunction,
+                                  void *message, size_t messageSize);
 
   /**
    * Invokes a message to host free callback supplied by the given nanoapp

@@ -640,9 +640,9 @@ void ChreMessageHubManager::handleMessageFreeCallback(uint16_t /* type */,
     return;
   }
 
-  eventLoop->invokeMessageFreeFunction(record->metadata.nanoappId,
-                                       record->metadata.freeCallback,
-                                       record->message, record->messageSize);
+  eventLoop->invokeMessageFreeCbByAppId(record->metadata.nanoappId,
+                                        record->metadata.freeCallback,
+                                        record->message, record->messageSize);
 }
 
 void ChreMessageHubManager::onSessionStateChanged(

@@ -146,9 +146,9 @@ void EventLoop::unregisterEventForNanoapp(uint16_t instanceId,
   }
 }
 
-void EventLoop::invokeMessageFreeFunction(uint64_t appId,
-                                          chreMessageFreeFunction *freeFunction,
-                                          void *message, size_t messageSize) {
+void EventLoop::invokeMessageFreeCbByAppId(
+    uint64_t appId, chreMessageFreeFunction *freeFunction, void *message,
+    size_t messageSize) {
   Nanoapp *nanoapp = lookupAppByAppId(appId);
   if (nanoapp == nullptr) {
     LOGE("Couldn't find app 0x%016" PRIx64 " for message free callback", appId);
