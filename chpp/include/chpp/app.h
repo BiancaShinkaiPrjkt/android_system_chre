@@ -937,6 +937,13 @@ void chppCloseOpenRequests(struct ChppEndpointState *endpointState,
                            enum ChppEndpointType type, bool clearOnly);
 
 /**
+ * Closes any remaining open requests by simulating a response with a specific error.
+ */
+void chppCloseOpenRequestsWithError(struct ChppEndpointState *endpointState,
+                                    enum ChppEndpointType type, bool clearOnly,
+                                    uint8_t error);
+
+/**
  * Schedules a timer for the given endpoint.
  *
  * @param endpointState State of the endpoint.
