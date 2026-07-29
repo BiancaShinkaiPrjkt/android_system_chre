@@ -273,6 +273,10 @@ chre_make() {
   # Making the target
   make OPT_LEVEL=s -j$(nproc) $CHRE_BUILD_TARGET || return 1
 
+  if [[ $CHRE_TARGET_TYPE == "libchre" ]]; then
+    return 0
+  fi
+
   # Getting the .so file
   local so_files=(./out/$CHRE_BUILD_TARGET/*.so)
   if [[ ${#so_files[@]} -eq 0 ]]; then
@@ -325,6 +329,11 @@ chre_make() {
 #   All arguments are passed directly to the flash.py script.
 #######################################
 chre_flash() {
+  if [[ $CHRE_TARGET_TYPE == "libchre" ]]; then
+    echo "Error: chre_flash is not supported for libchre target." >&2
+    return 1
+  fi
+
   chre_make || return 1
   python3 "$CHRE_DEV_SCRIPT_PATH/flash.py" "$@"
 }
