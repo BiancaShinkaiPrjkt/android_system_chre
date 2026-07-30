@@ -44,6 +44,9 @@ void validateScanResult(const ChppWifiScanResult &chppAp,
   EXPECT_EQ(chppAp.rssiChain0, chreAp.rssiChain0);
   EXPECT_EQ(chppAp.rssiChain1, chreAp.rssiChain1);
   EXPECT_EQ(decodeMode ? chreAp.reserved0[0] : chppAp.reserved0[0], 0);
+  EXPECT_EQ(chppAp.venueType, chreAp.venueType);
+  EXPECT_EQ(chppAp.venueGroup, chreAp.venueGroup);
+  EXPECT_EQ(chppAp.venueInfo, chreAp.venueInfo);
 
   for (size_t i = 0;
        i < (decodeMode ? sizeof(chreAp.reserved) : sizeof(chppAp.reserved));
@@ -523,6 +526,8 @@ TEST(WifiConvert, SingleResult) {
       .rssiChain0 = -37,
       .rssiChain1 = -42,
       .reserved0 = {0xA5},
+      .venueType = 2,
+      .venueGroup = 1,
       .reserved = {0xA5, 0xA5, 0xA5, 0xA5},
   };
   const chreWifiScanEvent chreEvent = {
