@@ -710,7 +710,7 @@ class Consumer : protected internal::ConsumerBase {
            internal::ConsumerDesc &desc, RemoteNotifyFn remoteNotifyFn,
            MemoryAccess *memAccess)
       : Base(region, queue, desc, internal::blockLayout<ElementType>(0),
-             offsetof(internal::Block<ElementType>, data),
+             offsetof(internal::Block<ElementType>, data), sizeof(ElementType),
              std::move(remoteNotifyFn), memAccess) {}
 };
 

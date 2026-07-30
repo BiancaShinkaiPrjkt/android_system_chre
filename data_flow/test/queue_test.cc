@@ -3541,5 +3541,117 @@ TEST_F(QueueTest, ProducerDescPendingWriteHelpers) {
   EXPECT_EQ(internal::getPendingWrite(desc), 0xFFFFFFFFu);
 }
 
+TEST_F(QueueTest, LoadBlockHeaderValidationBaseIndex) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  EXPECT_EQ(mProducer->push(42), pw::OkStatus());
+
+  ProducerPeer peer(*mProducer);
+  auto *currBlockNode = peer.currBlock();
+  ASSERT_NE(currBlockNode, nullptr);
+
+  // Corrupt baseIndex to an unaligned value (1 % 4 != 0)
+  ::chre::AtomicUint32Ref(currBlockNode->blockHeader->baseIndex).store(1);
+  EXPECT_EQ(mConsumers[0].pop().status(), pw::Status::Internal());
+  EXPECT_EQ(mConsumers[0].checkState(), pw::Status::FailedPrecondition());
+}
+
+TEST_F(QueueTest, LoadBlockHeaderValidationBaseIndexOutOfRange) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  EXPECT_EQ(mProducer->push(42), pw::OkStatus());
+
+  ProducerPeer peer(*mProducer);
+  auto *currBlockNode = peer.currBlock();
+  ASSERT_NE(currBlockNode, nullptr);
+
+  // Corrupt baseIndex to an out-of-range value (> kBlockCapacity - sizeof(int))
+  uint32_t invalidBase = static_cast<uint32_t>(peer.rawBlockCapacity());
+  ::chre::AtomicUint32Ref(currBlockNode->blockHeader->baseIndex).store(invalidBase);
+  EXPECT_EQ(mConsumers[0].pop().status(), pw::Status::Internal());
+  EXPECT_EQ(mConsumers[0].checkState(), pw::Status::FailedPrecondition());
+}
+
+TEST_F(QueueTest, LoadBlockHeaderValidationSkipIndexInvalid) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  EXPECT_EQ(mProducer->push(42), pw::OkStatus());
+
+  ProducerPeer peer(*mProducer);
+  auto *currBlockNode = peer.currBlock();
+  ASSERT_NE(currBlockNode, nullptr);
+
+  // Corrupt skipIndex to an invalid sentinel value (> kBlockCapacity + 1)
+  uint32_t invalidSkip = static_cast<uint32_t>(kBlockCapacity + 2);
+  ::chre::AtomicUint32Ref(currBlockNode->blockHeader->skipIndex).store(invalidSkip);
+  EXPECT_EQ(mConsumers[0].pop().status(), pw::Status::Internal());
+  EXPECT_EQ(mConsumers[0].checkState(), pw::Status::FailedPrecondition());
+}
+
+TEST_F(QueueTest, LoadBlockHeaderValidationSkipIndexUnaligned) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  EXPECT_EQ(mProducer->push(42), pw::OkStatus());
+
+  ProducerPeer peer(*mProducer);
+  auto *currBlockNode = peer.currBlock();
+  ASSERT_NE(currBlockNode, nullptr);
+
+  // Corrupt skipIndex to an unaligned value (1 <= kBlockCapacity but 1 % 4 != 0)
+  ::chre::AtomicUint32Ref(currBlockNode->blockHeader->skipIndex).store(1);
+  EXPECT_EQ(mConsumers[0].pop().status(), pw::Status::Internal());
+  EXPECT_EQ(mConsumers[0].checkState(), pw::Status::FailedPrecondition());
+}
+
+TEST_F(QueueTest, UntypedConsumerCreateValidation) {
+  // Test UntypedConsumer::createLocal with local producer
+  {
+    initLocalProducer(kEmptyLocalNotifyArgs);
+
+    ConsumerPolicyBuilder policyBuilder;
+    auto localDescOffset = mProducer->getConsumerManager().addConsumer(
+        getId(0), policyBuilder);
+    ASSERT_EQ(localDescOffset.status(), pw::OkStatus());
+
+    auto localConsumer = UntypedConsumer::createLocal(
+        {.base = base(), .size = size()}, mProducer->getQueueOffset(),
+        *localDescOffset, kEmptyLocalNotifyArgs);
+    ASSERT_EQ(localConsumer.status(), pw::OkStatus());
+    EXPECT_EQ(localConsumer->getElementSize(), sizeof(int));
+    EXPECT_EQ(localConsumer->getElementAlignment(), alignof(int));
+  }
+
+  // Test UntypedConsumer::createRemote with remote producer
+  {
+    mProducer.reset();
+    RemoteNotifyArgs prodNotifyArgs = {.fn = getEmptyRemoteNotifyFn(),
+                                       .id = getId(0)};
+    initRemoteProducer(std::move(prodNotifyArgs));
+
+    ConsumerPolicyBuilder policyBuilder;
+    auto remoteDescOffset = mProducer->getConsumerManager().addConsumer(
+        getId(1), policyBuilder);
+    ASSERT_EQ(remoteDescOffset.status(), pw::OkStatus());
+
+    RemoteNotifyArgs consNotifyArgs = {.fn = getEmptyRemoteNotifyFn(),
+                                       .id = getId(1)};
+    auto remoteConsumer = UntypedConsumer::createRemote(
+      {.base = base(), .size = size()}, /*descRegion=*/std::nullopt,
+      mProducer->getQueueOffset(), *remoteDescOffset,
+      std::move(consNotifyArgs));
+    ASSERT_EQ(remoteConsumer.status(), pw::OkStatus());
+    EXPECT_EQ(remoteConsumer->getElementSize(), sizeof(int));
+    EXPECT_EQ(remoteConsumer->getElementAlignment(), alignof(int));
+  }
+}
+
 }  // namespace
 }  // namespace android::contexthub::data_flow
