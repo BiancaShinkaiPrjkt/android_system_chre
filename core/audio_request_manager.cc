@@ -181,12 +181,14 @@ bool AudioRequestManager::doConfigureSource(uint16_t instanceId,
                                             uint32_t handle, bool enable,
                                             uint32_t numSamples,
                                             Nanoseconds deliveryInterval) {
+  AudioRequestList &requestList = mAudioRequestLists[handle];
+  requestList.nextAudioRequest = nullptr;
+
   size_t requestIndex;
   size_t requestInstanceIdIndex;
   auto *audioRequest = findAudioRequestByInstanceId(
       handle, instanceId, &requestIndex, &requestInstanceIdIndex);
 
-  AudioRequestList &requestList = mAudioRequestLists[handle];
   size_t lastNumRequests = requestList.requests.size();
 
   bool success = false;
@@ -219,16 +221,17 @@ bool AudioRequestManager::doConfigureSource(uint16_t instanceId,
   }
 
   if (success) {
-    if (EventLoopManagerSingleton::get()->getSettingManager().getSettingEnabled(
-            Setting::MICROPHONE)) {
-      scheduleNextAudioDataEvent(handle);
-      updatePlatformHandleEnabled(handle, lastNumRequests);
-    } else if (enable) {
+    if (!EventLoopManagerSingleton::get()
+             ->getSettingManager()
+             .getSettingEnabled(Setting::MICROPHONE) &&
+        enable) {
       LOGW("Audio request from instanceId %" PRIu16 " for handle %" PRIu32
            " deferred until mic setting is enabled",
            instanceId, handle);
     }
   }
+  updatePlatformHandleEnabled(handle, lastNumRequests);
+  scheduleNextAudioDataEvent(handle);
 
   return success;
 }
@@ -403,18 +406,17 @@ void AudioRequestManager::handleAudioAvailabilitySync(uint32_t handle,
 }
 
 void AudioRequestManager::scheduleNextAudioDataEvent(uint32_t handle) {
-  if (!EventLoopManagerSingleton::get()->getSettingManager().getSettingEnabled(
-          Setting::MICROPHONE)) {
-    LOGD("Mic access disabled, doing nothing");
-    return;
-  }
-
   auto &reqList = mAudioRequestLists[handle];
   AudioRequest *nextRequest = findNextAudioRequest(handle);
 
   // Clear the next request and it will be reset below if needed.
   reqList.nextAudioRequest = nullptr;
-  if (reqList.available && (nextRequest != nullptr)) {
+
+  bool micEnabled =
+      EventLoopManagerSingleton::get()->getSettingManager().getSettingEnabled(
+          Setting::MICROPHONE);
+
+  if (micEnabled && reqList.available && (nextRequest != nullptr)) {
     Nanoseconds curTime = SystemTime::getMonotonicTime();
     Nanoseconds eventDelay = Nanoseconds(0);
     if (nextRequest->nextEventTimestamp > curTime) {
@@ -444,13 +446,15 @@ void AudioRequestManager::postAudioSamplingChangeEvent(uint16_t instanceId,
                                                        bool available,
                                                        bool suspended) {
   auto *event = memoryAlloc<struct chreAudioSourceStatusEvent>();
-  event->handle = handle;
-  event->status.enabled = true;
-  event->status.suspended = !available || suspended;
+  if (event != nullptr) {
+    event->handle = handle;
+    event->status.enabled = true;
+    event->status.suspended = !available || suspended;
 
-  EventLoopManagerSingleton::get()->postEventOrDie(
-      CHRE_EVENT_AUDIO_SAMPLING_CHANGE, event, freeEventDataCallback,
-      instanceId);
+    EventLoopManagerSingleton::get()->postEventOrDie(
+        CHRE_EVENT_AUDIO_SAMPLING_CHANGE, event, freeEventDataCallback,
+        instanceId);
+  }
 }
 
 void AudioRequestManager::postAudioDataEventFatal(
@@ -505,16 +509,9 @@ void AudioRequestManager::onSettingChanged(Setting setting, bool enabled) {
     for (size_t i = 0; i < mAudioRequestLists.size(); ++i) {
       uint32_t handle = static_cast<uint32_t>(i);
       if (mAudioRequestLists[i].available) {
-        if (!enabled) {
-          LOGD("Canceling data event request for handle %" PRIu32, handle);
-          postAudioSamplingChangeEvents(handle, true /* suspended */);
-          mPlatformAudio.cancelAudioDataEventRequest(handle);
-        } else {
-          LOGD("Scheduling data event for handle %" PRIu32, handle);
-          postAudioSamplingChangeEvents(handle, false /* suspended */);
-          scheduleNextAudioDataEvent(handle);
-        }
+        postAudioSamplingChangeEvents(handle, !enabled /* suspended */);
       }
+      scheduleNextAudioDataEvent(handle);
     }
   }
 }

@@ -70,7 +70,7 @@ int dlinit(void *handle) {
 void dlclosebinary(void *handle) {
   if (handle != nullptr) {
     auto *loader = reinterpret_cast<chre::NanoappLoader *>(handle);
-    loader->clearBinaryPointers();
+    loader->clearBinaryPointersAndSizes();
   }
 }
 

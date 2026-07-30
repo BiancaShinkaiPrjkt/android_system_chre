@@ -516,10 +516,40 @@ void NanoappLoader::close() {
   freeAllocatedData();
 }
 
-void NanoappLoader::clearBinaryPointers() {
+void NanoappLoader::clearBinaryPointersAndSizes() {
+  if (mSectionHeadersPtr != nullptr) {
+    SectionHeader *initHeader = getSectionHeader(kInitArrayName);
+    if (initHeader != nullptr) {
+      mInitArrayAddr = initHeader->sh_addr;
+      mInitArraySize = initHeader->sh_size;
+    }
+
+    SectionHeader *finiHeader = getSectionHeader(kFiniArrayName);
+    if (finiHeader != nullptr) {
+      mFiniArrayAddr = finiHeader->sh_addr;
+      mFiniArraySize = finiHeader->sh_size;
+    }
+
+    SectionHeader *tokenHeader = getSectionHeader(kTokenTableName);
+    if (tokenHeader != nullptr) {
+      mTokenDatabaseOffset = tokenHeader->sh_offset;
+      mTokenDatabaseSize = tokenHeader->sh_size;
+    }
+
+    memoryFreeDram(mSectionHeadersPtr);
+    mSectionHeadersPtr = nullptr;
+    mNumSectionHeaders = 0;
+    memoryFreeDram(mSectionNamesPtr);
+    mSectionNamesPtr = nullptr;
+    mSectionNamesSize = 0;
+  }
+
   mBinary = nullptr;
+  mBinaryLen = 0;
   mDynamicStringTablePtr = nullptr;
+  mDynamicStringTableSize = 0;
   mDynamicSymbolTablePtr = nullptr;
+  mDynamicSymbolTableSize = 0;
 }
 
 void *NanoappLoader::findSymbolByName(const char *name) {
@@ -560,25 +590,18 @@ bool NanoappLoader::callInitArray() {
   // TODO(b/151847750): ELF can have other sections like .init, .preinit, .fini
   // etc. Be sure to look for those if they end up being something that should
   // be supported for nanoapps.
-  for (size_t i = 0; i < mNumSectionHeaders; ++i) {
-    const char *name = getSectionHeaderName(mSectionHeadersPtr[i].sh_name);
-    if (strncmp(name, kInitArrayName, strlen(kInitArrayName)) == 0) {
-      if (mSectionHeadersPtr[i].sh_size > 0 &&
-          (!mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr) ||
-           mSectionHeadersPtr[i].sh_size >
-               ~static_cast<ElfAddr>(0) - mSectionHeadersPtr[i].sh_addr ||
-           !mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr +
-                               mSectionHeadersPtr[i].sh_size - 1))) {
-        LOGE("init_array is out of bounds");
-        success = false;
-        break;
-      }
+  if (mInitArraySize > 0) {
+    if (!mMapping.isValidVa(mInitArrayAddr) ||
+        mInitArraySize > ~static_cast<ElfAddr>(0) - mInitArrayAddr ||
+        !mMapping.isValidVa(mInitArrayAddr + mInitArraySize - 1)) {
+      LOGE("init_array is out of bounds");
+      success = false;
+    } else {
       LOGV("Parsing %zu init functions",
-           static_cast<size_t>(mSectionHeadersPtr[i].sh_size) /
-               sizeof(uintptr_t));
-      auto initArray = mMapping.getPhyAddrOf(mSectionHeadersPtr[i].sh_addr);
+           static_cast<size_t>(mInitArraySize) / sizeof(uintptr_t));
+      auto initArray = mMapping.getPhyAddrOf(mInitArrayAddr);
       uintptr_t offset = 0;
-      while (offset < mSectionHeadersPtr[i].sh_size) {
+      while (offset < mInitArraySize) {
         auto *funcPtr = reinterpret_cast<ElfAddr *>(initArray + offset);
         auto initFunction = static_cast<uintptr_t>(*funcPtr);
         LOGV("Invoking init function at 0x%p", funcPtr);
@@ -589,7 +612,6 @@ bool NanoappLoader::callInitArray() {
           break;
         }
       }
-      break;
     }
   }
 
@@ -606,7 +628,9 @@ uintptr_t NanoappLoader::roundDownToAlign(uintptr_t virtualAddr,
 
 void NanoappLoader::freeAllocatedData() {
   memoryFreeDram(mSectionHeadersPtr);
+  mSectionHeadersPtr = nullptr;
   memoryFreeDram(mSectionNamesPtr);
+  mSectionNamesPtr = nullptr;
   mDynamicSymbolTablePtr = nullptr;
   mDynamicSymbolTableSize = 0;
 }
@@ -933,47 +957,32 @@ void NanoappLoader::callAtexitFunctions() {
 }
 
 void NanoappLoader::callTerminatorArray() {
-  for (size_t i = 0; i < mNumSectionHeaders; ++i) {
-    const char *name = getSectionHeaderName(mSectionHeadersPtr[i].sh_name);
-    if (strncmp(name, kFiniArrayName, strlen(kFiniArrayName)) == 0) {
-      if (mSectionHeadersPtr[i].sh_size > 0 &&
-          (!mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr) ||
-           mSectionHeadersPtr[i].sh_size >
-               ~static_cast<ElfAddr>(0) - mSectionHeadersPtr[i].sh_addr ||
-           !mMapping.isValidVa(mSectionHeadersPtr[i].sh_addr +
-                               mSectionHeadersPtr[i].sh_size - 1))) {
-        LOGE("fini_array is out of bounds");
-        break;
-      }
+  if (mFiniArraySize > 0) {
+    if (!mMapping.isValidVa(mFiniArrayAddr) ||
+        mFiniArraySize > ~static_cast<ElfAddr>(0) - mFiniArrayAddr ||
+        !mMapping.isValidVa(mFiniArrayAddr + mFiniArraySize - 1)) {
+      LOGE("fini_array is out of bounds");
+    } else {
       LOGV("Parsing %zu fini_array functions",
-           static_cast<size_t>(mSectionHeadersPtr[i].sh_size));
-      auto finiArray = mMapping.getPhyAddrOf(mSectionHeadersPtr[i].sh_addr);
+           static_cast<size_t>(mFiniArraySize));
+      auto finiArray = mMapping.getPhyAddrOf(mFiniArrayAddr);
       uintptr_t offset = 0;
-      while (offset < mSectionHeadersPtr[i].sh_size) {
+      while (offset < mFiniArraySize) {
         auto *funcPtr = reinterpret_cast<ElfAddr *>(finiArray + offset);
         auto finiFunction = static_cast<uintptr_t>(*funcPtr);
         LOGV("Invoking fini function at 0x%p", funcPtr);
         ((void (*)())finiFunction)();
         offset += sizeof(finiFunction);
       }
-      break;
     }
   }
 }
 
 void NanoappLoader::getTokenDatabaseSectionInfo(uint32_t *offset,
                                                 size_t *size) {
-  // Find token database.
-  SectionHeader *pwTokenTableHeader = getSectionHeader(kTokenTableName);
-  if (pwTokenTableHeader != nullptr) {
-    if (pwTokenTableHeader->sh_size != 0) {
-      *size = pwTokenTableHeader->sh_size;
-      *offset = pwTokenTableHeader->sh_offset;
-    } else {
-      LOGE("Found empty token database");
-      *size = 0;
-      *offset = 0;
-    }
+  if (mTokenDatabaseSize != 0) {
+    *size = mTokenDatabaseSize;
+    *offset = mTokenDatabaseOffset;
   } else {
     *size = 0;
     *offset = 0;

@@ -157,21 +157,30 @@ uint8_t LogMessageParser::getLogLevelFromMetadata(uint8_t metadata) {
 
 void LogMessageParser::log(const uint8_t *logBuffer, size_t logBufferSize) {
   size_t bufferIndex = 0;
-  while (bufferIndex < logBufferSize) {
+  while (bufferIndex + sizeof(LogMessage) < logBufferSize) {
     const LogMessage *message =
         reinterpret_cast<const LogMessage *>(&logBuffer[bufferIndex]);
     uint64_t timeNs = le64toh(message->timestampNanos);
+    size_t maxLogMessageLen = logBufferSize - bufferIndex - sizeof(LogMessage);
+    size_t logMessageSize = strnlen(message->logMessage, maxLogMessageLen);
+    if (logMessageSize >= maxLogMessageLen ||
+        message->logMessage[logMessageSize] != '\0') {
+      LOGE("Dropping string log due to invalid buffer structure");
+      return;
+    }
     emitLogMessage(message->logLevel, timeNs / kOneMillisecondInNanoseconds,
                    message->logMessage);
-    bufferIndex += sizeof(LogMessage) +
-                   strnlen(message->logMessage, logBufferSize - bufferIndex) +
-                   1;
+    bufferIndex += sizeof(LogMessage) + logMessageSize + 1;
   }
 }
 
 std::optional<size_t>
 LogMessageParser::parseAndEmitTokenizedLogMessageAndGetSize(
     const LogMessageV2 *message, size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kSystemTokenizedLogOffset) {
+    LOGE("Dropping log due to log message size exceeds the end of log buffer");
+    return std::nullopt;
+  }
   auto detokenizer = mSystemDetokenizer.get();
   auto *encodedLog = reinterpret_cast<const EncodedLog *>(message->logMessage);
   size_t logMessageSize = encodedLog->size + kSystemTokenizedLogOffset;
@@ -195,6 +204,10 @@ LogMessageParser::parseAndEmitTokenizedLogMessageAndGetSize(
 std::optional<size_t>
 LogMessageParser::parseAndEmitNanoappTokenizedLogMessageAndGetSize(
     const LogMessageV2 *message, size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kNanoappTokenizedLogOffset) {
+    LOGE("Dropping log due to log message size exceeds the end of log buffer");
+    return std::nullopt;
+  }
   std::lock_guard<std::mutex> lock(mNanoappMutex);
   auto *tokenizedLog =
       reinterpret_cast<const NanoappTokenizedLog *>(message->logMessage);
@@ -208,7 +221,7 @@ LogMessageParser::parseAndEmitNanoappTokenizedLogMessageAndGetSize(
     return std::nullopt;
   } else if (logMessageSize > maxLogMessageLen) {
     LOGE("Dropping log due to log message size exceeds the end of log buffer");
-    logMessageSize = maxLogMessageLen;
+    return std::nullopt;
   } else {
     auto detokenizer = detokenizerIter->second.detokenizer.get();
     DetokenizedString detokenizedString =
@@ -222,6 +235,10 @@ LogMessageParser::parseAndEmitNanoappTokenizedLogMessageAndGetSize(
 
 std::optional<size_t> LogMessageParser::parseAndEmitStringLogMessageAndGetSize(
     const LogMessageV2 *message, size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kStringLogOverhead) {
+    LOGE("Dropping string log due to invalid buffer structure");
+    return std::nullopt;
+  }
   maxLogMessageLen = maxLogMessageLen - kStringLogOverhead;
   size_t logMessageSize = strnlen(message->logMessage, maxLogMessageLen);
   if (message->logMessage[logMessageSize] != '\0') {
