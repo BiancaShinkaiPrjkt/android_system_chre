@@ -43,6 +43,7 @@ void validateScanResult(const ChppWifiScanResult &chppAp,
   EXPECT_EQ(chppAp.radioChain, chreAp.radioChain);
   EXPECT_EQ(chppAp.rssiChain0, chreAp.rssiChain0);
   EXPECT_EQ(chppAp.rssiChain1, chreAp.rssiChain1);
+  EXPECT_EQ(decodeMode ? chreAp.reserved0[0] : chppAp.reserved0[0], 0);
 
   for (size_t i = 0;
        i < (decodeMode ? sizeof(chreAp.reserved) : sizeof(chppAp.reserved));
@@ -472,7 +473,14 @@ void validateNanSessionTerminatedEvent(
   chreWifiNanSessionTerminatedEvent *decodedEvent =
       chppWifiNanSessionTerminatedEventToChre(chppEvent, outputSize);
   ASSERT_NE(decodedEvent, nullptr);
-  EXPECT_TRUE(0 == std::memcmp(&event, decodedEvent, sizeof(event)));
+  EXPECT_EQ(chppEvent->id, event.id);
+  EXPECT_EQ(chppEvent->reason, event.reason);
+  EXPECT_EQ(decodedEvent->id, event.id);
+  EXPECT_EQ(decodedEvent->reason, event.reason);
+  for (size_t i = 0; i < sizeof(chppEvent->reserved); i++) {
+    EXPECT_EQ(chppEvent->reserved[i], 0);
+    EXPECT_EQ(decodedEvent->reserved[i], 0);
+  }
 }
 
 }  // anonymous namespace
@@ -514,6 +522,8 @@ TEST(WifiConvert, SingleResult) {
       .radioChain = CHRE_WIFI_RADIO_CHAIN_0 | CHRE_WIFI_RADIO_CHAIN_1,
       .rssiChain0 = -37,
       .rssiChain1 = -42,
+      .reserved0 = {0xA5},
+      .reserved = {0xA5, 0xA5, 0xA5, 0xA5},
   };
   const chreWifiScanEvent chreEvent = {
       .version = 200,  // ignored
@@ -720,8 +730,8 @@ TEST(WifiConvert, NanSessionLostEvent) {
 }
 
 TEST(WifiConvert, NanSessionTerminatedEvent) {
-  struct chreWifiNanSessionTerminatedEvent event = {.id = 0xc001,
-                                                    .reason = CHRE_ERROR};
+  struct chreWifiNanSessionTerminatedEvent event = {
+      .id = 0xc001, .reason = CHRE_ERROR, .reserved = {0xA5, 0xA5, 0xA5}};
   validateNanSessionTerminatedEvent(event);
 }
 
