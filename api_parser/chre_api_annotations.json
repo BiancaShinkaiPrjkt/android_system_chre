@@ -136,6 +136,16 @@
         ]
       },
       {
+        "name": "chreWwanExtCellInfoPerRat",
+        "annotations": [
+          {
+            "field": "reserved",
+            "annotation": "fixed_value",
+            "value": "0"
+          }
+        ]
+      },
+      {
         "name": "chreWwanCellIdentityGsm",
         "annotations": [
           {

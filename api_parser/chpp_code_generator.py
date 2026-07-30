@@ -547,6 +547,14 @@ class CodeGenerator:
                 member_info['name'], array_index)
             input_variable = '{}In{}'.format(member_info['name'], array_index)
 
+        for ann in member_info['annotations']:
+            if ann['annotation'] == 'fixed_value':
+                if self._is_array_type(member_info['type']):
+                    return 'memset(&{}, {}, sizeof({}));\n'.format(
+                        output_variable, ann['value'], output_variable)
+                else:
+                    return '{} = {};\n'.format(output_variable, ann['value'])
+
         if member_info['is_nested_type']:
             chre_type = member_info['nested_type_name']
             if self.api.structs_and_unions[chre_type]['is_union']:

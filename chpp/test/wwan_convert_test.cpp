@@ -831,4 +831,47 @@ TEST(WwanConvert, EncodeDecodeNrCell) {
   testSingleCellRoundTrip(&kChreResultNrCell);
 }
 
+TEST(WwanConvert, EncodeDecodeLteExtCellInfoReservedZeroed) {
+  const chreWwanExtCellInfo chreExtLteCell = {
+      .extCellInfo =
+          {
+              .reserved = {0xDEADBEEF, 0xCAFEBABE},
+          },
+  };
+  const chreWwanCellInfoResult chreResult = {
+      .version = CHRE_WWAN_CELL_INFO_RESULT_VERSION,
+      .errorCode = 0,
+      .cellInfoCount = 1,
+      .reserved = 0,
+      .cookie = nullptr,
+      .cells = &kChreCells[0],  // LTE cell
+      .extCellInfo = &chreExtLteCell,
+  };
+
+  ChppWwanCellInfoResultWithHeader *chppWithHeader = nullptr;
+  size_t outputSize = 0;
+  bool result =
+      chppWwanCellInfoResultFromChre(&chreResult, &chppWithHeader, &outputSize);
+  ASSERT_TRUE(result);
+  ASSERT_NE(chppWithHeader, nullptr);
+
+  ChppWwanCellInfoResult *chpp = &chppWithHeader->payload;
+  ChppWwanExtCellInfo *chppExtCell =
+      (ChppWwanExtCellInfo *)((uint8_t *)chpp + chpp->extCellInfo.offset);
+
+  EXPECT_EQ(chppExtCell[0].extCellInfo.reserved[0], 0u);
+  EXPECT_EQ(chppExtCell[0].extCellInfo.reserved[1], 0u);
+
+  size_t inputSize = outputSize - sizeof(struct ChppAppHeader);
+  chreWwanCellInfoResult *chre = chppWwanCellInfoResultToChre(chpp, inputSize);
+  ASSERT_NE(chre, nullptr);
+
+  ASSERT_NE(chre->extCellInfo, nullptr);
+  EXPECT_EQ(chre->extCellInfo[0].extCellInfo.reserved[0], 0u);
+  EXPECT_EQ(chre->extCellInfo[0].extCellInfo.reserved[1], 0u);
+
+  chppFree(chppWithHeader);
+  chppFree(chre);
+}
+
 }  // namespace
