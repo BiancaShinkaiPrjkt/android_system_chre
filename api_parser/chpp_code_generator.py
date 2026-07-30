@@ -491,6 +491,9 @@ class CodeGenerator:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
                 annotation['length_field']))
             discriminator_expr = annotation.get('pass_discriminator_encode')
+            if not discriminator_expr and 'discriminator_source' in annotation:
+                disc_src = annotation['discriminator_source']
+                discriminator_expr = 'in->{}[i].{}'.format(disc_src['array'], disc_src['field'])
             out.append('      {}'.format(
                 self._get_assignment_statement_for_field(member_info, in_vla_loop=True, discriminator_expr=discriminator_expr)))
             out.append('    }\n')
@@ -1006,6 +1009,21 @@ class CodeGenerator:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
                 annotation['length_field'], variable_name))
             discriminator_expr = annotation.get('pass_discriminator_decode')
+            if not discriminator_expr and 'discriminator_source' in annotation:
+                disc_src = annotation['discriminator_source']
+                target_array_name = disc_src['array']
+                target_field_name = disc_src['field']
+                target_member = None
+                for m in struct_info['members']:
+                    if m['name'] == target_array_name:
+                        target_member = m
+                        break
+                if not target_member:
+                    raise RuntimeError("Discriminator source array '{}' not found in '{}'".format(
+                        target_array_name, parent_struct_type))
+                target_chpp_type = self._get_chpp_type_from_chre(target_member['nested_type_name'])
+                discriminator_expr = '((const {} *)&((const uint8_t *)in)[in->{}.offset])[i].{}'.format(
+                    target_chpp_type, target_array_name, target_field_name)
             out.append('      {}'.format(self._get_assignment_statement_for_field(
                 member_info, in_vla_loop=True, decode_mode=True, discriminator_expr=discriminator_expr)))
             out.append('    }\n')
