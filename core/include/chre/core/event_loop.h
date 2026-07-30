@@ -312,7 +312,7 @@ class EventLoop : public NonCopyable {
    *
    * @see chreGetNanoappInfoByAppId
    */
-  bool populateNanoappInfoForAppId(uint64_t appId,
+  bool populateNanoappInfoForAppId(uint64_t appId, uint32_t targetApiVersion,
                                    struct chreNanoappInfo *info) const;
 
   /**
@@ -322,6 +322,7 @@ class EventLoop : public NonCopyable {
    * @see chreGetNanoappInfoByInstanceId
    */
   bool populateNanoappInfoForInstanceId(uint16_t instanceId,
+                                        uint32_t targetApiVersion,
                                         struct chreNanoappInfo *info) const;
 
   /**

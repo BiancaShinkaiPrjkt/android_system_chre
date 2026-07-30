@@ -59,7 +59,7 @@ uint32_t PlatformNanoapp::getAppVersion() const {
 }
 
 uint32_t PlatformNanoapp::getTargetApiVersion() const {
-  return CHRE_API_VERSION;
+  return (mAppInfo != nullptr) ? mAppInfo->targetApiVersion : CHRE_API_VERSION;
 }
 
 const char *PlatformNanoapp::getAppName() const {
