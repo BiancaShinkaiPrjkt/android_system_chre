@@ -159,9 +159,12 @@ _activate_or_create_venv() {
     fi
   fi
 
-  echo "The installation of python packages must be done in a virtual environment."
-  echo -n "Shall we create a new one for you? [Y/n] "
-  read user_response
+  local user_response="y"
+  if [[ "$CHRE_NON_INTERACTIVE" != "true" ]]; then
+    echo "The installation of python packages must be done in a virtual environment."
+    echo -n "Shall we create a new one for you? [Y/n] "
+    read user_response
+  fi
   if [[ "$user_response" == "y" || "$user_response" == "Y" || "$user_response" == "" ]]; then
     _create_new_venv
   else
@@ -394,6 +397,86 @@ chre_lunch() {
    echo ""
    echo "Environment variables set up for CHRE development:"
    chre_envs
-   onSuccess
+    onSuccess
+  fi
+}
+
+#######################################
+# Dumps the configured CHRE environment variables into a text file.
+# Arguments:
+#   Path to the file to be generated.
+#######################################
+chre_dump_env() {
+  if [ -z "$1" ]; then
+    echo "Usage: chre_dump_env <file>"
+    return 1
+  fi
+  if [ ${#CHRE_ENVS[@]} -eq 0 ]; then
+    echo "Error: CHRE_ENVS is empty. Run chre_lunch first." >&2
+    return 1
+  fi
+
+  > "$1"
+  for var in "${CHRE_ENVS[@]}"; do
+    echo "$var=\"${!var}\"" >> "$1"
+  done
+  echo "Environment variables saved to $1"
+}
+
+#######################################
+# Loads CHRE environment variables from a given text file and sets up the environment.
+# Arguments:
+#   Path to the file to load.
+#######################################
+chre_load_env() {
+  if [ -z "$1" ]; then
+    echo "Usage: chre_load_env <file>"
+    return 1
+  fi
+
+  if [ ! -f "$1" ]; then
+    echo "Error: File $1 not found." >&2
+    return 1
+  fi
+
+  # Clear existing CHRE environment variables
+  if [[ -n "${CHRE_ENVS[*]}" ]]; then
+    for env_var in "${CHRE_ENVS[@]}"; do
+      unset "$env_var"
+    done
+  fi
+
+  local loaded_keys=()
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    # Skip comments and empty lines
+    [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+
+    if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      local key="${BASH_REMATCH[1]}"
+      local val="${BASH_REMATCH[2]}"
+      # Strip enclosing double or single quotes if present
+      if [[ "$val" =~ ^\"(.*)\"$ || "$val" =~ ^\'(.*)\'$ ]]; then
+        val="${BASH_REMATCH[1]}"
+      fi
+      export "$key"="$val"
+      loaded_keys+=("$key")
+    fi
+  done < "$1"
+
+  CHRE_ENVS=("${loaded_keys[@]}")
+
+  if [[ -n "$CHRE_DEV_PATH" ]]; then
+    mkdir -p "$CHRE_DEV_PATH"
+  fi
+
+  local CHRE_NON_INTERACTIVE=true
+  _setup_python_virtual_env
+
+  if [[ $? -eq 0 ]]; then
+    echo -e "\nEnvironment variables successfully loaded from $1:"
+    chre_envs
+  else
+    return 1
   fi
 }
