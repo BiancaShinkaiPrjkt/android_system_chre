@@ -122,20 +122,6 @@ class CodeGenerator:
                     annotation['length_field'], self._get_member_type(member_info))
         return ''
 
-    def _get_inline_anon_chpp_type(self, anon_type_name):
-        out = []
-        prefix = self._get_struct_or_union_prefix(anon_type_name)
-        out.append('{} {{\n'.format(prefix))
-        for member_info in self.api.structs_and_unions[anon_type_name]['members']:
-            member_name_str = member_info['name'] if member_info['name'] is not None else ''
-            member_type_str = self._get_member_type(member_info)
-            out.append('    {} {}{};{}\n'.format(member_type_str,
-                                               member_name_str,
-                                               self._get_member_type_suffix(member_info),
-                                               self._get_member_comment(member_info)))
-        out.append('  } CHPP_PACKED_ATTR')
-        return ''.join(out)
-
     def _get_member_type(self, member_info, underlying_vla_type=False):
         """Gets the CHPP type specification prefix for a struct/union member.
 
@@ -165,8 +151,6 @@ class CodeGenerator:
                 member_info))
 
         if member_info['is_nested_type']:
-            if member_info['nested_type_name'].startswith('anon'):
-                return self._get_inline_anon_chpp_type(member_info['nested_type_name'])
             return self._get_chpp_type_from_chre(member_info['nested_type_name'])
 
         return member_info['type'].type_spec
@@ -219,9 +203,8 @@ class CodeGenerator:
             out.append('//! See {{@link {}}} for details\n'.format(name))
         out.append('{} {{\n'.format(self._get_chpp_type_from_chre(name)))
         for member_info in self.api.structs_and_unions[name]['members']:
-            member_name_str = member_info['name'] if member_info['name'] is not None else ''
             out.append('  {} {}{};{}\n'.format(self._get_member_type(member_info),
-                                               member_name_str,
+                                               member_info['name'],
                                                self._get_member_type_suffix(
                                                    member_info),
                                                self._get_member_comment(member_info)))
@@ -253,8 +236,6 @@ class CodeGenerator:
 
         sorted_structs = self._sorted_structs(self.json['root_structs'])
         for type_name in sorted_structs:
-            if type_name.startswith('anon'):
-                continue
             out.extend(self._gen_struct_or_union(type_name))
 
         for chre_type in self.json['root_structs']:
@@ -622,15 +603,34 @@ class CodeGenerator:
                    '  }\n')
 
         return out
-    def _gen_assignments_for_type(self, chre_type, decode_mode):
-        out = []
-        for member_info in self.api.structs_and_unions[chre_type]['members']:
-            if member_info['name'] is None:
-                # Anonymous member, dissolve it
-                nested_anon_type = member_info['nested_type_name']
-                out.extend(self._gen_assignments_for_type(nested_anon_type, decode_mode))
-                continue
 
+    def _gen_conversion_function(self, chre_type, already_generated, decode_mode):
+        out = []
+
+        struct_info = self.api.structs_and_unions[chre_type]
+        for dependency in sorted(struct_info['dependencies']):
+            if dependency not in already_generated:
+                out.extend(
+                    self._gen_conversion_function(dependency, already_generated, decode_mode))
+
+        # Skip if we've already generated code for this type, or if it's a union (in which case we
+        # handle the assignment in the parent structure to enable support for discrimination of
+        # which field in the union to use)
+        if chre_type in already_generated or struct_info['is_union']:
+            return out
+        already_generated.add(chre_type)
+
+        out.append('static CHPP_MAYBE_UNUSED ')
+        if decode_mode:
+            out.extend(self._gen_decoding_function_signature(chre_type))
+        else:
+            out.extend(self._gen_encoding_function_signature(chre_type))
+        out.append(' {\n')
+
+        if decode_mode:
+            out.append('  memset(out, 0, sizeof(*out));\n')
+
+        for member_info in self.api.structs_and_unions[chre_type]['members']:
             generated_by_annotation = False
             for annotation in member_info['annotations']:
                 if annotation['annotation'] == 'fixed_value':
@@ -643,6 +643,8 @@ class CodeGenerator:
                     generated_by_annotation = True
                     break
                 elif annotation['annotation'] == 'enum':
+                    # Note: We could generate range verification code here, but it has not
+                    # been considered necessary thus far.
                     pass
                 elif annotation['annotation'] == 'var_len_array':
                     if decode_mode:
@@ -671,34 +673,6 @@ class CodeGenerator:
             if not generated_by_annotation:
                 out.append('  {}'.format(
                     self._get_assignment_statement_for_field(member_info, decode_mode=decode_mode)))
-        return out
-    def _gen_conversion_function(self, chre_type, already_generated, decode_mode):
-        out = []
-
-        struct_info = self.api.structs_and_unions[chre_type]
-        for dependency in sorted(struct_info['dependencies']):
-            if dependency not in already_generated and not dependency.startswith('anon'):
-                out.extend(
-                    self._gen_conversion_function(dependency, already_generated, decode_mode))
-
-        # Skip if we've already generated code for this type, or if it's a union (in which case we
-        # handle the assignment in the parent structure to enable support for discrimination of
-        # which field in the union to use)
-        if chre_type in already_generated or struct_info['is_union']:
-            return out
-        already_generated.add(chre_type)
-
-        out.append('static CHPP_MAYBE_UNUSED ')
-        if decode_mode:
-            out.extend(self._gen_decoding_function_signature(chre_type))
-        else:
-            out.extend(self._gen_encoding_function_signature(chre_type))
-        out.append(' {\n')
-
-        if decode_mode:
-            out.append('  memset(out, 0, sizeof(*out));\n')
-
-        out.extend(self._gen_assignments_for_type(chre_type, decode_mode))
 
         if decode_mode:
             out.append('\n  return true;\n')
