@@ -19,6 +19,7 @@
 #include "chre/util/fixed_string_builder.h"
 
 using ::chre::FixedStringBuilder;
+using ::chre::hex;
 
 TEST(FixedStringBuilder, BasicAppend) {
   FixedStringBuilder<32> builder;
@@ -67,11 +68,35 @@ TEST(FixedStringBuilder, IntLimits) {
   EXPECT_TRUE(builder.ok());
 }
 
+TEST(FixedStringBuilder, AppendHex) {
+  FixedStringBuilder<64> builder;
+  builder.appendHex(0u);
+  EXPECT_STREQ(builder.c_str(), "0");
+
+  builder.clear();
+  builder.appendHex(0xabcdefu);
+  EXPECT_STREQ(builder.c_str(), "abcdef");
+
+  builder.clear();
+  builder.appendHex(0xabcdefu, /*uppercase=*/true);
+  EXPECT_STREQ(builder.c_str(), "ABCDEF");
+
+  builder.clear();
+  builder.appendHex(UINT64_MAX);
+  EXPECT_STREQ(builder.c_str(), "ffffffffffffffff");
+}
+
 TEST(FixedStringBuilder, StreamOperator) {
   enum MyEnum { FOO = 10, BAR = 20 };
   FixedStringBuilder<64> builder;
   builder << "Status: " << 200 << " Enum: " << BAR;
   EXPECT_STREQ(builder.c_str(), "Status: 200 Enum: 20");
+  EXPECT_TRUE(builder.ok());
+
+  builder.clear();
+  builder << "Cookie: 0x" << hex(0xc001cafeu) << " Upper: 0x"
+          << hex(0xcafeu, /*uppercase=*/true);
+  EXPECT_STREQ(builder.c_str(), "Cookie: 0xc001cafe Upper: 0xCAFE");
   EXPECT_TRUE(builder.ok());
 }
 
@@ -89,5 +114,11 @@ TEST(FixedStringBuilder, OverflowHandling) {
 TEST(FixedStringBuilder, IntOverflowHandling) {
   FixedStringBuilder<5> builder;
   builder.appendInt(12345);
+  EXPECT_FALSE(builder.ok());
+}
+
+TEST(FixedStringBuilder, HexOverflowHandling) {
+  FixedStringBuilder<5> builder;
+  builder.appendHex(0x12345u);
   EXPECT_FALSE(builder.ok());
 }

@@ -19,6 +19,7 @@
 #include <pb_decode.h>
 #include <pb_encode.h>
 
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/macros.h"
 #include "chre/util/nanoapp/ble.h"
 #include "chre/util/nanoapp/callbacks.h"
@@ -211,12 +212,12 @@ bool Manager::isFeatureSupported(Feature feature) {
 
 void Manager::handleMessageFromHost(uint32_t senderInstanceId,
                                     const chreMessageFromHostData *hostData) {
-  bool success = false;
+  FixedStringBuilder<64> errorMessage;
   uint32_t messageType = hostData->messageType;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    errorMessage << "Incorrect sender instance id " << senderInstanceId;
   } else if (messageType != chre_settings_test_MessageType_TEST_COMMAND) {
-    LOGE("Invalid message type %" PRIu32, messageType);
+    errorMessage << "Invalid message type " << messageType;
   } else {
     pb_istream_t istream = pb_istream_from_buffer(
         static_cast<const pb_byte_t *>(hostData->message),
@@ -226,26 +227,29 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
 
     if (!pb_decode(&istream, chre_settings_test_TestCommand_fields,
                    &testCommand)) {
-      LOGE("Failed to decode start command error %s", PB_GET_ERROR(&istream));
+      errorMessage << "Failed to decode start command "
+                   << PB_GET_ERROR(&istream);
     } else {
       Feature feature;
       FeatureState state;
       TestStep step;
-      if (getFeature(testCommand, &feature) &&
-          getFeatureState(testCommand, &state) &&
-          getTestStep(testCommand, &step)) {
+      if (!getFeature(testCommand, &feature)) {
+        errorMessage << "Unknown feature " << testCommand.feature;
+      } else if (!getFeatureState(testCommand, &state)) {
+        errorMessage << "Unknown feature state " << testCommand.state;
+      } else if (!getTestStep(testCommand, &step)) {
+        errorMessage << "Unknown test step " << testCommand.step;
+      } else {
         LOGD("starting test: feature: %u, state %u, step %u",
              static_cast<uint8_t>(feature), static_cast<uint8_t>(state),
              static_cast<uint8_t>(step));
         handleStartTestMessage(hostData->hostEndpoint, feature, state, step);
-        success = true;
       }
     }
   }
-  if (!success) {
-    test_shared::sendTestResultToHost(
-        hostData->hostEndpoint, chre_settings_test_MessageType_TEST_RESULT,
-        /*success=*/false, /*abortOnFailure=*/false);
+
+  if (!errorMessage.empty()) {
+    sendTestResult(hostData->hostEndpoint, errorMessage);
   }
 }
 
@@ -255,22 +259,23 @@ void Manager::handleStartTestMessage(uint16_t hostEndpointId, Feature feature,
   if (!isTestSupported() || !isFeatureSupported(feature)) {
     LOGW("Skipping test - TestSupported: %u, FeatureSupported: %u",
          isTestSupported(), isFeatureSupported(feature));
-    sendTestResult(hostEndpointId, /*success=*/true);
+    sendTestResult(hostEndpointId);
   } else {
-    bool success = false;
+    FixedStringBuilder<64> errorMessage;
     if (step == TestStep::SETUP) {
       if (feature != Feature::WIFI_RTT) {
-        LOGE("Unexpected feature %" PRIu8 " for test step",
-             static_cast<uint8_t>(feature));
-      } else {
-        success = chreWifiRequestScanAsyncDefault(&kWifiScanningCookie);
+        errorMessage << "Unexpected feature " << static_cast<uint8_t>(feature)
+                     << " for test step";
+      } else if (!chreWifiRequestScanAsyncDefault(&kWifiScanningCookie)) {
+        errorMessage << "Failed to request wifi scan";
       }
-    } else {
-      success = startTestForFeature(feature);
+    } else if (!startTestForFeature(feature)) {
+      errorMessage << "Failed to start test for feature "
+                   << static_cast<uint8_t>(feature);
     }
 
-    if (!success) {
-      sendTestResult(hostEndpointId, /*success=*/false);
+    if (!errorMessage.empty()) {
+      sendTestResult(hostEndpointId, errorMessage);
     } else {
       mTestSession = TestSession(hostEndpointId, feature, state, step);
     }
@@ -396,31 +401,29 @@ bool Manager::startTestForFeature(Feature feature) {
   return success;
 }
 
-bool Manager::validateAsyncResult(const chreAsyncResult *result,
-                                  const void *expectedCookie) {
-  bool success = false;
+FixedStringBuilder<64> Manager::validateAsyncResult(
+    const chreAsyncResult *result, const void *expectedCookie) {
+  FixedStringBuilder<64> errorMessage;
   if (result->cookie != expectedCookie) {
-    LOGE("Unexpected cookie on async result");
+    errorMessage << "Unexpected cookie on async result";
   } else {
     bool featureEnabled = (mTestSession->featureState == FeatureState::ENABLED);
     bool disabledErrorCode =
         (result->errorCode == CHRE_ERROR_FUNCTION_DISABLED);
 
     if (featureEnabled && disabledErrorCode) {
-      LOGE("Got disabled error code when feature is enabled");
+      errorMessage << "Got disabled error code when feature is enabled";
     } else if (!featureEnabled && !disabledErrorCode) {
-      LOGE("Got non-disabled error code when feature is disabled");
-    } else {
-      success = true;
+      errorMessage << "Got error code " << result->errorCode
+                   << " when feature is disabled";
     }
   }
 
-  return success;
+  return errorMessage;
 }
 
 void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
-  bool success = false;
-  uint8_t feature = static_cast<uint8_t>(mTestSession->feature);
+  FixedStringBuilder<64> errorMessage;
   switch (result->requestType) {
     case CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN: {
       if (mTestSession->feature == Feature::WIFI_RTT) {
@@ -429,9 +432,9 @@ void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
           if (mWifiRequestRetries >= kMaxWifiRequestRetries) {
             // The request has failed repeatedly and we are no longer retrying
             // Return success=false to the host rather than timeout.
-            LOGE("Reached max wifi request retries: test feature %" PRIu8
-                 ". Num retries=%" PRIu8,
-                 feature, kMaxWifiRequestRetries);
+            errorMessage << "Reached max wifi retries for feature "
+                         << static_cast<uint8_t>(mTestSession->feature)
+                         << " error " << result->errorCode;
             break;
           }
 
@@ -456,44 +459,43 @@ void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
           // the actual scan event to initiate the RTT request.
           return;
         } else {
-          LOGE("Unexpected error in async result: test feature: %" PRIu8
-               " error: %" PRIu8,
-               feature, static_cast<uint8_t>(result->errorCode));
+          errorMessage << "Unexpected error " << result->errorCode
+                       << " in async result for feature "
+                       << static_cast<uint8_t>(mTestSession->feature);
           break;
         }
       }
       if (mTestSession->feature != Feature::WIFI_SCANNING) {
-        LOGE("Unexpected WiFi scan async result: test feature %" PRIu8,
-             feature);
+        errorMessage << "Unexpected WiFi scan async result for feature "
+                     << static_cast<uint8_t>(mTestSession->feature);
       } else {
-        success = validateAsyncResult(
+        errorMessage = validateAsyncResult(
             result, static_cast<const void *>(&kWifiScanningCookie));
       }
       break;
     }
-    case CHRE_WIFI_REQUEST_TYPE_RANGING: {
+    case CHRE_WIFI_REQUEST_TYPE_RANGING:
       if (mTestSession->feature != Feature::WIFI_RTT) {
-        LOGE("Unexpected WiFi ranging async result: test feature %" PRIu8,
-             feature);
+        errorMessage << "Unexpected WiFi ranging async result for feature "
+                     << static_cast<uint8_t>(mTestSession->feature);
       } else {
-        success = validateAsyncResult(
+        errorMessage = validateAsyncResult(
             result, static_cast<const void *>(&kWifiRttCookie));
       }
       break;
-    }
     default:
-      LOGE("Unexpected WiFi request type %" PRIu8, result->requestType);
+      errorMessage << "Unexpected WiFi request type " << result->requestType;
   }
 
-  sendTestResult(mTestSession->hostEndpointId, success);
+  sendTestResult(mTestSession->hostEndpointId, errorMessage);
 }
 
 void Manager::handleWifiScanResult(const chreWifiScanEvent *result) {
   if (mTestSession->feature == Feature::WIFI_RTT &&
       mTestSession->step == TestStep::SETUP) {
     if (result->resultCount == 0) {
-      LOGE("Received empty WiFi scan result");
-      sendTestResult(mTestSession->hostEndpointId, /*success=*/false);
+      sendTestResult(mTestSession->hostEndpointId,
+                     "Received empty WiFi scan result");
     } else {
       mReceivedScanResults += result->resultCount;
       chreWifiRangingTarget target;
@@ -522,35 +524,33 @@ void Manager::handleWifiScanResult(const chreWifiScanEvent *result) {
 }
 
 void Manager::handleGnssAsyncResult(const chreAsyncResult *result) {
-  bool success = false;
+  FixedStringBuilder<64> errorMessage;
   switch (result->requestType) {
-    case CHRE_GNSS_REQUEST_TYPE_LOCATION_SESSION_START: {
+    case CHRE_GNSS_REQUEST_TYPE_LOCATION_SESSION_START:
       if (mTestSession->feature != Feature::GNSS_LOCATION) {
-        LOGE("Unexpected GNSS location async result: test feature %" PRIu8,
-             static_cast<uint8_t>(mTestSession->feature));
+        errorMessage << "Unexpected GNSS location async result for feature "
+                     << static_cast<uint8_t>(mTestSession->feature);
       } else {
-        success = validateAsyncResult(
+        errorMessage = validateAsyncResult(
             result, static_cast<const void *>(&kGnssLocationCookie));
         chreGnssLocationSessionStopAsync(&kGnssLocationCookie);
       }
       break;
-    }
-    case CHRE_GNSS_REQUEST_TYPE_MEASUREMENT_SESSION_START: {
+    case CHRE_GNSS_REQUEST_TYPE_MEASUREMENT_SESSION_START:
       if (mTestSession->feature != Feature::GNSS_MEASUREMENT) {
-        LOGE("Unexpected GNSS measurement async result: test feature %" PRIu8,
-             static_cast<uint8_t>(mTestSession->feature));
+        errorMessage << "Unexpected GNSS measurement async result for feature "
+                     << static_cast<uint8_t>(mTestSession->feature);
       } else {
-        success = validateAsyncResult(
+        errorMessage = validateAsyncResult(
             result, static_cast<const void *>(&kGnssMeasurementCookie));
         chreGnssMeasurementSessionStopAsync(&kGnssMeasurementCookie);
       }
       break;
-    }
     default:
-      LOGE("Unexpected GNSS request type %" PRIu8, result->requestType);
+      errorMessage << "Unexpected GNSS request type " << result->requestType;
   }
 
-  sendTestResult(mTestSession->hostEndpointId, success);
+  sendTestResult(mTestSession->hostEndpointId, errorMessage);
 }
 
 bool Manager::retryWwanCellInfoRequest(uint64_t delayNs) {
@@ -568,45 +568,45 @@ bool Manager::retryWwanCellInfoRequest(uint64_t delayNs) {
 }
 
 void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
-  bool success = false;
+  FixedStringBuilder<64> errorMessage;
   // For WWAN, we treat "DISABLED" as success but with empty results, per
   // CHRE API requirements.
   if (mTestSession->feature != Feature::WWAN_CELL_INFO) {
-    LOGE("Unexpected WWAN cell info result: test feature %" PRIu8,
-         static_cast<uint8_t>(mTestSession->feature));
+    errorMessage << "Unexpected WWAN cell info result for feature "
+                 << static_cast<uint8_t>(mTestSession->feature);
   } else if (result->cookie != &kWwanCellInfoCookie) {
-    LOGE("Unexpected cookie on WWAN cell info result");
+    errorMessage << "Unexpected cookie on WWAN cell info result";
   } else if (result->errorCode != CHRE_ERROR_NONE) {
     if (result->errorCode != CHRE_ERROR && result->errorCode != CHRE_ERROR_BUSY) {
-      LOGE("WWAN cell info result failed: error code %" PRIu8, result->errorCode);
+      errorMessage << "WWAN cell info result failed: " << result->errorCode;
     } else if (mWwanRequestRetries >= kMaxWwanRequestRetries) {
-      LOGE("Reached max WWAN request retries. error code %" PRIu8, result->errorCode);
+      errorMessage << "Reached max WWAN retries. error: " << result->errorCode;
     } else {
       LOGW("WWAN cell info request failed with %" PRIu8, result->errorCode);
       if (retryWwanCellInfoRequest(kOneSecondInNanoseconds * 2)) {
         return;
       }
+      errorMessage << "Failed to retry WWAN cell info request: error "
+                   << result->errorCode;
     }
   } else if (mTestSession->featureState == FeatureState::DISABLED &&
              result->cellInfoCount > 0) {
     // Allow some retries to wait for the modem to clear the cell info cache.
     if (mWwanRequestRetries >= kMaxWwanRequestRetries) {
-      LOGE(
-          "WWAN cell info result should be empty when disabled. Hit retry "
-          "limit (%" PRIu8 "), cell_info_count= %" PRIu8,
-          kMaxWwanRequestRetries, result->cellInfoCount);
+      errorMessage << "WWAN info should be empty when disabled, count "
+                   << result->cellInfoCount;
     } else {
       LOGW("WWAN cell info result should be empty when disabled: count %" PRIu8,
            result->cellInfoCount);
       if (retryWwanCellInfoRequest(kOneSecondInNanoseconds * 1)) {
         return;
       }
+      errorMessage << "Failed to retry WWAN cell info request: count "
+                   << result->cellInfoCount;
     }
-  } else {
-    success = true;
   }
 
-  sendTestResult(mTestSession->hostEndpointId, success);
+  sendTestResult(mTestSession->hostEndpointId, errorMessage);
 }
 
 // The MicDisabled Settings test works as follows:
@@ -637,7 +637,7 @@ void Manager::handleAudioSourceStatusEvent(
     return;
   }
 
-  bool success = false;
+  FixedStringBuilder<64> errorMessage;
   if (mTestSession->featureState == FeatureState::ENABLED) {
     if (event->status.suspended) {
       if (gAudioStatusTimerHandle != CHRE_TIMER_INVALID) {
@@ -653,12 +653,10 @@ void Manager::handleAudioSourceStatusEvent(
             chreTimerSet(duration, &kAudioDataTimerCookie, /*oneShot=*/true);
 
         if (gAudioDataTimerHandle == CHRE_TIMER_INVALID) {
-          LOGE("Failed to set data check timer");
-        } else {
-          success = true;
+          errorMessage << "Failed to set data check timer";
         }
       } else {
-        LOGE("Failed to query audio source");
+        errorMessage << "Failed to query audio source";
       }
     } else {
       // There might be a corner case where CHRE might have queued an audio
@@ -673,44 +671,40 @@ void Manager::handleAudioSourceStatusEvent(
           chreTimerSet(2 * kOneSecondInNanoseconds, &kAudioStatusTimerCookie,
                        /*oneShot=*/true);
       if (gAudioStatusTimerHandle == CHRE_TIMER_INVALID) {
-        LOGE("Failed to set audio status check timer");
-      } else {
-        // continue the test, fail on timeout.
-        success = true;
+        errorMessage << "Failed to set audio status check timer";
       }
     }
   } else {
     gGotSourceEnabledEvent = true;
-    success = true;
   }
 
-  if (!success) {
-    sendTestResult(mTestSession->hostEndpointId, success);
+  if (!errorMessage.empty()) {
+    sendTestResult(mTestSession->hostEndpointId, errorMessage);
   }
 }
 
 void Manager::handleAudioDataEvent(const struct chreAudioDataEvent *event) {
   UNUSED_VAR(event);
 
-  bool success = false;
+  FixedStringBuilder<64> errorMessage;
   if (mTestSession.has_value()) {
     if (mTestSession->featureState == FeatureState::ENABLED) {
       if (gAudioDataTimerHandle != CHRE_TIMER_INVALID) {
         chreTimerCancel(gAudioDataTimerHandle);
         gAudioDataTimerHandle = CHRE_TIMER_INVALID;
       }
-    } else if (gGotSourceEnabledEvent) {
-      success = true;
+    } else if (!gGotSourceEnabledEvent) {
+      errorMessage << "Audio data event received before source enabled event";
     }
     chreAudioConfigureSource(kAudioHandle, /*enable=*/false,
                              /*minBufferDuration=*/0,
                              /*maxbufferDuration=*/0);
-    sendTestResult(mTestSession->hostEndpointId, success);
+    sendTestResult(mTestSession->hostEndpointId, errorMessage);
   }
 }
 
 void Manager::handleTimerEvent(const void *eventData) {
-  bool testSuccess = false;
+  FixedStringBuilder<64> errorMessage;
   auto *cookie = static_cast<const uint32_t *>(eventData);
 
   if (*cookie == kRangingRequestSetupRetryTimerCookie) {
@@ -730,7 +724,7 @@ void Manager::handleTimerEvent(const void *eventData) {
     if (chreWwanGetCellInfoAsync(&kWwanCellInfoCookie)) {
       return;
     }
-    LOGE("Failed to re-request WWAN cell info, rejected for processing");
+    errorMessage << "Failed to re-request WWAN cell info";
   }
 
   // Ignore the audio status timer if the suspended status was received.
@@ -741,43 +735,48 @@ void Manager::handleTimerEvent(const void *eventData) {
 
   if (*cookie == kAudioDataTimerCookie) {
     gAudioDataTimerHandle = CHRE_TIMER_INVALID;
-    testSuccess = true;
   } else if (*cookie == kAudioStatusTimerCookie) {
     gAudioStatusTimerHandle = CHRE_TIMER_INVALID;
-    LOGE("Source wasn't suspended when Mic Access was disabled");
-  } else {
-    LOGE("Invalid timer cookie: %" PRIx32, *cookie);
+    errorMessage << "Source wasn't suspended when Mic Access was disabled";
+  } else if (errorMessage.empty()) {
+    errorMessage << "Invalid timer cookie 0x" << hex(*cookie);
   }
   chreAudioConfigureSource(/*handle=*/0, /*enable=*/false,
                            /*minBufferDuration=*/0, /*maxBufferDuration=*/0);
-  sendTestResult(mTestSession->hostEndpointId, testSuccess);
+  sendTestResult(mTestSession->hostEndpointId, errorMessage);
 }
 
 void Manager::handleBleAsyncResult(const chreAsyncResult *result) {
-  bool success = false;
+  FixedStringBuilder<64> errorMessage;
   switch (result->requestType) {
-    case CHRE_BLE_REQUEST_TYPE_START_SCAN: {
+    case CHRE_BLE_REQUEST_TYPE_START_SCAN:
       if (mTestSession->feature != Feature::BLE_SCANNING) {
-        LOGE("Unexpected BLE scan async result: test feature %" PRIu8,
-             static_cast<uint8_t>(mTestSession->feature));
+        errorMessage << "Unexpected BLE scan async result for feature "
+                     << static_cast<uint8_t>(mTestSession->feature);
       } else {
-        success = validateAsyncResult(result, nullptr);
+        errorMessage = validateAsyncResult(result, nullptr);
       }
       break;
-    }
     default:
-      LOGE("Unexpected BLE request type %" PRIu8, result->requestType);
+      errorMessage << "Unexpected BLE request type " << result->requestType;
   }
 
-  sendTestResult(mTestSession->hostEndpointId, success);
+  sendTestResult(mTestSession->hostEndpointId, errorMessage);
 }
 
-void Manager::sendTestResult(uint16_t hostEndpointId, bool success) {
-  test_shared::sendTestResultToHost(hostEndpointId,
-                                    chre_settings_test_MessageType_TEST_RESULT,
-                                    success, /*abortOnFailure=*/false);
+void Manager::sendTestResult(uint16_t hostEndpointId, const char *errMessage) {
+  test_shared::sendTestResultWithMsgToHost(
+      hostEndpointId, chre_settings_test_MessageType_TEST_RESULT,
+      /*success=*/errMessage == nullptr, errMessage,
+      /*abortOnFailure=*/false);
   mTestSession.reset();
   mCachedRangingTarget.reset();
+}
+
+void Manager::sendTestResult(uint16_t hostEndpointId,
+                             const FixedStringBuilder<64> &errorMessage) {
+  sendTestResult(hostEndpointId,
+                 errorMessage.empty() ? nullptr : errorMessage.c_str());
 }
 
 }  // namespace settings_test

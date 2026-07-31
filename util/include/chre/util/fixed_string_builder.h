@@ -24,6 +24,30 @@
 namespace chre {
 
 /**
+ * Helper wrapper for formatting integer values as hexadecimal in
+ * FixedStringBuilder.
+ */
+template <typename T>
+struct Hex {
+  T value;
+  bool uppercase;
+
+  explicit Hex(T val, bool upper = false) : value(val), uppercase(upper) {}
+};
+
+/**
+ * Creates a Hex wrapper for stream formatting.
+ *
+ * @param val The value to format as hex.
+ * @param uppercase Whether to use uppercase hex characters (A-F).
+ * @return Hex wrapper object.
+ */
+template <typename T>
+Hex<T> hex(T val, bool uppercase = false) {
+  return Hex<T>(val, uppercase);
+}
+
+/**
  * A stack-allocated fixed-capacity string builder.
  */
 template <size_t kCapacity>
@@ -126,6 +150,59 @@ class FixedStringBuilder {
   }
 
   /**
+   * Appends an unsigned 64-bit integer formatted as hexadecimal.
+   *
+   * @param val The integer to append.
+   * @param uppercase Whether to format hex digits with uppercase letters (A-F).
+   * @return Reference to this object.
+   */
+  FixedStringBuilder &appendHex(uint64_t val, bool uppercase = false) {
+    if (mOverflow) {
+      return *this;
+    }
+    size_t digits = 1;
+    for (uint64_t temp = val; temp >= 16; temp /= 16) {
+      digits++;
+    }
+    if (mSize + digits >= kCapacity) {
+      mOverflow = true;
+      return *this;
+    }
+    mBuffer[mSize + digits] = '\0';
+    size_t writePos = mSize + digits;
+    const char *hexChars = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
+    do {
+      writePos--;
+      mBuffer[writePos] = hexChars[val & 0xf];
+      val >>= 4;
+    } while (writePos > mSize);
+    mSize += digits;
+    return *this;
+  }
+
+  /**
+   * Appends any integral type formatted as hexadecimal.
+   */
+  template <typename IntType,
+            typename = std::enable_if_t<std::is_integral<IntType>::value>>
+  FixedStringBuilder &appendHex(IntType val, bool uppercase = false) {
+    return appendHex(
+        static_cast<uint64_t>(static_cast<std::make_unsigned_t<IntType>>(val)),
+        uppercase);
+  }
+
+  /**
+   * Appends any enum type formatted as hexadecimal.
+   */
+  template <typename EnumType,
+            std::enable_if_t<std::is_enum<EnumType>::value, int> = 0>
+  FixedStringBuilder &appendHex(EnumType val, bool uppercase = false) {
+    return appendHex(
+        static_cast<typename std::underlying_type<EnumType>::type>(val),
+        uppercase);
+  }
+
+  /**
    * Stream operator overload for strings.
    */
   FixedStringBuilder &operator<<(const char *str) {
@@ -149,6 +226,14 @@ class FixedStringBuilder {
   FixedStringBuilder &operator<<(EnumType val) {
     return appendInt(
         static_cast<typename std::underlying_type<EnumType>::type>(val));
+  }
+
+  /**
+   * Stream operator overload for Hex wrappers.
+   */
+  template <typename T>
+  FixedStringBuilder &operator<<(const Hex<T> &h) {
+    return appendHex(h.value, h.uppercase);
   }
 
   /**
