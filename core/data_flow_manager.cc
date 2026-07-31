@@ -2152,7 +2152,8 @@ pw::Allocator *DataFlowManager::createAllocator(
     auto newAllocator =
         MakeUnique<android::contexthub::data_flow::DataFlowAllocator>(
             pw::span<std::byte>(reinterpret_cast<std::byte *>(region.base),
-                                region.size));
+                                region.size),
+            /*localAllocator=*/&mAllocator);
     if (newAllocator != nullptr) {
       allocator = newAllocator.get();
       sharedRegionManager.setAllocator(regionId, std::move(newAllocator));
