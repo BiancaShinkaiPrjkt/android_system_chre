@@ -317,7 +317,7 @@ class ProducerBase {
         mMinBlockCountTarget = other.mMinBlockCountTarget;
         mMaxBlockCountTarget = other.mMaxBlockCountTarget;
         mBlockCount = other.mBlockCount;
-        mMinIncrement = other.mMinIncrement;
+        kMinIncrement = other.kMinIncrement;
         mReserved = other.mReserved;
         mAvailable = other.mAvailable;
         mRawAvailable = other.mRawAvailable;
@@ -950,7 +950,7 @@ class ProducerBase {
   size_t mMinBlockCountTarget;
   size_t mMaxBlockCountTarget;
   size_t mBlockCount;
-  size_t mMinIncrement;
+  size_t kMinIncrement;
   // Represents the amount of space beyond the current write index reserved for
   // a future write. This can be either user visible (i.e. due to
   // reserve()) or a transient account during a push() after the operation is
@@ -999,6 +999,7 @@ class ConsumerBase {
         kBlockLayout = other.kBlockLayout;
         kBlockCapacity = other.kBlockCapacity;
         kDataOffset = other.kDataOffset;
+        kMinIncrement = other.kMinIncrement;
         mAvailable = other.mAvailable;
         mPeeked = other.mPeeked;
         mPendingWrite = other.mPendingWrite;
@@ -1010,6 +1011,7 @@ class ConsumerBase {
         mCurrentFlags = other.mCurrentFlags;
         mActive = true;
         mMemAccessCnt = other.mMemAccessCnt;
+        mInHandleOverwrite = other.mInHandleOverwrite;
       }
       other.mActive = false;
     }
@@ -1124,6 +1126,17 @@ class ConsumerBase {
     ~ScopedEpochUpdate();
   };
 
+  /** RAII wrapper for managing a boolean flag state. */
+  struct ScopedFlag {
+    bool &mFlag;
+    explicit ScopedFlag(bool &flag) : mFlag(flag) {
+      mFlag = true;
+    }
+    ~ScopedFlag() {
+      mFlag = false;
+    }
+  };
+
   /**
    * A state snapshot that can be used to advance over the queue without
    * updating the consumer's shared memory state.
@@ -1172,7 +1185,8 @@ class ConsumerBase {
    */
   ConsumerBase(const Region &region, Queue &queue, ConsumerDesc &desc,
                pw::allocator::Layout baseBlockLayout, uint32_t dataOffset,
-               RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
+               size_t minIncrement, RemoteNotifyFn remoteNotifyFn,
+               MemoryAccess *memAccess);
 
   /**
    * Converts from an offset to a block header.
@@ -1317,12 +1331,23 @@ class ConsumerBase {
    * (exclusive) or the base index, the data may not be updated if this consumer
    * is intended to follow the old path through the queue, e.g. if the producer
    * skipped to a new block to avoid overwriting this consumer.
+   *
+   * @return pw::OkStatus() on success, otherwise propagates the error from
+   * loadBlockHeader().
    */
-  void updateBlockHeaderData(BlockHeaderData &data, uint32_t blockIndex,
-                             uint32_t advanceOverReadIndex);
+  pw::Status updateBlockHeaderData(BlockHeaderData &data, uint32_t blockIndex,
+                                   uint32_t advanceOverReadIndex);
 
-  /** Loads the data from a BlockHeader, possibly updating the epoch. */
-  BlockHeaderData loadBlockHeader(BlockHeader &header);
+  /**
+   * Loads the data from a block header, validating it and updating the epoch.
+   *
+   * @param header The block header to load.
+   * @return On success, the block header data. Otherwise, returns
+   * pw::Status::DataLoss() if within overwrite handling or else either a
+   * checkState() error or pw::Status::Internal(). In the final case, disables
+   * this instance and notifies the producer.
+   */
+  pw::Result<BlockHeaderData> loadBlockHeader(BlockHeader &header);
 
   /**
    * @return On success, the current producer descriptor, otherwise:
@@ -1358,6 +1383,7 @@ class ConsumerBase {
   size_t mOverwriteResetOffset;
   uint32_t kBlockCapacity;
   uint32_t kDataOffset;
+  size_t kMinIncrement;
 
   BlockHeaderData mHeadBlock;
   BlockHeaderData mCurrBlock;
@@ -1372,6 +1398,7 @@ class ConsumerBase {
   uint32_t mCurrentFlags = static_cast<uint32_t>(ProducerFlags::kNone);
   bool mActive = true;
   uint8_t mMemAccessCnt = 0;
+  bool mInHandleOverwrite = false;
 };
 
 // Logs an error converting from an offset to a pointer.

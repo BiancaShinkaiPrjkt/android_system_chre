@@ -75,14 +75,15 @@ constexpr size_t targetLowPriorityEventRemove = 4;
  *
  * @return true if neither app nor info were null, and info was populated
  */
-bool populateNanoappInfo(const Nanoapp *app, struct chreNanoappInfo *info) {
+bool populateNanoappInfo(const Nanoapp *app, uint32_t targetApiVersion,
+                         struct chreNanoappInfo *info) {
   bool success = false;
 
   if (app != nullptr && info != nullptr) {
     info->appId = app->getAppId();
     info->version = app->getAppVersion();
     info->instanceId = app->getInstanceId();
-    if (app->getTargetApiVersion() >= CHRE_API_VERSION_1_8) {
+    if (targetApiVersion >= CHRE_API_VERSION_1_8) {
       CHRE_ASSERT(app->getRpcServices().size() <= Nanoapp::kMaxRpcServices);
       info->rpcServiceCount =
           static_cast<uint8_t>(app->getRpcServices().size());
@@ -459,17 +460,19 @@ Nanoapp *EventLoop::findNanoappByAppId(uint64_t appId) const {
 }
 
 bool EventLoop::populateNanoappInfoForAppId(
-    uint64_t appId, struct chreNanoappInfo *info) const {
+    uint64_t appId, uint32_t targetApiVersion,
+    struct chreNanoappInfo *info) const {
   ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   Nanoapp *app = lookupAppByAppId(appId);
-  return populateNanoappInfo(app, info);
+  return populateNanoappInfo(app, targetApiVersion, info);
 }
 
 bool EventLoop::populateNanoappInfoForInstanceId(
-    uint16_t instanceId, struct chreNanoappInfo *info) const {
+    uint16_t instanceId, uint32_t targetApiVersion,
+    struct chreNanoappInfo *info) const {
   ConditionalLockGuard<Mutex> lock(mNanoappsLock, !inThisEventLoopThread());
   Nanoapp *app = lookupAppByInstanceId(instanceId);
-  return populateNanoappInfo(app, info);
+  return populateNanoappInfo(app, targetApiVersion, info);
 }
 
 bool EventLoop::currentNanoappIsStopping() const {

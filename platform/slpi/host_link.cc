@@ -27,6 +27,7 @@
 #include "chre/platform/fatal_error.h"
 #include "chre/platform/log.h"
 #include "chre/platform/memory.h"
+#include "chre/util/memory.h"
 #include "chre/platform/shared/host_protocol_chre.h"
 #include "chre/platform/shared/nanoapp_load_manager.h"
 #include "chre/util/log_common.h"
@@ -85,22 +86,19 @@ struct PendingMessage {
   PendingMessage(PendingMessageType msgType, uint16_t hostClientId) {
     type = msgType;
     data.hostClientId = hostClientId;
+    appId = 0;
   }
 
-  PendingMessage(PendingMessageType msgType,
-                 const MessageToHost *msgToHost = nullptr) {
-    type = msgType;
-    data.msgToHost = msgToHost;
-  }
-
-  PendingMessage(PendingMessageType msgType, ChreFlatBufferBuilder *builder) {
+  PendingMessage(PendingMessageType msgType, ChreFlatBufferBuilder *builder,
+                 uint64_t appId = 0) {
     type = msgType;
     data.builder = builder;
+    this->appId = appId;
   }
 
   PendingMessageType type;
+  uint64_t appId;
   union {
-    const MessageToHost *msgToHost;
     uint16_t hostClientId;
     ChreFlatBufferBuilder *builder;
   } data;
@@ -487,7 +485,7 @@ extern "C" int chre_slpi_get_message_to_host(unsigned char *buffer,
         gOutboundQueue.pop([](const PendingMessage &poppedMsg) {
           if (poppedMsg.type == PendingMessageType::NanoappMessageToHost) {
             LockGuard<Mutex> txLock(gHostLinkBase.mTxMutex);
-            gHostLinkBase.mCurrentTxAppId = poppedMsg.data.msgToHost->appId;
+            gHostLinkBase.mCurrentTxAppId = poppedMsg.appId;
           }
         });
 
@@ -497,8 +495,9 @@ extern "C" int chre_slpi_get_message_to_host(unsigned char *buffer,
         break;
 
       case PendingMessageType::NanoappMessageToHost:
-        result = generateMessageToHost(pendingMsg.data.msgToHost, buffer,
-                                       bufferSize, messageLen);
+        result = generateMessageFromBuilder(
+            pendingMsg.data.builder, buffer, bufferSize, messageLen,
+            /* isLog= */ false);
         {
           LockGuard<Mutex> txLock(gHostLinkBase.mTxMutex);
           gHostLinkBase.mCurrentTxAppId = 0;
@@ -587,7 +586,7 @@ void HostLink::flushMessagesSentByNanoapp(uint64_t appId) {
   auto matcher = [](const PendingMessage &msg, void *data) -> bool {
     uint64_t targetAppId = *static_cast<uint64_t *>(data);
     return (msg.type == PendingMessageType::NanoappMessageToHost &&
-            msg.data.msgToHost->appId == targetAppId);
+            msg.appId == targetAppId);
   };
 
   DynamicVector<PendingMessage> removed;
@@ -600,9 +599,7 @@ void HostLink::flushMessagesSentByNanoapp(uint64_t appId) {
         matchedCount);
   } else {
     for (const auto &msg : removed) {
-      EventLoopManagerSingleton::get()
-          ->getHostCommsManager()
-          .onMessageToHostComplete(msg.data.msgToHost);
+      memoryFreeAndDestroy(msg.data.builder);
     }
   }
 
@@ -613,8 +610,34 @@ void HostLink::flushMessagesSentByNanoapp(uint64_t appId) {
 }
 
 bool HostLink::sendMessage(const MessageToHost *message) {
-  return enqueueMessage(
-      PendingMessage(PendingMessageType::NanoappMessageToHost, message));
+  constexpr size_t kFixedSizePortion = 88;
+  auto builder = MakeUnique<ChreFlatBufferBuilder>(message->message.size() +
+                                                   kFixedSizePortion);
+  if (builder.isNull()) {
+    LOGE("Couldn't allocate memory for NanoappMessageToHost");
+    return false;
+  }
+
+  HostProtocolChre::encodeNanoappMessage(
+      *builder, message->appId, message->toHostData.messageType,
+      message->toHostData.hostEndpoint, message->message.data(),
+      message->message.size(), message->toHostData.appPermissions,
+      message->toHostData.messagePermissions, message->toHostData.wokeHost,
+      message->isReliable, message->messageSequenceNumber);
+
+  PendingMessage msg(PendingMessageType::NanoappMessageToHost, builder.get(),
+                     message->appId);
+
+  if (!enqueueMessage(msg)) {
+    LOGE("Couldn't push NanoappMessageToHost to outbound queue");
+    return false;
+  }
+
+  builder.release();
+  auto &hostCommsManager =
+      EventLoopManagerSingleton::get()->getHostCommsManager();
+  hostCommsManager.onMessageToHostComplete(message);
+  return true;
 }
 
 bool HostLink::sendMessageDeliveryStatus(uint32_t /* messageSequenceNumber */,

@@ -20,7 +20,6 @@
 #include "data_flow/queue.h"
 #include "data_flow/queue_defs.h"
 #include "pw_allocator/allocator.h"
-#include "pw_allocator/layout.h"
 #include "pw_bytes/span.h"
 #include "pw_result/result.h"
 #include "pw_span/span.h"
@@ -97,7 +96,7 @@ class UntypedProducer : protected internal::ProducerBase {
 
   /** @return the size of each element in bytes. */
   size_t getElementSize() const {
-    return mMinIncrement;
+    return kMinIncrement;
   }
 
   /** @return the alignment of each element. */
@@ -121,7 +120,7 @@ class UntypedProducer : protected internal::ProducerBase {
    * @return If available, a span over the next up-to-count elements.
    */
   pw::Result<pw::ByteSpan> reserve(size_t count) {
-    return ProducerBase::reserve(count * mMinIncrement);
+    return ProducerBase::reserve(count * kMinIncrement);
   }
 
   /**
@@ -131,7 +130,7 @@ class UntypedProducer : protected internal::ProducerBase {
    * @return pw::OkStatus() on success.
    */
   pw::Status commit(size_t count) {
-    return ProducerBase::commit(count * mMinIncrement);
+    return ProducerBase::commit(count * kMinIncrement);
   }
 
   /**
@@ -146,12 +145,12 @@ class UntypedProducer : protected internal::ProducerBase {
    */
   pw::Result<size_t> push(pw::ConstByteSpan elements,
                           bool allOrNothing = true) {
-    if (elements.size() % mMinIncrement != 0) {
+    if (elements.size() % kMinIncrement != 0) {
       return pw::Status::InvalidArgument();
     }
     PW_TRY_ASSIGN(size_t numBytes,
                   ProducerBase::push(pw::as_bytes(elements), allOrNothing));
-    return numBytes / mMinIncrement;
+    return numBytes / kMinIncrement;
   }
 
   /**
@@ -161,12 +160,12 @@ class UntypedProducer : protected internal::ProducerBase {
    * @return the size of the queue.
    */
   size_t size(bool includeReserved = false) {
-    return ProducerBase::size(includeReserved) / mMinIncrement;
+    return ProducerBase::size(includeReserved) / kMinIncrement;
   }
 
   /** @return the current queue capacity. */
   size_t capacity() const {
-    return ProducerBase::capacity() / mMinIncrement;
+    return ProducerBase::capacity() / kMinIncrement;
   }
 
  protected:
@@ -218,12 +217,10 @@ class UntypedConsumer : protected internal::ConsumerBase {
   // Moveable.
   UntypedConsumer(UntypedConsumer &&other)
       : ConsumerBase(std::move(other)),
-        mElementSize(other.mElementSize),
-        mElementAlignment(other.mElementAlignment) {}
+        kElementAlignment(other.kElementAlignment) {}
   UntypedConsumer &operator=(UntypedConsumer &&other) {
     ConsumerBase::operator=(std::move(other));
-    mElementSize = other.mElementSize;
-    mElementAlignment = other.mElementAlignment;
+    kElementAlignment = other.kElementAlignment;
     return *this;
   }
 
@@ -241,12 +238,12 @@ class UntypedConsumer : protected internal::ConsumerBase {
 
   /** @return the size of each element in bytes. */
   size_t getElementSize() const {
-    return mElementSize;
+    return kMinIncrement;
   }
 
   /** @return the alignment of each element. */
   size_t getElementAlignment() const {
-    return mElementAlignment;
+    return kElementAlignment;
   }
 
   /**
@@ -258,7 +255,7 @@ class UntypedConsumer : protected internal::ConsumerBase {
    * @return On success, a span over the next up-to-count contiguous elements.
    */
   pw::Result<pw::ConstByteSpan> peek(size_t count) {
-    return ConsumerBase::peek(count * mElementSize);
+    return ConsumerBase::peek(count * kMinIncrement);
   }
 
   /**
@@ -270,7 +267,7 @@ class UntypedConsumer : protected internal::ConsumerBase {
    * @return pw::OkStatus() on success.
    */
   pw::Status release(size_t count) {
-    return ConsumerBase::release(count * mElementSize);
+    return ConsumerBase::release(count * kMinIncrement);
   }
 
   /**
@@ -281,7 +278,7 @@ class UntypedConsumer : protected internal::ConsumerBase {
    * @return pw::OkStatus() on success. See checkState() for error conditions.
    */
   pw::Status pop(pw::ByteSpan elements) {
-    if (elements.size() % mElementSize != 0) {
+    if (elements.size() % kMinIncrement != 0) {
       return pw::Status::InvalidArgument();
     }
     return ConsumerBase::pop(elements);
@@ -296,7 +293,7 @@ class UntypedConsumer : protected internal::ConsumerBase {
    * @return pw::OkStatus() on success.
    */
   pw::Status resync(size_t offset) {
-    return ConsumerBase::resync(offset * mElementSize);
+    return ConsumerBase::resync(offset * kMinIncrement);
   }
 
   /**
@@ -306,16 +303,35 @@ class UntypedConsumer : protected internal::ConsumerBase {
    */
   pw::Result<size_t> size() {
     PW_TRY_ASSIGN(auto size, ConsumerBase::size());
-    return size / mElementSize;
+    return size / kMinIncrement;
   }
 
  protected:
+  struct UntypedConsumerArgs {
+    internal::Queue *queue;
+    internal::ConsumerDesc *desc;
+    size_t elementSize;
+    size_t elementAlignment;
+  };
+
+  /**
+   * Checks arguments and extracts validated queue & descriptor metadata.
+   *
+   * The parameters are the same as {@link ConsumerBase#checkArgs()}. This
+   * method first calls that before extracting the element size and alignment
+   * from the queue metadata.
+   */
+  static pw::Result<UntypedConsumerArgs> checkArgs(const Region &region,
+                                                   const Region *descRegion,
+                                                   uint32_t queueOffset,
+                                                   uint32_t descOffset);
+
   UntypedConsumer(const Region &region, internal::Queue &queue,
-                  internal::ConsumerDesc &desc, RemoteNotifyFn remoteNotifyFn,
+                  internal::ConsumerDesc &desc, size_t elementSize,
+                  size_t elementAlignment, RemoteNotifyFn remoteNotifyFn,
                   MemoryAccess *memAccess);
 
-  size_t mElementSize;
-  size_t mElementAlignment;
+  size_t kElementAlignment;
 };
 
 }  // namespace android::contexthub::data_flow

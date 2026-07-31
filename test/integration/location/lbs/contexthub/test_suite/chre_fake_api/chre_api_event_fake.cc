@@ -24,6 +24,7 @@
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
 #include "chre/core/settings.h"
+#include "chre/platform/context.h"
 #include "chre/target_platform/log.h"
 #include "chre/util/macros.h"
 #include "chre/util/system/napp_permissions.h"
@@ -255,17 +256,20 @@ bool ChreApiEventFunctionsImpl::SendMessageWithPermissions(
 // static
 bool ChreApiEventFunctionsImpl::GetNanoappInfoByAppId(uint64_t appId,
                                                       NanoappInfo* info) {
+  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
       ->getEventLoop()
-      .populateNanoappInfoForAppId(appId, info);
+      .populateNanoappInfoForAppId(appId, nanoapp->getTargetApiVersion(), info);
 }
 
 // static
 bool ChreApiEventFunctionsImpl::GetNanoappInfoByInstanceId(uint32_t instanceId,
                                                            NanoappInfo* info) {
+  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
       ->getEventLoop()
-      .populateNanoappInfoForInstanceId(instanceId, info);
+      .populateNanoappInfoForInstanceId(instanceId,
+                                        nanoapp->getTargetApiVersion(), info);
 }
 
 // static
