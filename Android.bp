@@ -856,9 +856,12 @@ cc_test_host {
         "pw_intrusive_ptr",
         "pw_multibuf",
         "pw_multibuf_allocator",
+        "pw_protobuf",
         "pw_result",
         "pw_rpc_chre",
         "pw_status",
+        "pw_stream",
+        "pw_varint",
     ],
     defaults: [
         "chre_linux_cflags",
