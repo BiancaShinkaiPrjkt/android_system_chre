@@ -69,13 +69,12 @@ class PluginManager {
   // Multimap from Endpoint ID to loaded plugin instance.
   std::multimap<uint64_t, IEndpointPlugin *> mPlugins;
 
-  // Map from assigned handle to loaded plugin instance.
-  std::map<uint32_t, IEndpointPlugin *> mPluginsByHandle;
+  // Map from fixed handle string (e.g. "nearby_plugin") to loaded plugin
+  // instance.
+  std::map<std::string, IEndpointPlugin *> mPluginsByHandle;
 
-  // Map from assigned handle to plugin file path.
-  std::map<uint32_t, std::string> mPluginPaths;
-
-  uint32_t mNextHandle = 1;
+  // Map from fixed handle string to plugin file path.
+  std::map<std::string, std::string> mPluginPaths;
 
   // Keep track of dlopen handles to close them on destruction.
   std::vector<void *> mHandles;
