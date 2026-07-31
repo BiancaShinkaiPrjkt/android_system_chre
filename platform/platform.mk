@@ -417,6 +417,7 @@ GOOGLETEST_COMMON_SRCS += platform/shared/cbor_parser.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/authentication_test.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/auth_test_assets.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/cbor_parser_test.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/nanoapp_dso_util_test.cc
 
 ifeq ($(CHRE_WIFI_NAN_SUPPORT_ENABLED), true)
 GOOGLETEST_COMMON_SRCS += platform/linux/pal_nan.cc
