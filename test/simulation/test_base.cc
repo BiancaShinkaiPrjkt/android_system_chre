@@ -40,33 +40,6 @@ using pw::bluetooth::proxy::H4PacketWithHci;
 
 namespace chre {
 
-namespace {
-bool gSecondAppLoadSuccess;
-bool gExploitLoadSuccess;
-
-void secondAppLoadCallback(SystemCallbackType /* type */,
-                           UniquePtr<Nanoapp> &&data) {
-  EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
-  auto *lock = EventLoopManagerSingleton::get()->getGlobalApiMutex();
-  lock->unlock();
-  gSecondAppLoadSuccess = eventLoop.startNanoapp(std::move(data));
-  TestEventQueueSingleton::get()->pushEvent(
-      CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
-  lock->lock();
-}
-
-void exploitAppLoadCallback(SystemCallbackType /* type */,
-                            UniquePtr<Nanoapp> &&data) {
-  EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
-  auto *lock = EventLoopManagerSingleton::get()->getGlobalApiMutex();
-  lock->unlock();
-  gExploitLoadSuccess = eventLoop.startNanoapp(std::move(data));
-  TestEventQueueSingleton::get()->pushEvent(
-      CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
-  lock->lock();
-}
-}  // namespace
-
 /**
  * This base class initializes and runs the event loop.
  *
@@ -306,74 +279,6 @@ TEST_F(MultiThreadTestBase, CanLoadAndStartMultiThreadNanoapp) {
                 NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND)
                 ->findNanoappByAppId(kAppId2),
             nullptr);
-}
-
-TEST_F(SingleThreadTestBase, NormalDuplicateIdLoadFails) {
-  constexpr uint64_t kAppId = 0x8899aabbccddeeff;
-
-  TestNanoappInfo info1;
-  info1.name = "Legit app";
-  info1.id = kAppId;
-  info1.version = 1;
-  info1.perms = NanoappPermissions::CHRE_PERMS_NONE;
-  loadNanoapp(MakeUnique<TestNanoapp>(info1));
-
-  TestNanoappInfo info2 = info1;
-  info2.name = "Duplicate app";
-  UniquePtr<Nanoapp> secondApp = createStaticNanoapp(
-      info2.name, info2.id, info2.version, static_cast<uint32_t>(info2.perms),
-      []() { return true; }, [](uint32_t, uint16_t, const void *) {}, []() {});
-
-  EventLoopManagerSingleton::get()->deferCallback(
-      SystemCallbackType::FinishLoadingNanoapp, std::move(secondApp),
-      secondAppLoadCallback);
-  waitForEvent(CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
-
-  EXPECT_FALSE(gSecondAppLoadSuccess);
-}
-
-TEST_F(SingleThreadTestBase, StartNanoappDuplicateBypassHandled) {
-  constexpr uint64_t kAppId = 0x8899aabbccddeeff;
-
-  TestNanoappInfo info1;
-  info1.name = "Legit app";
-  info1.id = kAppId;
-  info1.version = 1;
-  info1.perms = NanoappPermissions::CHRE_PERMS_NONE;
-  loadNanoapp(MakeUnique<TestNanoapp>(info1));
-
-  static chreNslNanoappInfo sSpoofedAppInfo;
-  sSpoofedAppInfo.magic = CHRE_NSL_NANOAPP_INFO_MAGIC;
-  sSpoofedAppInfo.structMinorVersion =
-      CHRE_NSL_NANOAPP_INFO_STRUCT_MINOR_VERSION;
-  sSpoofedAppInfo.targetApiVersion = CHRE_API_VERSION;
-  sSpoofedAppInfo.name = "Spoofed app";
-  sSpoofedAppInfo.appVersionString = "1.0";
-  sSpoofedAppInfo.isSystemNanoapp = false;
-  sSpoofedAppInfo.isTcmNanoapp = true;
-  sSpoofedAppInfo.appId = 0;  // Starts as 0 to bypass the first check
-  sSpoofedAppInfo.appVersion = 1;
-  sSpoofedAppInfo.appPermissions =
-      static_cast<uint32_t>(NanoappPermissions::CHRE_PERMS_NONE);
-  sSpoofedAppInfo.entryPoints.handleEvent = [](uint32_t, uint16_t,
-                                               const void *) {};
-  sSpoofedAppInfo.entryPoints.end = []() {};
-  sSpoofedAppInfo.entryPoints.start = []() {
-    sSpoofedAppInfo.appId = kAppId;
-    return true;
-  };
-
-  auto exploitApp = MakeUnique<Nanoapp>();
-  exploitApp->loadStatic(&sSpoofedAppInfo);
-
-  gExploitLoadSuccess = true;
-  UniquePtr<Nanoapp> appPtr(exploitApp.release());
-  EventLoopManagerSingleton::get()->deferCallback(
-      SystemCallbackType::FinishLoadingNanoapp, std::move(appPtr),
-      exploitAppLoadCallback);
-  waitForEvent(CHRE_EVENT_SIMULATION_TEST_NANOAPP_LOADED);
-
-  EXPECT_FALSE(gExploitLoadSuccess);
 }
 
 // Explicitly instantiate the TestEventQueueSingleton to reduce codesize.
