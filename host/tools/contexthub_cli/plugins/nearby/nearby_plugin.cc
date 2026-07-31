@@ -16,6 +16,7 @@
 
 #include "ble_filter.pb.h"
 #include "filter.pb.h"
+#include "nearby_extension.pb.h"
 #include "pb_decode.h"
 #include "pb_encode.h"
 #include "plugin_interface.h"
@@ -59,6 +60,21 @@ class NearbyPlugin : public IEndpointPlugin {
 
   static constexpr uint32_t kDefaultLatencyMs = 2000;  // 2s default latency
 
+  // CHRE Nearby Extension Message Types
+  static constexpr uint32_t kMessageTypeExtConfigRequest = 6;
+  static constexpr uint32_t kMessageTypeExtConfigResponse = 7;
+
+  // Tracker Filter Default Constants
+  static constexpr int32_t kDefaultRssiThreshold = 127;
+  static constexpr uint32_t kDefaultSampleIntervalMs = 60000;
+  static constexpr uint32_t kDefaultMaxTrackerCount = 30;
+  static constexpr uint32_t kDefaultNotifyThresholdTrackerCount = 28;
+  static constexpr uint32_t kDefaultMaxHistoryCount = 20;
+  static constexpr uint32_t kDefaultLostTimeoutMs = 90000;
+  static constexpr uint32_t kDefaultOpportunisticFlushThresholdTimeMs = 300000;
+  static constexpr uint32_t kDefaultActiveIntervalMs = 0;
+  static constexpr uint32_t kDefaultActiveWindowMs = 0;
+
   /**
    * @brief Prints help information for the supported commands.
    */
@@ -66,7 +82,8 @@ class NearbyPlugin : public IEndpointPlugin {
     std::cout
         << "Supported commands:\n"
         << "  start_scan [latency_ms]\n"
-        << "    Configure realistic Nearby BLE filters and start scanning.\n"
+        << "    Configure Fast Pair and Nearby Presence BLE filters and start "
+           "scanning.\n"
         << "    Optional latency_ms sets batching delay in milliseconds "
            "(default: "
         << kDefaultLatencyMs << " ms).\n"
@@ -77,7 +94,16 @@ class NearbyPlugin : public IEndpointPlugin {
         << "    Optional keyword 'expand' outputs un-truncated payloads "
            "(default: truncated at 16B).\n"
         << "  stop_scan\n"
-        << "    Clear filters and stop scanning.\n";
+        << "    Clear Fast Pair and Nearby Presence scan filters and stop "
+           "scanning.\n"
+        << "  start_tracker_scan\n"
+        << "    Configure SPOT, AirTag, and DULT tracker scan filters with default "
+           "parameters and start scanning.\n"
+        << "  stop_tracker_scan\n"
+        << "    Clear tracker scan filters and stop tracker scanning.\n"
+        << "  flush_tracker_reports\n"
+        << "    Manually request nanoapp to flush buffered tracker "
+           "reports.\n";
   }
 
   /**
@@ -149,11 +175,248 @@ class NearbyPlugin : public IEndpointPlugin {
         return false;
       }
       return executeStopScan(context);
+    } else if (std::strcmp(command.name, "start_tracker_scan") == 0) {
+      if (command.argumentCount > 0) {
+        std::cerr << "start_tracker_scan does not accept any arguments."
+                  << std::endl;
+        return false;
+      }
+      return executeStartTrackerScan(context);
+    } else if (std::strcmp(command.name, "stop_tracker_scan") == 0) {
+      if (command.argumentCount > 0) {
+        std::cerr << "stop_tracker_scan does not accept any arguments."
+                  << std::endl;
+        return false;
+      }
+      return executeStopTrackerScan(context);
+    } else if (std::strcmp(command.name, "flush_tracker_reports") == 0) {
+      if (command.argumentCount > 0) {
+        std::cerr << "flush_tracker_reports does not accept any arguments."
+                  << std::endl;
+        return false;
+      }
+      return executeFlushTrackerReports(context);
     }
     return false;
   }
 
  private:
+  /**
+   * @brief Helper to encode ExtConfigRequest, send it, and wait for
+   * acknowledgment.
+   */
+  bool sendExtConfigRequestAndAwaitAck(
+      IPluginContext *context,
+      const nearby_extension_ExtConfigRequest &request) {
+    uint8_t buffer[2048];
+    pb_ostream_t stream = pb_ostream_from_buffer(buffer, sizeof(buffer));
+    if (!pb_encode(&stream, nearby_extension_ExtConfigRequest_fields,
+                   &request)) {
+      std::cerr << "Failed to encode ExtConfigRequest." << std::endl;
+      return false;
+    }
+
+    PluginMessage msg = {.messageType = kMessageTypeExtConfigRequest,
+                         .messageBodySize = stream.bytes_written,
+                         .messageBody = buffer};
+
+    if (!context->sendMessage(msg)) {
+      std::cerr << "Failed to send EXT_CONFIG_REQUEST." << std::endl;
+      return false;
+    }
+
+    PluginMessage response;
+    auto startTime = std::chrono::steady_clock::now();
+    constexpr int64_t kTimeoutMs = 2000;
+
+    while (true) {
+      auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         std::chrono::steady_clock::now() - startTime)
+                         .count();
+      int64_t remaining = kTimeoutMs - elapsed;
+      if (remaining <= 0) {
+        std::cerr << "Timed out waiting for EXT_CONFIG_RESPONSE ack."
+                  << std::endl;
+        return false;
+      }
+
+      if (!context->receiveMessage(
+              response, static_cast<uint32_t>(
+                            std::min<int64_t>(remaining, kTimeoutMs)))) {
+        continue;
+      }
+
+      if (response.messageType == kMessageTypeExtConfigResponse) {
+        nearby_extension_ExtConfigResponse extResp =
+            nearby_extension_ExtConfigResponse_init_zero;
+        pb_istream_t inStream = pb_istream_from_buffer(
+            static_cast<const pb_byte_t *>(response.messageBody),
+            response.messageBodySize);
+        if (!pb_decode(&inStream, nearby_extension_ExtConfigResponse_fields,
+                       &extResp)) {
+          std::cerr << "Failed to decode EXT_CONFIG_RESPONSE." << std::endl;
+          return false;
+        }
+
+        if (extResp.has_result && extResp.result == 0) {
+          return true;
+        }
+
+        std::cerr << "Received error response from Nearby nanoapp (result="
+                  << extResp.result << ")." << std::endl;
+        return false;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * @brief Configures SPOT, AirTag, and DULT tracker scan filters and starts scanning.
+   */
+  bool executeStartTrackerScan(IPluginContext *context) {
+    nearby_extension_ExtConfigRequest request =
+        nearby_extension_ExtConfigRequest_init_zero;
+    request.has_request_id = true;
+    request.request_id = 1;
+    request.which_config =
+        nearby_extension_ExtConfigRequest_tracker_filter_config_tag;
+
+    auto &cfg = request.config.tracker_filter_config;
+    cfg.has_rssi_threshold = true;
+    cfg.rssi_threshold = kDefaultRssiThreshold;
+    cfg.has_sample_interval_ms = true;
+    cfg.sample_interval_ms = kDefaultSampleIntervalMs;
+    cfg.has_max_tracker_count = true;
+    cfg.max_tracker_count = kDefaultMaxTrackerCount;
+    cfg.has_notify_threshold_tracker_count = true;
+    cfg.notify_threshold_tracker_count = kDefaultNotifyThresholdTrackerCount;
+    cfg.has_max_history_count = true;
+    cfg.max_history_count = kDefaultMaxHistoryCount;
+    cfg.has_lost_timeout_ms = true;
+    cfg.lost_timeout_ms = kDefaultLostTimeoutMs;
+    cfg.has_opportunistic_flush_threshold_time_ms = true;
+    cfg.opportunistic_flush_threshold_time_ms =
+        kDefaultOpportunisticFlushThresholdTimeMs;
+    cfg.has_active_interval_ms = true;
+    cfg.active_interval_ms = kDefaultActiveIntervalMs;
+    cfg.has_active_window_ms = true;
+    cfg.active_window_ms = kDefaultActiveWindowMs;
+
+    constexpr auto kAdTypeServiceData16 =
+        static_cast<nearby_extension_ChreBleGenericFilter_ChreBleAdType>(0x16);
+    constexpr auto kAdTypeManufacturer =
+        static_cast<nearby_extension_ChreBleGenericFilter_ChreBleAdType>(0xFF);
+
+    // Filter 0: SPOT Service Data (0xFEAA, 0x40 frame type)
+    auto &spot = cfg.hardware_filter[0];
+    spot.has_type = true;
+    spot.type = kAdTypeServiceData16;
+    spot.has_len = true;
+    spot.len = 3;
+    spot.has_data = true;
+    spot.data[0] = 0xAA;
+    spot.data[1] = 0xFE;
+    spot.data[2] = 0x40;
+    spot.has_data_mask = true;
+    spot.data_mask[0] = 0xFF;
+    spot.data_mask[1] = 0xFF;
+    spot.data_mask[2] = 0xF0;
+
+    // Filter 1: Apple AirTag Manufacturer Data (0x004C, 0x12 0x19)
+    auto &atag = cfg.hardware_filter[1];
+    atag.has_type = true;
+    atag.type = kAdTypeManufacturer;
+    atag.has_len = true;
+    atag.len = 4;
+    atag.has_data = true;
+    atag.data[0] = 0x4C;
+    atag.data[1] = 0x00;
+    atag.data[2] = 0x12;
+    atag.data[3] = 0x19;
+    atag.has_data_mask = true;
+    atag.data_mask[0] = 0xFF;
+    atag.data_mask[1] = 0xFF;
+    atag.data_mask[2] = 0xFF;
+    atag.data_mask[3] = 0xFF;
+
+    // Filter 2: DULT Service Data (0xFCB2, 0x00 0x19)
+    auto &dult = cfg.hardware_filter[2];
+    dult.has_type = true;
+    dult.type = kAdTypeServiceData16;
+    dult.has_len = true;
+    dult.len = 4;
+    dult.has_data = true;
+    dult.data[0] = 0xB2;
+    dult.data[1] = 0xFC;
+    dult.data[2] = 0x00;
+    dult.data[3] = 0x19;
+    dult.has_data_mask = true;
+    dult.data_mask[0] = 0xFF;
+    dult.data_mask[1] = 0xFF;
+    dult.data_mask[2] = 0x00;
+    dult.data_mask[3] = 0xFF;
+
+    cfg.hardware_filter_count = 3;
+
+    std::cout
+        << "Sent Tracker scan config to Nearby nanoapp. Waiting for ack..."
+        << std::endl;
+
+    if (sendExtConfigRequestAndAwaitAck(context, request)) {
+      std::cout << "Nearby nanoapp acknowledged Tracker scan config: Success. "
+                << "Tracker scanning started." << std::endl;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * @brief Clears tracker scan filters, stopping tracker scanning.
+   */
+  bool executeStopTrackerScan(IPluginContext *context) {
+    nearby_extension_ExtConfigRequest request =
+        nearby_extension_ExtConfigRequest_init_zero;
+    request.has_request_id = true;
+    request.request_id = 1;
+    request.which_config =
+        nearby_extension_ExtConfigRequest_tracker_filter_config_tag;
+
+    request.config.tracker_filter_config.hardware_filter_count = 0;
+
+    std::cout
+        << "Sent stop Tracker scan config to Nearby nanoapp. Waiting for ack..."
+        << std::endl;
+
+    if (sendExtConfigRequestAndAwaitAck(context, request)) {
+      std::cout << "Nearby nanoapp acknowledged stop Tracker scan: Success."
+                << std::endl;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * @brief Sends FlushTrackerReports to request an on-demand report flush.
+   */
+  bool executeFlushTrackerReports(IPluginContext *context) {
+    nearby_extension_ExtConfigRequest request =
+        nearby_extension_ExtConfigRequest_init_zero;
+    request.has_request_id = true;
+    request.request_id = 2;
+    request.which_config =
+        nearby_extension_ExtConfigRequest_flush_tracker_reports_tag;
+
+    std::cout
+        << "Sent FlushTrackerReports to Nearby nanoapp. Waiting for ack..."
+        << std::endl;
+
+    if (sendExtConfigRequestAndAwaitAck(context, request)) {
+      std::cout << "Nearby nanoapp acknowledged FlushTrackerReports: Success."
+                << std::endl;
+      return true;
+    }
+    return false;
+  }
   /**
    * @brief Helper to encode filters, send them, and wait for acknowledgment.
    *
@@ -250,7 +513,8 @@ class NearbyPlugin : public IEndpointPlugin {
   }
 
   /**
-   * @brief Configures realistic Nearby BLE filters and starts scanning.
+   * @brief Configures Fast Pair and Nearby Presence BLE filters and starts
+   * scanning.
    */
   bool executeStartScan(IPluginContext *context, uint32_t latencyMs) {
     nearby_BleFilters filters = nearby_BleFilters_init_zero;
@@ -325,8 +589,8 @@ class NearbyPlugin : public IEndpointPlugin {
   }
 
   /**
-   * @brief Clears all scan filters, which instructs the nanoapp to stop
-   * scanning.
+   * @brief Clears Fast Pair and Nearby Presence scan filters, which instructs
+   * the nanoapp to stop scanning.
    */
   bool executeStopScan(IPluginContext *context) {
     nearby_BleFilters filters = nearby_BleFilters_init_zero;
