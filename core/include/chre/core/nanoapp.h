@@ -305,6 +305,13 @@ class Nanoapp : public PlatformNanoapp {
   bool hasRpcService(uint64_t serviceId) const;
 
   /**
+   * @return true if nanoappStart is currently executing for this nanoapp.
+   */
+  bool isInNanoappStart() const {
+    return mIsInNanoappStart;
+  }
+
+  /**
    * Adds a block of memory to the linked list of headers.
    *
    * @see getFirstHeapBlock

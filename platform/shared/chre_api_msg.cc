@@ -135,6 +135,10 @@ DLL_EXPORT bool chreMsgPublishServices(
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   EventLoop *eventLoop = getCurrentEventLoop();
   CHRE_ASSERT(eventLoop != nullptr);
+  if (!nanoapp->isInNanoappStart()) {
+    LOGE("chreMsgPublishServices must be called from nanoappStart");
+    return false;
+  }
   if (eventLoop->currentNanoappIsStopping()) {
     LOGW("Rejecting service publish from app instance %" PRIu16
          " because it's stopping",
@@ -231,10 +235,9 @@ DLL_EXPORT bool chreMsgSend(void *message, size_t messageSize,
         }
       }
 
-      success = messageHubManager.sendMessage(message, messageSize, messageType,
-                                              sessionId, messagePermissions,
-                                              freeCallback, nanoapp->getAppId(),
-                                              asyncFreeScheduled);
+      success = messageHubManager.sendMessage(
+          message, messageSize, messageType, sessionId, messagePermissions,
+          freeCallback, nanoapp->getAppId(), asyncFreeScheduled);
 
       if (success && wokeHost) {
         wakeupStatsManager.blameWakeup(nanoapp, WakeupReason::NANOAPP_MESSAGE);

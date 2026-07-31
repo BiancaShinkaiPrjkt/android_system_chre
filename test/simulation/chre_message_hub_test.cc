@@ -66,6 +66,8 @@ CREATE_CHRE_TEST_EVENT(TEST_SEND_MESSAGE_CLOSED_SESSION, 18);
 CREATE_CHRE_TEST_EVENT(TEST_DUMMY_FLUSH, 19);
 CREATE_CHRE_TEST_EVENT(TEST_PUBLISH_MULTIPLE_SERVICES, 20);
 CREATE_CHRE_TEST_EVENT(TEST_PUBLISH_DUPLICATE_SERVICES, 21);
+CREATE_CHRE_TEST_EVENT(TEST_SUBSCRIBE_TO_NANOAPP_SERVICE_READY_EVENT, 22);
+CREATE_CHRE_TEST_EVENT(TEST_FETCH_PUBLISH_RESULT, 23);
 
 constexpr size_t kNumEndpoints = 3;
 constexpr size_t kMessageSize = 5;
@@ -1224,10 +1226,21 @@ TEST_F(ChreMessageHubMultiThreadTest,
       this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
+enum class TestPublishServicesMode {
+  NONE,
+  SINGLE,
+  MULTIPLE,
+  DUPLICATE,
+  BAD_NAME,
+};
+
 //! Nanoapp used to test opening sessions with services
 class ServiceSessionTestApp : public TestNanoapp {
  public:
-  ServiceSessionTestApp(const TestNanoappInfo &info) : TestNanoapp(info) {}
+  ServiceSessionTestApp(
+      const TestNanoappInfo &info,
+      TestPublishServicesMode publishMode = TestPublishServicesMode::NONE)
+      : TestNanoapp(info), mPublishMode(publishMode) {}
 
   bool start() override {
     chreNanoappRpcService serviceInfo;
@@ -1235,6 +1248,56 @@ class ServiceSessionTestApp : public TestNanoapp {
     serviceInfo.version = kLegacyServiceVersion;
     EXPECT_TRUE(chrePublishRpcServices(&serviceInfo,
                                        /* numServices= */ 1));
+
+    switch (mPublishMode) {
+      case TestPublishServicesMode::SINGLE: {
+        chreMsgServiceInfo info{
+            .majorVersion = 1,
+            .minorVersion = 0,
+            .serviceDescriptor = kServiceDescriptorForNanoapp,
+            .serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM};
+        EXPECT_TRUE(chreMsgPublishServices(&info, /* numServices= */ 1));
+        break;
+      }
+      case TestPublishServicesMode::MULTIPLE: {
+        chreMsgServiceInfo serviceInfos[2];
+        serviceInfos[0].majorVersion = 1;
+        serviceInfos[0].minorVersion = 0;
+        serviceInfos[0].serviceDescriptor = kServiceDescriptorForNanoapp;
+        serviceInfos[0].serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+        serviceInfos[1].majorVersion = 1;
+        serviceInfos[1].minorVersion = 0;
+        serviceInfos[1].serviceDescriptor = kServiceDescriptorForNanoapp2;
+        serviceInfos[1].serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+        EXPECT_TRUE(chreMsgPublishServices(serviceInfos, /* numServices= */ 2));
+        break;
+      }
+      case TestPublishServicesMode::DUPLICATE: {
+        chreMsgServiceInfo serviceInfos[2];
+        serviceInfos[0].majorVersion = 1;
+        serviceInfos[0].minorVersion = 0;
+        serviceInfos[0].serviceDescriptor = kServiceDescriptorForNanoapp;
+        serviceInfos[0].serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+        serviceInfos[1].majorVersion = 1;
+        serviceInfos[1].minorVersion = 0;
+        serviceInfos[1].serviceDescriptor = kServiceDescriptorForNanoapp;
+        serviceInfos[1].serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
+        mPublishResult =
+            chreMsgPublishServices(serviceInfos, /* numServices= */ 2);
+        break;
+      }
+      case TestPublishServicesMode::BAD_NAME: {
+        chreMsgServiceInfo info{
+            .majorVersion = 1,
+            .minorVersion = 0,
+            .serviceDescriptor = kBadLegacyServiceName,
+            .serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM};
+        mPublishResult = chreMsgPublishServices(&info, /* numServices= */ 1);
+        break;
+      }
+      default:
+        break;
+    }
     return true;
   }
 
@@ -1269,60 +1332,21 @@ class ServiceSessionTestApp : public TestNanoapp {
             serviceInfo.minorVersion = 0;
             serviceInfo.serviceDescriptor = kServiceDescriptorForNanoapp;
             serviceInfo.serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
-            EXPECT_TRUE(
-                chreMsgPublishServices(&serviceInfo, /* numServices= */ 1));
-            triggerWait(TEST_PUBLISH_SERVICE);
-            break;
-          }
-          case TEST_PUBLISH_MULTIPLE_SERVICES: {
-            chreMsgServiceInfo serviceInfos[2];
-            serviceInfos[0].majorVersion = 1;
-            serviceInfos[0].minorVersion = 0;
-            serviceInfos[0].serviceDescriptor = kServiceDescriptorForNanoapp;
-            serviceInfos[0].serviceFormat =
-                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
-            serviceInfos[1].majorVersion = 1;
-            serviceInfos[1].minorVersion = 0;
-            serviceInfos[1].serviceDescriptor = kServiceDescriptorForNanoapp2;
-            serviceInfos[1].serviceFormat =
-                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
-            EXPECT_TRUE(
-                chreMsgPublishServices(serviceInfos, /* numServices= */ 2));
-            triggerWait(TEST_PUBLISH_MULTIPLE_SERVICES);
-            break;
-          }
-          case TEST_PUBLISH_DUPLICATE_SERVICES: {
-            chreMsgServiceInfo serviceInfos[2];
-            serviceInfos[0].majorVersion = 1;
-            serviceInfos[0].minorVersion = 0;
-            serviceInfos[0].serviceDescriptor = kServiceDescriptorForNanoapp;
-            serviceInfos[0].serviceFormat =
-                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
-            serviceInfos[1].majorVersion = 1;
-            serviceInfos[1].minorVersion = 0;
-            serviceInfos[1].serviceDescriptor = kServiceDescriptorForNanoapp;
-            serviceInfos[1].serviceFormat =
-                CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
-            EXPECT_FALSE(
-                chreMsgPublishServices(serviceInfos, /* numServices= */ 2));
-            triggerWait(TEST_PUBLISH_DUPLICATE_SERVICES);
-            break;
-          }
-          case TEST_BAD_LEGACY_SERVICE_NAME: {
-            chreMsgServiceInfo serviceInfo;
-            serviceInfo.majorVersion = 1;
-            serviceInfo.minorVersion = 0;
-            serviceInfo.serviceDescriptor = kBadLegacyServiceName;
-            serviceInfo.serviceFormat = CHRE_MSG_ENDPOINT_SERVICE_FORMAT_CUSTOM;
-            EXPECT_FALSE(
-                chreMsgPublishServices(&serviceInfo, /* numServices= */ 1));
-            triggerWait(TEST_BAD_LEGACY_SERVICE_NAME);
+            bool success =
+                chreMsgPublishServices(&serviceInfo, /* numServices= */ 1);
+            TestEventQueueSingleton::get()->pushEvent(TEST_PUBLISH_SERVICE,
+                                                      success);
             break;
           }
           case TEST_OPEN_SESSION_WITH_SERVICE: {
             EXPECT_TRUE(chreMsgSessionOpenAsync(
                 kOtherMessageHubId, kEndpointInfos[1].id,
                 kServiceDescriptorForEndpoint2));
+            break;
+          }
+          case TEST_FETCH_PUBLISH_RESULT: {
+            TestEventQueueSingleton::get()->pushEvent(TEST_FETCH_PUBLISH_RESULT,
+                                                      mPublishResult);
             break;
           }
         }
@@ -1333,6 +1357,10 @@ class ServiceSessionTestApp : public TestNanoapp {
       }
     }
   }
+
+ private:
+  TestPublishServicesMode mPublishMode;
+  bool mPublishResult = true;
 };
 
 void doOpenSessionWithNanoappServiceTest(TestBase *test,
@@ -1343,9 +1371,17 @@ void doOpenSessionWithNanoappServiceTest(TestBase *test,
   TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_SERVICE",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(
+      MakeUnique<ServiceSessionTestApp>(info, TestPublishServicesMode::SINGLE));
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
+
+  sendEventToNanoapp(appId, TEST_FETCH_PUBLISH_RESULT);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_FETCH_PUBLISH_RESULT,
+                                               &success);
+  EXPECT_TRUE(success);
+
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
 
@@ -1360,10 +1396,6 @@ void doOpenSessionWithNanoappServiceTest(TestBase *test,
                                                         callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
-
-  // Nanoapp publishes the service
-  sendEventToNanoappAndWait(appId, TEST_PUBLISH_SERVICE, TEST_PUBLISH_SERVICE);
-
   // Open the session from the other hub:1 to the nanoapp with the service
   SessionId sessionId = SESSION_ID_INVALID;
   callback->openSessionAndWaitForOpen([&sessionId, &messageHub]() {
@@ -1412,11 +1444,18 @@ void doOpenTwoSessionsWithNanoappServiceAndNoServiceTest(
   TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_SERVICE",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(
+      MakeUnique<ServiceSessionTestApp>(info, TestPublishServicesMode::SINGLE));
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
   TestNanoapp *testNanoapp = queryNanoapp(appId);
   ASSERT_NE(testNanoapp, nullptr);
+
+  sendEventToNanoapp(appId, TEST_FETCH_PUBLISH_RESULT);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_FETCH_PUBLISH_RESULT,
+                                               &success);
+  EXPECT_TRUE(success);
 
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
@@ -1429,9 +1468,6 @@ void doOpenTwoSessionsWithNanoappServiceAndNoServiceTest(
                                                         callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
-
-  // Nanoapp publishes the service
-  sendEventToNanoappAndWait(appId, TEST_PUBLISH_SERVICE, TEST_PUBLISH_SERVICE);
 
   // Open the session from the other hub:1 to the nanoapp with the service
   SessionId sessionId = SESSION_ID_INVALID;
@@ -1606,13 +1642,16 @@ void doPublishMultipleServicesTest(TestBase *test,
   TestNanoappInfo info = {.name = "TEST_PUBLISH_MULTIPLE_SERVICES",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(
+      info, TestPublishServicesMode::MULTIPLE));
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
-  // Nanoapp publishes multiple services
-  sendEventToNanoappAndWait(appId, TEST_PUBLISH_MULTIPLE_SERVICES,
-                            TEST_PUBLISH_MULTIPLE_SERVICES);
+  sendEventToNanoapp(appId, TEST_FETCH_PUBLISH_RESULT);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_FETCH_PUBLISH_RESULT,
+                                               &success);
+  EXPECT_TRUE(success);
 }
 
 TEST_F(ChreMessageHubTest, NanoappPublishesMultipleServices) {
@@ -1627,13 +1666,16 @@ void doPublishDuplicateServicesTest(TestBase *test,
   TestNanoappInfo info = {.name = "TEST_PUBLISH_DUPLICATE_SERVICES",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(
+      info, TestPublishServicesMode::DUPLICATE));
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
-  // Nanoapp publishes duplicate services
-  sendEventToNanoappAndWait(appId, TEST_PUBLISH_DUPLICATE_SERVICES,
-                            TEST_PUBLISH_DUPLICATE_SERVICES);
+  sendEventToNanoapp(appId, TEST_FETCH_PUBLISH_RESULT);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_FETCH_PUBLISH_RESULT,
+                                               &success);
+  EXPECT_FALSE(success);
 }
 
 TEST_F(ChreMessageHubTest, NanoappPublishesDuplicateServices) {
@@ -1649,9 +1691,16 @@ void doNanoappFailsToPublishLegacyServiceInNewWayTest(
   TestNanoappInfo info = {.name = "TEST_BAD_LEGACY_SERVICE_NAME",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(
+      info, TestPublishServicesMode::BAD_NAME));
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
+
+  sendEventToNanoapp(appId, TEST_FETCH_PUBLISH_RESULT);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_FETCH_PUBLISH_RESULT,
+                                               &success);
+  EXPECT_FALSE(success);
 
   // Create the other hub
   pw::IntrusivePtr<MessageHubCallbackStoreData> callback =
@@ -1664,10 +1713,6 @@ void doNanoappFailsToPublishLegacyServiceInNewWayTest(
                                                         callback);
   ASSERT_TRUE(messageHub.has_value());
   callback->setMessageHub(&(*messageHub));
-
-  // Nanoapp publishes the service
-  sendEventToNanoappAndWait(appId, TEST_BAD_LEGACY_SERVICE_NAME,
-                            TEST_BAD_LEGACY_SERVICE_NAME);
 }
 
 TEST_F(ChreMessageHubTest, NanoappFailsToPublishLegacyServiceInNewWay) {
@@ -1687,6 +1732,29 @@ TEST_F(ChreMessageHubMultiThreadTest,
       this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
+void doNanoappFailsToPublishServicesOutsideOfStartTest(
+    TestBase *test, int8_t requestedThreadPriority) {
+  constexpr uint64_t kNanoappId = 0x1234;
+
+  TestNanoappInfo info = {.name = "TEST_PUBLISH_SERVICE_OUTSIDE_OF_START",
+                          .id = kNanoappId};
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(
+      MakeUnique<ServiceSessionTestApp>(info, TestPublishServicesMode::NONE));
+  Nanoapp *nanoapp = test->getNanoappByAppId(appId);
+  ASSERT_NE(nanoapp, nullptr);
+
+  sendEventToNanoapp(appId, TEST_PUBLISH_SERVICE);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_PUBLISH_SERVICE, &success);
+  EXPECT_FALSE(success);
+}
+
+TEST_F(ChreMessageHubTest, NanoappFailsToPublishServicesOutsideOfStart) {
+  doNanoappFailsToPublishServicesOutsideOfStartTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
 void doNanoappOpensSessionWithServiceTest(TestBase *test,
                                           int8_t requestedThreadPriority) {
   constexpr uint64_t kNanoappId = 0x1234;
@@ -1695,7 +1763,8 @@ void doNanoappOpensSessionWithServiceTest(TestBase *test,
   TestNanoappInfo info = {.name = "TEST_OPEN_SESSION_WITH_SERVICE",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(
+      MakeUnique<ServiceSessionTestApp>(info, TestPublishServicesMode::SINGLE));
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   ASSERT_NE(nanoapp, nullptr);
 
@@ -1753,13 +1822,18 @@ void doNanoappUnloadUnregistersProvidedServicesTest(
   TestNanoappInfo info = {.name = "TEST_UNLOAD_UNREGISTERS_PROVIDED_SERVICES",
                           .id = kNanoappId};
   info.requestedThreadPriority = requestedThreadPriority;
-  uint64_t appId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(info));
+  uint64_t appId = test->loadNanoapp(
+      MakeUnique<ServiceSessionTestApp>(info, TestPublishServicesMode::SINGLE));
+
+  sendEventToNanoapp(appId, TEST_FETCH_PUBLISH_RESULT);
+  bool success = true;
+  TestEventQueueSingleton::get()->waitForEvent(TEST_FETCH_PUBLISH_RESULT,
+                                               &success);
+  EXPECT_TRUE(success);
+
   Nanoapp *nanoapp = test->getNanoappByAppId(appId);
   UNUSED_VAR(nanoapp);
   callback->setMessageHub(&(*messageHub));
-
-  // Nanoapp publishes the service
-  sendEventToNanoappAndWait(appId, TEST_PUBLISH_SERVICE, TEST_PUBLISH_SERVICE);
 
   // Get the endpoint ID for the service
   std::optional<Endpoint> endpoint =
@@ -2102,20 +2176,22 @@ class ChreMsgDoubleFreeRaceTestApp : public TestNanoapp {
         auto *event = static_cast<const chreMsgSessionInfo *>(eventData);
         mSessionId = event->sessionId;
         mSessionIdOut = event->sessionId;
-        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_MSG_SESSION_OPENED, mSessionId);
+        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_MSG_SESSION_OPENED,
+                                                  mSessionId);
         break;
       }
       case CHRE_EVENT_MSG_SESSION_CLOSED: {
-        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_MSG_SESSION_CLOSED);
+        TestEventQueueSingleton::get()->pushEvent(
+            CHRE_EVENT_MSG_SESSION_CLOSED);
         break;
       }
       case CHRE_EVENT_TEST_EVENT: {
         auto event = static_cast<const TestEvent *>(eventData);
         switch (event->type) {
           case TEST_OPEN_SESSION: {
-            EXPECT_TRUE(chreMsgSessionOpenAsync(2 /* toMessageHubId */,
-                                                kEndpointInfos[2].id,
-                                                /* serviceDescriptor= */ nullptr));
+            EXPECT_TRUE(chreMsgSessionOpenAsync(
+                2 /* toMessageHubId */, kEndpointInfos[2].id,
+                /* serviceDescriptor= */ nullptr));
             break;
           }
           case TEST_SEND_MESSAGE_CLOSED_SESSION: {
@@ -2147,7 +2223,8 @@ class ChreMsgDoubleFreeRaceTestApp : public TestNanoapp {
                 });
             EXPECT_FALSE(result);
 
-            TestEventQueueSingleton::get()->pushEvent(TEST_SEND_MESSAGE_CLOSED_SESSION);
+            TestEventQueueSingleton::get()->pushEvent(
+                TEST_SEND_MESSAGE_CLOSED_SESSION);
             break;
           }
           case TEST_DUMMY_FLUSH: {
@@ -2261,10 +2338,10 @@ class StoppingNanoappMessageHubTestApp : public TestNanoapp {
   void end() override {
     sFreeCallbackCount = 0;
     static uint8_t buffer[10];
-    bool sendResult = chreMsgSend(
-        buffer, sizeof(buffer), /* messageType= */ 1, /* sessionId= */ 0,
-        CHRE_MESSAGE_PERMISSION_NONE,
-        [](void *, size_t) { sFreeCallbackCount++; });
+    bool sendResult =
+        chreMsgSend(buffer, sizeof(buffer), /* messageType= */ 1,
+                    /* sessionId= */ 0, CHRE_MESSAGE_PERMISSION_NONE,
+                    [](void *, size_t) { sFreeCallbackCount++; });
     EXPECT_FALSE(sendResult);
     EXPECT_EQ(sFreeCallbackCount.load(), 1);
 
