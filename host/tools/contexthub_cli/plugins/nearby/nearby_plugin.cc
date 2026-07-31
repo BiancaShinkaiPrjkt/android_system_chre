@@ -57,7 +57,7 @@ class NearbyPlugin : public IEndpointPlugin {
     return &config;
   }
 
-  static constexpr uint32_t kDefaultLatencyMs = 10000;  // 10s default latency
+  static constexpr uint32_t kDefaultLatencyMs = 2000;  // 2s default latency
 
   /**
    * @brief Prints help information for the supported commands.

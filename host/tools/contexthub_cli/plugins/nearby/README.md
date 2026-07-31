@@ -9,7 +9,7 @@ The plugin is designed to control the **Nearby Presence nanoapp** (ID: `0x476f6f
 ## Supported Commands
 
 ### 1. `start_scan [latency_ms]`
-Configures realistic Nearby BLE scan filters and starts background scanning. Accepts an optional integer argument `latency_ms` to specify the batching delay (defaults to `10000` ms if omitted).
+Configures realistic Nearby BLE scan filters and starts background scanning. Accepts an optional integer argument `latency_ms` to specify the batching delay (defaults to `2000` ms if omitted).
 *   **Fast Pair Filter**: Configures a Fast Pair Subsequent Pairing filter (Data Element key `9`, value is 16 bytes of `0`).
 *   **Nearby Presence Filter**: Configures a Nearby Presence V0 filter (intent set to `1` / Presence).
 *   **Hardware Offload**: Once received, the nanoapp automatically configures the Bluetooth controller with hardware filters for the Fast Pair Service UUID (`0xFE2C`) and Presence Service UUID (`0xFCF1`). This allows the main Application Processor (AP) to sleep while the controller filters advertisements in hardware.
@@ -71,7 +71,7 @@ Plugin [1] /vendor/lib64/contexthub_cli_plugins/libnearby_plugin.so
   Supported commands:
     start_scan [latency_ms]
       Configure realistic Nearby BLE filters and start scanning.
-      Optional latency_ms sets batching delay (default: 10000).
+      Optional latency_ms sets batching delay (default: 2000).
     monitor_results [duration_s] [expand]
       Listen for and print live BLE scan results from nanoapp.
       Optional duration_s sets listen time in seconds (default: 0 = indefinite).
@@ -83,7 +83,7 @@ Plugin [1] /vendor/lib64/contexthub_cli_plugins/libnearby_plugin.so
 ### 2. Start Scanning
 Run the `start_scan` command (optionally specifying custom latency in milliseconds):
 ```bash
-# Default 10s batching latency
+# Default 2s batching latency
 adb shell /vendor/bin/contexthub_cli runPlugin 1 start_scan
 
 # Custom 500ms batching latency
