@@ -599,10 +599,6 @@ bool MessageRouter::onEndpointRegistrationStateChanged(
   }
 
   for (const MessageHubRecord &messageHubRecord : *messageHubRecords) {
-    if (messageHubRecord.info.id == messageHubId) {
-      continue;
-    }
-
     if (isRegistered) {
       messageHubRecord.callback->onEndpointRegistered(messageHubId, endpointId);
     } else {

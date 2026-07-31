@@ -1899,10 +1899,16 @@ class EndpointRegistrationTestApp : public TestNanoapp {
       }
       case CHRE_EVENT_MSG_SERVICE_READY: {
         auto event = static_cast<const chreMsgServiceReadyEvent *>(eventData);
-        EXPECT_EQ(event->hubId, kOtherMessageHubId);
-        EXPECT_EQ(event->endpointId, kDynamicEndpointInfo.id);
-        EXPECT_STREQ(event->serviceDescriptor,
-                     kServiceDescriptorForDynamicEndpoint);
+        // Handle service ready events from both external test hubs
+        // (kOtherMessageHubId) and local nanoapp service publishing on the CHRE
+        // hub (kChreMessageHubId).
+        if (event->hubId == kOtherMessageHubId) {
+          EXPECT_EQ(event->endpointId, kDynamicEndpointInfo.id);
+          EXPECT_STREQ(event->serviceDescriptor,
+                       kServiceDescriptorForDynamicEndpoint);
+        } else {
+          EXPECT_STREQ(event->serviceDescriptor, kServiceDescriptorForNanoapp);
+        }
         triggerWait(CHRE_EVENT_MSG_SERVICE_READY);
         break;
       }
@@ -1943,6 +1949,13 @@ class EndpointRegistrationTestApp : public TestNanoapp {
                 kOtherMessageHubId, kServiceDescriptorForDynamicEndpoint,
                 /* enable= */ false));
             triggerWait(TEST_UNSUBSCRIBE_FROM_SERVICE_READY_EVENT);
+            break;
+          }
+          case TEST_SUBSCRIBE_TO_NANOAPP_SERVICE_READY_EVENT: {
+            EXPECT_TRUE(chreMsgConfigureServiceReadyEvents(
+                CHRE_MSG_HUB_ID_ANY, kServiceDescriptorForNanoapp,
+                /* enable= */ true));
+            triggerWait(TEST_SUBSCRIBE_TO_NANOAPP_SERVICE_READY_EVENT);
             break;
           }
         }
@@ -2110,6 +2123,55 @@ TEST_F(ChreMessageHubMultiThreadTest,
 TEST_F(ChreMessageHubMultiThreadTest,
        MessageHubNanoappSubscribesToServiceReadyEventForeground) {
   doNanoappSubscribesToServiceReadyEventTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doNanoappPublishServicesNotifiesServiceReadySubscribersTest(
+    TestBase *test, int8_t requestedThreadPriority) {
+  // 1. Load Subscriber Nanoapp A (Client)
+  TestNanoappInfo subscriberInfo = {.name = "SUBSCRIBER_NANOAPP", .id = 0x1234};
+  subscriberInfo.requestedThreadPriority = requestedThreadPriority;
+  uint64_t subscriberAppId = test->loadNanoapp(
+      MakeUnique<EndpointRegistrationTestApp>(subscriberInfo));
+  Nanoapp *subscriberNanoapp = test->getNanoappByAppId(subscriberAppId);
+  ASSERT_NE(subscriberNanoapp, nullptr);
+  TestNanoapp *subscriberTestNanoapp = queryNanoapp(subscriberAppId);
+  ASSERT_NE(subscriberTestNanoapp, nullptr);
+
+  // 2. Subscriber Nanoapp A subscribes to service ready events for
+  // kServiceDescriptorForNanoapp
+  sendEventToNanoappAndWait(subscriberAppId,
+                            TEST_SUBSCRIBE_TO_NANOAPP_SERVICE_READY_EVENT,
+                            TEST_SUBSCRIBE_TO_NANOAPP_SERVICE_READY_EVENT);
+
+  // 3. Load Publisher Nanoapp B (Service)
+  TestNanoappInfo publisherInfo = {.name = "PUBLISHER_NANOAPP", .id = 0x5678};
+  publisherInfo.requestedThreadPriority = requestedThreadPriority;
+  uint64_t publisherAppId = test->loadNanoapp(MakeUnique<ServiceSessionTestApp>(
+      publisherInfo, TestPublishServicesMode::SINGLE));
+  Nanoapp *publisherNanoapp = test->getNanoappByAppId(publisherAppId);
+  ASSERT_NE(publisherNanoapp, nullptr);
+
+  // 4. Verify Subscriber Nanoapp A receives CHRE_EVENT_MSG_SERVICE_READY!
+  subscriberTestNanoapp->wait(CHRE_EVENT_MSG_SERVICE_READY);
+}
+
+TEST_F(ChreMessageHubTest,
+       NanoappPublishServicesNotifiesServiceReadySubscribers) {
+  doNanoappPublishServicesNotifiesServiceReadySubscribersTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(ChreMessageHubMultiThreadTest,
+       MessageHubNanoappPublishServicesNotifiesServiceReadySubscribers) {
+  doNanoappPublishServicesNotifiesServiceReadySubscribersTest(
+      this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(
+    ChreMessageHubMultiThreadTest,
+    MessageHubNanoappPublishServicesNotifiesServiceReadySubscribersForeground) {
+  doNanoappPublishServicesNotifiesServiceReadySubscribersTest(
       this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
