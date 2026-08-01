@@ -496,6 +496,12 @@ class Producer : protected internal::ProducerBase {
   /** @return true if full. See {@link internal::ProducerBase::full()}. */
   using Base::full;
 
+  /** Accessors for debugging and telemetry dump. */
+  using Base::forEachBlock;
+  using Base::getConsumerList;
+  using Base::getProducerDesc;
+  using Base::getQueue;
+
   /**
    * Returns the size of the queue based on the furthest-behind consumer.
    *
@@ -763,9 +769,13 @@ class VariableDataProducer : protected internal::ProducerBase {
   }
 
   // See {@link internal::ProducerBase} for documentation.
+  using Base::forEachBlock;
   using Base::getBlockCount;
+  using Base::getConsumerList;
   using Base::getMaxBlockCountTarget;
   using Base::getMinBlockCountTarget;
+  using Base::getProducerDesc;
+  using Base::getQueue;
   using Base::getQueueOffset;
   using Base::setMaxBlockCountTarget;
   using Base::setMinBlockCountTarget;

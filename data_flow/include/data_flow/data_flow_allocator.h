@@ -16,18 +16,17 @@
 
 #pragma once
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "data_flow/allocators/bitmap_buddy_allocator.h"
+#include "data_flow/allocators/non_intrusive_pool.h"
 #include "pw_allocator/abstract_allocator.h"
 #include "pw_allocator/layout.h"
 #include "pw_bytes/span.h"
-#include "pw_containers/intrusive_forward_list.h"
 #include "pw_containers/intrusive_list.h"
 #include "pw_result/result.h"
-#include "pw_status/status.h"
 
 namespace android::contexthub::data_flow {
 
@@ -114,20 +113,19 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
   // to distinguish metadata (< 80B) and data blocks (>= 80B)
   static constexpr size_t kMetadataSlotSize = 80;
 
-  // Buddy Allocator header overhead. Exposed publicly so callers/tests
-  // can reason about physical vs usable block sizes.
-  static constexpr size_t kBuddyHeaderSize = 0;
-
   // --- Constructors and Destructors ---
 
   /**
    * Constructs a DataFlowAllocator managing the given memory region.
    *
    * @param region Writable span of memory to be managed by this allocator.
-   *               Must be at least 256 bytes.
+   *               Must be at least kMinBlockSize + kMetadataBlockSize bytes.
+   * @param localAllocator Optional producer-local allocator for metadata
+   * tracking. If nullptr, defaults to &mBuddyAllocator.
    */
-  DataFlowAllocator(pw::ByteSpan region);
-  ~DataFlowAllocator() = default;
+  explicit DataFlowAllocator(pw::ByteSpan region,
+                             pw::Allocator *localAllocator = nullptr);
+  virtual ~DataFlowAllocator();
 
   // Disable copy and move
   DataFlowAllocator(const DataFlowAllocator &) = delete;
@@ -162,56 +160,43 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
   static constexpr size_t kMaxBuddyOrder = 14;
   using BackingAllocator = BitmapBuddyAllocator<kMaxBuddyOrder>;
 
-  struct FreeSlot : public ::pw::IntrusiveForwardList<FreeSlot>::Item {};
-
-  struct MetadataBlockHeader : public ::pw::containers::future::IntrusiveList<
-                                   MetadataBlockHeader>::Item {
-    uint16_t allocatedCount;
-    uint16_t totalCount;
-    ::pw::IntrusiveForwardList<FreeSlot> freeSlots;
-
-    MetadataBlockHeader();
-  };
-
-  static constexpr size_t kFirstSlotOffset =
-      (sizeof(MetadataBlockHeader) + alignof(std::max_align_t) - 1) &
-      ~static_cast<size_t>(alignof(std::max_align_t) - 1);
-
-  static constexpr size_t kMetadataBlockSize = 1024;
-
   // The minimum buddy block size. Given kMaxBuddyOrder, the buddy allocator can
   // support allocations from 256B to 4MB.
   static constexpr size_t kMinBlockSize = 256;
 
+  // The size of metadata pools allocated from the backing allocator.
+  static constexpr size_t kMetadataBlockSize = 1024;
+
+  // Type representing a single metadata slot
+  struct alignas(std::max_align_t) MetadataSlot {
+    std::array<std::byte, kMetadataSlotSize> data;
+  };
+
+  // Pre-defined layout for a metadata block in shared memory
+  static constexpr ::pw::allocator::Layout kMetadataBlockLayout{
+      kMetadataBlockSize, alignof(MetadataSlot)};
+
   static constexpr size_t kMaxBlocksPerDataFlow = 64;
   static constexpr size_t kSlotsPerBlock =
-      (kMetadataBlockSize - kBuddyHeaderSize - kFirstSlotOffset) /
-      kMetadataSlotSize;
+      kMetadataBlockSize / kMetadataSlotSize;
 
-  union alignas(std::max_align_t) MetadataSlot {
-    FreeSlot freeListNode;
-    std::array<std::byte, kMetadataSlotSize> data;
+  struct MetadataPoolNode
+      : public ::pw::containers::future::IntrusiveList<MetadataPoolNode>::Item {
+    InlineNonIntrusivePool<kSlotsPerBlock> pool;
+    uintptr_t sharedBlockAddr = 0;
 
-    MetadataSlot() {
-      new (&freeListNode) FreeSlot();
-    }
-    ~MetadataSlot() {
-      freeListNode.~FreeSlot();
+    explicit MetadataPoolNode(void *sharedBlock)
+        : pool(pw::ByteSpan(static_cast<std::byte *>(sharedBlock),
+                            kMetadataBlockSize),
+               ::pw::allocator::Layout::Of<MetadataSlot>()),
+          sharedBlockAddr(reinterpret_cast<uintptr_t>(sharedBlock)) {}
+
+    bool contains(void *ptr) const {
+      auto addr = reinterpret_cast<uintptr_t>(ptr);
+      return addr >= sharedBlockAddr &&
+             addr < sharedBlockAddr + kMetadataBlockSize;
     }
   };
-
-  struct MetadataBlock {
-    MetadataBlockHeader header;
-    std::array<MetadataSlot, kSlotsPerBlock> slots;
-  };
-
-  static_assert(kMetadataBlockSize - kBuddyHeaderSize > kFirstSlotOffset,
-                "Metadata block size is too small to fit the block header");
-  static_assert(
-      kSlotsPerBlock > 0,
-      "Metadata block size must be large enough to fit at least one slot");
-  static_assert(sizeof(MetadataBlock) <= kMetadataBlockSize - kBuddyHeaderSize,
-                "MetadataBlock is too large to fit in a metadata buddy block");
 
   // pw::Allocator implementation
   void *DoAllocate(::pw::allocator::Layout layout) override;
@@ -219,13 +204,17 @@ class DataFlowAllocator : public ::pw::allocator::AbstractAllocator {
 
   // Helpers for metadata allocation
   pw::Result<void *> allocateMetadata();
-  void deallocateMetadata(void *ptr);
-  MetadataBlockHeader *getMetadataBlock(void *ptr);
+  bool deallocateMetadata(void *ptr);
 
   BackingAllocator mBuddyAllocator;
+  pw::Allocator *mLocalAllocator;
 
-  // Metadata tracking
-  ::pw::containers::future::IntrusiveList<MetadataBlockHeader> mMetadataBlocks;
+  // Storage for a single default metadata pool's state to avoid dynamic
+  // allocation by default.
+  std::optional<MetadataPoolNode> mDefaultPoolNode;
+
+  // The list of all active metadata pools
+  ::pw::containers::future::IntrusiveList<MetadataPoolNode> mMetadataPools;
 };
 
 }  // namespace android::contexthub::data_flow

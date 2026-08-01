@@ -3530,6 +3530,47 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   }
 }
 
+TEST_F(QueueTest, DebugAccessors) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  const internal::Queue *queue = mProducer->getQueue();
+  ASSERT_NE(queue, nullptr);
+  auto tag = queue->elementConfig.getTag();
+  ASSERT_EQ(tag, internal::ElementConfig::Tag::fixedSize);
+  auto &fixed =
+      queue->elementConfig.get<internal::ElementConfig::Tag::fixedSize>();
+  EXPECT_EQ(fixed.elementSizeBytes, sizeof(int));
+  EXPECT_EQ(fixed.elementAlignmentBytes, alignof(int));
+
+  const internal::ProducerDesc *desc = mProducer->getProducerDesc();
+  ASSERT_NE(desc, nullptr);
+  EXPECT_EQ(desc->writeIndex, 0u);
+  EXPECT_EQ(desc->indexCorrection, 0u);
+
+  const auto &consumers = mProducer->getConsumerList();
+  EXPECT_TRUE(consumers.empty());
+
+  auto consumerManager = mProducer->getConsumerManager();
+  ConsumerPolicyBuilder policyBuilder;
+  policyBuilder.setHighWaterMark(5);
+  policyBuilder.setNonOverwritable();
+
+  pw::Result<uint32_t> result =
+      consumerManager.addConsumer(getId(1), policyBuilder);
+  ASSERT_EQ(result.status(), pw::OkStatus());
+
+  EXPECT_FALSE(consumers.empty());
+
+  auto it = consumers.begin();
+  ASSERT_NE(it, consumers.end());
+  EXPECT_EQ(it->id.aidlId.hubId, getId(1).aidlId.hubId);
+  EXPECT_EQ(it->id.aidlId.endpointId, getId(1).aidlId.endpointId);
+  EXPECT_EQ(it->policy.notification, NotificationPolicy::kHighWaterMark);
+  EXPECT_EQ(it->policy.watermark, 5u);
+  EXPECT_EQ(it->policy.overwrite, OverwritePolicy::kDisallowed);
+  EXPECT_NE(it->desc, nullptr);
+}
+
 TEST_F(QueueTest, ProducerDescPendingWriteHelpers) {
   internal::ProducerDesc desc{};
   EXPECT_EQ(internal::getPendingWrite(desc), 0u);

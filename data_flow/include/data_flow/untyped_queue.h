@@ -80,10 +80,14 @@ class UntypedProducer : protected internal::ProducerBase {
   virtual ~UntypedProducer() = default;
 
   // See {@link #internal::ProducerBase} for documentation.
+  using ProducerBase::forEachBlock;
   using ProducerBase::full;
   using ProducerBase::getBlockCount;
+  using ProducerBase::getConsumerList;
   using ProducerBase::getMaxBlockCountTarget;
   using ProducerBase::getMinBlockCountTarget;
+  using ProducerBase::getProducerDesc;
+  using ProducerBase::getQueue;
   using ProducerBase::getQueueOffset;
   using ProducerBase::setMaxBlockCountTarget;
   using ProducerBase::setMinBlockCountTarget;

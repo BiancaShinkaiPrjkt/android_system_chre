@@ -47,92 +47,96 @@ constexpr size_t alignUp(size_t val, size_t alignment) {
 
 }  // namespace
 
-DataFlowAllocator::MetadataBlockHeader::MetadataBlockHeader()
-    : allocatedCount(0), totalCount(kSlotsPerBlock) {}
-
-DataFlowAllocator::DataFlowAllocator(pw::ByteSpan region)
+DataFlowAllocator::DataFlowAllocator(pw::ByteSpan region,
+                                     pw::Allocator *localAllocator)
     : pw::allocator::AbstractAllocator(pw::allocator::Capabilities()),
-      mBuddyAllocator(region, kMinBlockSize) {
-  PW_ASSERT(region.size() >= kMinBlockSize);
-  PW_LOG_INFO("Initialized DataFlowAllocator managing %zu bytes",
-              region.size());
+      mBuddyAllocator(region, kMinBlockSize),
+      mLocalAllocator(localAllocator != nullptr ? localAllocator
+                                                : &mBuddyAllocator) {
+  PW_ASSERT(region.size() >= kMinBlockSize + kMetadataBlockSize);
+  PW_LOG_INFO(
+      "Initialized DataFlowAllocator managing %zu bytes (localAllocator=%s)",
+      region.size(), localAllocator != nullptr ? "custom" : "mBuddyAllocator");
+}
+
+DataFlowAllocator::~DataFlowAllocator() {
+  // Clean up all of the metadata pools if any are still active.
+  if (auto poolCount = mMetadataPools.size(); poolCount > 0) {
+    PW_LOG_ERROR("%zu active metadata pools at destruction time", poolCount);
+  }
+  while (!mMetadataPools.empty()) {
+    MetadataPoolNode &node = mMetadataPools.front();
+    mMetadataPools.pop_front();
+    if (!mDefaultPoolNode.has_value() || &node != &*mDefaultPoolNode) {
+      mLocalAllocator->Delete(&node);
+    }
+  }
 }
 
 pw::Result<void *> DataFlowAllocator::allocateMetadata() {
-  // TODO(b/511307981): Add an optional local allocator parameter to the
-  // constructor. In host-to-offload scenarios, the backing memory region
-  // (mBuddyAllocator) is shared with the consumer, making it vulnerable to
-  // memory corruption if a malicious or buggy consumer overwrites shared memory
-  // that the producer relies on (e.g., free list pointers or block metadata).
-  // To prevent this, if a local allocator is provided, we should allocate
-  // MetadataBlockHeader and FreeSlot nodes from the producer-local memory
-  // instead of embedding them within the shared blocks/slots. This ensures the
-  // producer's internal tracking state remains protected from consumer-side
-  // overwrites.
-
-  // 1. Find a block with free slots
-  MetadataBlockHeader *targetBlock = nullptr;
-  for (MetadataBlockHeader &block : mMetadataBlocks) {
-    if (!block.freeSlots.empty()) {
-      targetBlock = &block;
-      break;
+  // Try allocating from existing pools
+  for (auto &node : mMetadataPools) {
+    void *ptr = node.pool.Allocate();
+    if (ptr != nullptr) {
+      return ptr;
     }
   }
 
-  // 2. If no block has free slots, allocate a new block
-  if (targetBlock == nullptr) {
-    MetadataBlock *block = mBuddyAllocator.New<MetadataBlock>();
-    if (block == nullptr) {
-      PW_LOG_ERROR(
-          "Failed to allocate a new metadata block (1KB) from buddy allocator: "
-          "out of memory");
+  // Allocate a new metadata block from shared memory
+  void *sharedBlock = mBuddyAllocator.Allocate(kMetadataBlockLayout);
+  if (sharedBlock == nullptr) {
+    PW_LOG_ERROR(
+        "Failed to allocate a new metadata block (1KB) from buddy allocator: "
+        "out of memory");
+    return pw::Status::ResourceExhausted();
+  }
+
+  // Initialize the NonIntrusivePool for managing the new metadata block
+  MetadataPoolNode *node = nullptr;
+  if (!mDefaultPoolNode.has_value()) {
+    node = &mDefaultPoolNode.emplace(sharedBlock);
+    PW_LOG_DEBUG("Initialized default metadata pool");
+  } else {
+    node = mLocalAllocator->New<MetadataPoolNode>(sharedBlock);
+    if (node == nullptr) {
+      mBuddyAllocator.Deallocate(sharedBlock);
+      PW_LOG_ERROR("Failed to allocate metadata pool from the local allocator");
       return pw::Status::ResourceExhausted();
     }
-    targetBlock = &block->header;
-    PW_LOG_INFO("Allocated a new metadata block (1KB) from buddy allocator");
-
-    mMetadataBlocks.push_front(*targetBlock);
-
-    for (size_t i = 0; i < kSlotsPerBlock; ++i) {
-      targetBlock->freeSlots.push_front(block->slots[i].freeListNode);
-    }
+    PW_LOG_DEBUG("Dynamically allocated metadata pool");
   }
 
-  // 3. Allocate a slot from the target block
-  PW_ASSERT(!targetBlock->freeSlots.empty());
-  FreeSlot &slot = targetBlock->freeSlots.front();
-  targetBlock->freeSlots.pop_front();
-  targetBlock->allocatedCount++;
-
-  return static_cast<void *>(&slot);
+  mMetadataPools.push_front(*node);
+  return node->pool.Allocate();
 }
 
-void DataFlowAllocator::deallocateMetadata(void *ptr) {
-  if (ptr == nullptr) {
-    return;
+bool DataFlowAllocator::deallocateMetadata(void *ptr) {
+  PW_ASSERT(ptr != nullptr);
+  for (auto it = mMetadataPools.begin(); it != mMetadataPools.end(); ++it) {
+    if (!it->contains(ptr)) {
+      continue;
+    }
+    it->pool.Deallocate(ptr);
+    PW_LOG_DEBUG("Deallocated metadata slot: ptr=%p", ptr);
+    if (it->pool.isEmpty()) {
+      // If the pool is now empty, return the storage to the backing allocator
+      MetadataPoolNode &node = *it;
+      mMetadataPools.remove(node);
+      mBuddyAllocator.Deallocate(
+          reinterpret_cast<void *>(node.sharedBlockAddr));
+
+      // Deinitialize/deallocate the tracking structure
+      if (mDefaultPoolNode.has_value() && &*mDefaultPoolNode == &node) {
+        mDefaultPoolNode.reset();
+        PW_LOG_DEBUG("Deinitialized default metadata pool");
+      } else {
+        mLocalAllocator->Delete(&node);
+        PW_LOG_DEBUG("Deallocated dynamic metadata pool");
+      }
+    }
+    return true;
   }
-
-  MetadataBlockHeader *block = getMetadataBlock(ptr);
-  PW_ASSERT(block != nullptr);
-
-  // Re-construct FreeSlot at ptr because the user might have overwritten it
-  // with their allocated object, corrupting the intrusive list link pointers.
-  FreeSlot *slot = new (ptr) FreeSlot();
-  block->freeSlots.push_front(*slot);
-  block->allocatedCount--;
-  PW_LOG_DEBUG("Deallocated metadata slot: ptr=%p", ptr);
-
-  if (block->allocatedCount == 0) {
-    mMetadataBlocks.remove(*block);
-    // Clear the slots list to satisfy intrusive list assertions
-    block->freeSlots.clear();
-
-    MetadataBlock *metadataBlock = reinterpret_cast<MetadataBlock *>(block);
-    mBuddyAllocator.Delete(metadataBlock);
-    PW_LOG_INFO(
-        "Destroyed an empty metadata block (1KB) and returned memory to buddy "
-        "allocator");
-  }
+  return false;  // Not a metadata slot
 }
 
 pw::Result<DataFlowAllocator::AllocConfig> DataFlowAllocator::calculateConfig(
@@ -177,16 +181,13 @@ pw::Result<DataFlowAllocator::AllocConfig> DataFlowAllocator::calculateConfig(
     }
 
     // 2. Align the block size to the nearest power of 2 (Physical block size).
-    // We add kBuddyHeaderSize to account for the buddy allocator's own header
-    // overhead.
-    size_t blockSize = std::max<size_t>(
-        nextPowerOf2(minBlockSizeReq + kBuddyHeaderSize), kMinBlockSize);
+    size_t blockSize =
+        std::max<size_t>(nextPowerOf2(minBlockSizeReq), kMinBlockSize);
 
     // 3. Calculate the actual maximized capacity of the block.
-    // The usable size of the block is blockSize - kBuddyHeaderSize.
     // Note: Mathematically guaranteed that usableBlockSize >=
     // effectiveHeaderSize and cFinal >= 1.
-    size_t usableBlockSize = blockSize - kBuddyHeaderSize;
+    size_t usableBlockSize = blockSize;
     size_t cFinal = (usableBlockSize - effectiveHeaderSize) / elementSize;
 
     // 4. Calculate memory waste at minimum load.
@@ -233,7 +234,7 @@ pw::Result<DataFlowAllocator::AllocConfig> DataFlowAllocator::calculateConfig(
       selectedMaxBlockCount * selectedBlockSize + kMetadataBlockSize;
   return AllocConfig{
       .blockLayout = ::pw::allocator::Layout(
-          selectedBlockSize - kBuddyHeaderSize,
+          selectedBlockSize,
           std::max(elementAlign, blockHeaderLayout.alignment())),
       .blockCapacity = selectedBlockCapacity,
       .minBlockCount = selectedMinBlockCount,
@@ -256,8 +257,8 @@ void *DataFlowAllocator::DoAllocate(::pw::allocator::Layout layout) {
   } else {
     void *allocated = mBuddyAllocator.Allocate(layout);
     if (allocated != nullptr) {
-      PW_LOG_INFO("Allocated data block: ptr=%p, size=%zu, alignment=%zu",
-                  allocated, layout.size(), layout.alignment());
+      PW_LOG_DEBUG("Allocated data block: ptr=%p, size=%zu, alignment=%zu",
+                   allocated, layout.size(), layout.alignment());
     } else {
       PW_LOG_ERROR(
           "Data block allocation failed from buddy allocator: size=%zu, "
@@ -272,25 +273,10 @@ void DataFlowAllocator::DoDeallocate(void *ptr) {
   if (ptr == nullptr) {
     return;
   }
-  if (getMetadataBlock(ptr) != nullptr) {
-    deallocateMetadata(ptr);
-  } else {
+  if (!deallocateMetadata(ptr)) {
     PW_LOG_INFO("Deallocating data block: ptr=%p", ptr);
     mBuddyAllocator.Deallocate(ptr);
   }
-}
-
-DataFlowAllocator::MetadataBlockHeader *DataFlowAllocator::getMetadataBlock(
-    void *ptr) {
-  uintptr_t addr = reinterpret_cast<uintptr_t>(ptr);
-  for (MetadataBlockHeader &block : mMetadataBlocks) {
-    uintptr_t blockStart = reinterpret_cast<uintptr_t>(&block);
-    uintptr_t blockEnd = blockStart + sizeof(MetadataBlock);
-    if (addr >= blockStart && addr < blockEnd) {
-      return &block;
-    }
-  }
-  return nullptr;
 }
 
 }  // namespace android::contexthub::data_flow

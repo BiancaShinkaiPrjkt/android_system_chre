@@ -16,7 +16,6 @@
 
 #include "plugin_manager.h"
 
-#include <android-base/parseint.h>
 #include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
@@ -83,16 +82,11 @@ bool PluginManager::runPlugin(
         &communication) {
   ensurePluginsLoaded();
 
-  std::cout << "Starting executing plugin handle " << pluginHandle << std::endl;
+  std::cout << "Executing plugin handle: " << pluginHandle << std::endl;
 
-  uint32_t handle;
-  if (!android::base::ParseUint(pluginHandle, &handle)) {
-    std::cerr << "Invalid plugin handle: " << pluginHandle << std::endl;
-    return false;
-  }
-  auto it = mPluginsByHandle.find(handle);
+  auto it = mPluginsByHandle.find(pluginHandle);
   if (it == mPluginsByHandle.end()) {
-    std::cerr << "No plugin found for handle: " << handle << std::endl;
+    std::cerr << "No plugin found for handle: " << pluginHandle << std::endl;
     return false;
   }
   IEndpointPlugin *plugin = it->second;
@@ -129,11 +123,13 @@ bool PluginManager::runPlugin(
                         model, serviceDescriptor);
 
   if (!plugin->executeCommand(cmd, &context)) {
-    std::cerr << "Failed to execute plugin handle: " << handle << std::endl;
+    std::cerr << "Failed to execute plugin handle: " << pluginHandle
+              << std::endl;
     return false;
   }
 
-  std::cout << "Finished executing plugin handle: " << handle << std::endl;
+  std::cout << "Finished executing plugin handle: " << pluginHandle
+            << std::endl;
   return true;
 }
 
@@ -212,7 +208,15 @@ bool PluginManager::loadPlugin(const std::string &filePath) {
   mPlugins.insert({endpointId, plugin});
   mHandles.push_back(handle);
 
-  uint32_t pluginHandle = mNextHandle++;
+  fs::path p(filePath);
+  std::string baseHandle = p.stem().string();
+
+  std::string pluginHandle = baseHandle;
+  uint32_t suffix = 2;
+  while (mPluginsByHandle.find(pluginHandle) != mPluginsByHandle.end()) {
+    pluginHandle = baseHandle + "_" + std::to_string(suffix++);
+  }
+
   mPluginsByHandle[pluginHandle] = plugin;
   mPluginPaths[pluginHandle] = filePath;
 

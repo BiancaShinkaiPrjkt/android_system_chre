@@ -29,6 +29,7 @@
 #include "chre/platform/context.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/util/status.h"
+#include "chre/util/system/debug_dump.h"
 #include "chre/util/system/event_callbacks.h"
 #include "chre/util/system/message_common.h"
 #include "chre/util/system/message_router.h"
@@ -46,6 +47,8 @@ using ::android::contexthub::data_flow::AllocatorRegion;
 using ::android::contexthub::data_flow::ConsumerPolicyBuilder;
 using ::android::contexthub::data_flow::DataFlowAllocator;
 using ::android::contexthub::data_flow::getSinkMetadataLayout;
+using ::android::contexthub::data_flow::NotificationPolicy;
+using ::android::contexthub::data_flow::OverwritePolicy;
 using ::android::contexthub::data_flow::PoolRegion;
 using ::android::contexthub::data_flow::Region;
 using ::android::contexthub::data_flow::RemoteEndpointId;
@@ -58,9 +61,15 @@ using ::android::contexthub::data_flow::UntypedProducer;
 using ::android::contexthub::data_flow::VariableDataConsumer;
 using ::android::contexthub::data_flow::VariableDataProducer;
 using ::android::contexthub::data_flow::internal::BlockHeader;
+using ::android::contexthub::data_flow::internal::ConsumerNode;
+using ::android::contexthub::data_flow::internal::ConsumerPolicy;
 using ::android::contexthub::data_flow::internal::ElementConfig;
 using ::android::contexthub::data_flow::internal::fromOffset;
+using ::android::contexthub::data_flow::internal::kOffsetInvalid;
+using ::android::contexthub::data_flow::internal::ProducerDesc;
 using ::android::contexthub::data_flow::internal::Queue;
+using ::android::contexthub::data_flow::internal::ShadowBlockNode;
+using ::android::contexthub::data_flow::internal::toOffset;
 using ::android::contexthub::data_flow::internal::VariableDataBlockHeader;
 using ::android::contexthub::data_flow::internal::VariableElementHeader;
 using message::DataFlowAlert;
@@ -71,6 +80,203 @@ using message::DataFlowStopped;
 using message::Endpoint;
 using message::Message;
 using message::MessageRouterSingleton;
+
+namespace {
+
+constexpr uint32_t kIndexInvalid = UINT32_MAX;
+
+const char *logNotificationPolicy(NotificationPolicy policy) {
+  switch (policy) {
+    case NotificationPolicy::kNever:
+      return "Never";
+    case NotificationPolicy::kOpportunistic:
+      return "Opportunistic";
+    case NotificationPolicy::kHighWaterMark:
+      return "HighWaterMark";
+    case NotificationPolicy::kPeriodic:
+      return "Periodic";
+    case NotificationPolicy::kStreaming:
+      return "Streaming";
+    default:
+      return "Unknown";
+  }
+}
+
+const char *logOverwritePolicy(OverwritePolicy policy) {
+  switch (policy) {
+    case OverwritePolicy::kAllowed:
+      return "Allowed";
+    case OverwritePolicy::kDisallowed:
+      return "Disallowed";
+    default:
+      return "Unknown";
+  }
+}
+
+}  // namespace
+
+void DataFlowManager::logDataFlowProperties(
+    DebugDumpWrapper &debugDump, const NanoappDataFlow &dataFlow) const {
+  debugDump.print(
+      "Flow ID: %" PRIu32 ", Nanoapp Instance ID: %" PRIu16 ", Name: %s\n",
+      dataFlow.properties.dataFlowId, dataFlow.nanoappInstanceId,
+      dataFlow.properties.name != nullptr ? dataFlow.properties.name : "null");
+  debugDump.print(
+      "  Region ID: %" PRId32 ", Base: 0x%" PRIxPTR ", Size: %" PRIu32 "\n",
+      dataFlow.regionId, dataFlow.region.base, dataFlow.region.size);
+  debugDump.print(
+      "  Properties: elementSize=%" PRIu32 ", alignment=%" PRIu32
+      ", minElementCount=%" PRIu32 ", maxElementCount=%" PRIu32
+      ", sinkPermissions=0x%" PRIx32 "\n",
+      dataFlow.properties.elementSize, dataFlow.properties.alignment,
+      dataFlow.properties.minElementCount, dataFlow.properties.maxElementCount,
+      dataFlow.properties.sinkPermissions);
+}
+
+void DataFlowManager::logQueueMetadata(DebugDumpWrapper &debugDump,
+                                       const Queue *queue,
+                                       uint32_t queueOffset) const {
+  if (queue == nullptr) return;
+  debugDump.print("  Central Metadata (Queue) at offset 0x%" PRIx32 ":\n",
+                  queueOffset);
+  debugDump.print("    Version: %" PRIu8 ".%" PRIu8 "\n", queue->version.major,
+                  queue->version.minor);
+  debugDump.print("    Source ID: hub=0x%" PRIx64 ", endpoint=0x%" PRIx64 "\n",
+                  static_cast<uint64_t>(queue->sourceId.hubId),
+                  static_cast<uint64_t>(queue->sourceId.endpointId));
+  if (queue->elementConfig.getTag() == ElementConfig::Tag::fixedSize) {
+    const auto &fixedSize =
+        queue->elementConfig.get<ElementConfig::Tag::fixedSize>();
+    debugDump.print("    Element Config (Fixed): size=%" PRId32
+                    ", alignment=%" PRId32 "\n",
+                    fixedSize.elementSizeBytes,
+                    static_cast<int32_t>(fixedSize.elementAlignmentBytes));
+  } else if (queue->elementConfig.getTag() ==
+             ElementConfig::Tag::variableSize) {
+    const auto &varSize =
+        queue->elementConfig.get<ElementConfig::Tag::variableSize>();
+    debugDump.print("    Element Config (Variable): alignment=%" PRId32 "\n",
+                    static_cast<int32_t>(varSize.elementAlignmentBytes));
+  }
+  debugDump.print("    Epoch: %" PRIu16 ", Block Count: %" PRIu16 "\n",
+                  static_cast<uint16_t>(queue->blockListEpoch),
+                  static_cast<uint16_t>(
+                      static_cast<uint32_t>(queue->blockListEpoch) >> 16));
+}
+
+void DataFlowManager::logProducerDesc(DebugDumpWrapper &debugDump,
+                                      const ProducerDesc *desc) const {
+  if (desc == nullptr) return;
+  debugDump.print("  Source Metadata (ProducerDesc):\n");
+  debugDump.print("    Write Index: %" PRId32 ", Index Correction: %" PRId32
+                  "\n",
+                  desc->writeIndex, desc->indexCorrection);
+  debugDump.print("    Tail Block Offset: 0x%" PRIx32 "\n",
+                  static_cast<uint32_t>(desc->tailBlockOffsetBytes));
+  debugDump.print(
+      "    Pending Write: %" PRIu32 "\n",
+      ::android::contexthub::data_flow::internal::getPendingWrite(*desc));
+}
+
+template <typename ProducerType>
+void DataFlowManager::logBlockList(DebugDumpWrapper &debugDump,
+                                   const Region &region,
+                                   const ProducerType &prod) const {
+  debugDump.print("  Block List:\n");
+  uint32_t count = 0;
+  prod.forEachBlock([&](const ShadowBlockNode &shadowBlock, uint32_t offset) {
+    const BlockHeader *shmemBlock = shadowBlock.blockHeader;
+
+    uint32_t shmemNextOffset = kOffsetInvalid;
+    uint32_t shmemBaseIndex = kIndexInvalid;
+    uint32_t shmemSkipIndex = kIndexInvalid;
+    if (shmemBlock != nullptr) {
+      shmemNextOffset = static_cast<uint32_t>(shmemBlock->nextBlockOffsetBytes);
+      shmemBaseIndex = static_cast<uint32_t>(shmemBlock->baseIndex);
+      shmemSkipIndex = static_cast<uint32_t>(shmemBlock->skipIndex);
+    }
+
+    uint32_t shadowNextOffset =
+        shadowBlock.next != nullptr
+            ? toOffset(region.base, shadowBlock.next->blockHeader)
+            : kOffsetInvalid;
+
+    debugDump.print("    Block %" PRIu32 ": offset=0x%" PRIx32 "\n", count,
+                    offset);
+    debugDump.print("      Shadow: baseIndex=%" PRIu32 ", skipIndex=%" PRIu32
+                    ", nextOffset=0x%" PRIx32 "\n",
+                    shadowBlock.baseIndex, shadowBlock.skipIndex,
+                    shadowNextOffset);
+    debugDump.print("      Shared: baseIndex=%" PRIu32 ", skipIndex=%" PRIu32
+                    ", nextOffset=0x%" PRIx32 "\n",
+                    shmemBaseIndex, shmemSkipIndex, shmemNextOffset);
+
+    if (shmemNextOffset != shadowNextOffset) {
+      debugDump.print("      [WARNING] Shared nextOffset (0x%" PRIx32
+                      ") does not match shadow (0x%" PRIx32 ")\n",
+                      shmemNextOffset, shadowNextOffset);
+    }
+    count++;
+  });
+  debugDump.print("    Total blocks: %" PRIu32 "\n", count);
+}
+
+template <typename ConsumerListType>
+void DataFlowManager::logSinks(DebugDumpWrapper &debugDump,
+                               const ConsumerListType &consumers) const {
+  debugDump.print("  Registered Sinks:\n");
+  uint32_t sinkCount = 0;
+  for (const auto &node : consumers) {
+    debugDump.print("    Sink %" PRIu32 ": hub=0x%" PRIx64
+                    ", endpoint=0x%" PRIx64 "\n",
+                    sinkCount, static_cast<uint64_t>(node.id.aidlId.hubId),
+                    static_cast<uint64_t>(node.id.aidlId.endpointId));
+    debugDump.print("      Policy: notification=%s, overwrite=%s",
+                    logNotificationPolicy(node.policy.notification),
+                    logOverwritePolicy(node.policy.overwrite));
+    if (node.policy.notification == NotificationPolicy::kHighWaterMark ||
+        node.policy.notification == NotificationPolicy::kOpportunistic) {
+      debugDump.print(", watermark=%" PRIu32 "\n", node.policy.watermark);
+    } else if (node.policy.notification == NotificationPolicy::kPeriodic) {
+      debugDump.print(", periodMs=%" PRIu32 "\n", node.policy.periodMs);
+    } else {
+      debugDump.print("\n");
+    }
+    if (node.desc != nullptr) {
+      debugDump.print("      Shared Memory Metadata (ConsumerDesc):\n");
+      debugDump.print("        Read Index: %" PRId32
+                      ", Index Correction: %" PRId32 "\n",
+                      node.desc->readIndex, node.desc->indexCorrection);
+      debugDump.print("        Source Flags: 0x%" PRIx32
+                      ", Sink Flags: 0x%" PRIx32 "\n",
+                      static_cast<uint32_t>(node.desc->sourceFlags),
+                      static_cast<uint32_t>(node.desc->sinkFlags));
+    } else {
+      debugDump.print("      Shared Memory Metadata: null\n");
+    }
+    sinkCount++;
+  }
+}
+
+template <typename ProducerType>
+void DataFlowManager::logProducerState(DebugDumpWrapper &debugDump,
+                                       const NanoappDataFlow &dataFlow,
+                                       const ProducerType &prod) const {
+  ScopedMemoryAccess memAccess(dataFlow.memoryAccess);
+  const Queue *queue = prod.getQueue();
+  const ProducerDesc *desc = prod.getProducerDesc();
+
+  if (queue == nullptr || desc == nullptr) {
+    debugDump.print("  Producer: Null metadata (queue=%p, desc=%p)\n", queue,
+                    desc);
+    return;
+  }
+
+  logQueueMetadata(debugDump, queue, prod.getQueueOffset());
+  logProducerDesc(debugDump, desc);
+  logBlockList(debugDump, dataFlow.region, prod);
+  logSinks(debugDump, prod.getConsumerList());
+}
 
 void DataFlowManager::init() {}
 
@@ -1946,7 +2152,8 @@ pw::Allocator *DataFlowManager::createAllocator(
     auto newAllocator =
         MakeUnique<android::contexthub::data_flow::DataFlowAllocator>(
             pw::span<std::byte>(reinterpret_cast<std::byte *>(region.base),
-                                region.size));
+                                region.size),
+            /*localAllocator=*/&mAllocator);
     if (newAllocator != nullptr) {
       allocator = newAllocator.get();
       sharedRegionManager.setAllocator(regionId, std::move(newAllocator));
@@ -1986,6 +2193,30 @@ pw::allocator::Pool *DataFlowManager::createPool(
          regionId, pool);
   }
   return pool;
+}
+
+void DataFlowManager::logStateToBuffer(DebugDumpWrapper &debugDump) const {
+  debugDump.print("\n--- CHRE-Sourced Data Flows ---\n");
+
+  if (mDataFlows.empty()) {
+    debugDump.print("  No active data flows\n");
+    return;
+  }
+
+  for (const auto &dataFlow : mDataFlows) {
+    logDataFlowProperties(debugDump, dataFlow);
+
+    auto dumpProducer = [&](const auto &prod) {
+      using T = std::decay_t<decltype(prod)>;
+      if constexpr (std::is_same_v<T, std::monostate>) {
+        debugDump.print("  Producer: Not initialized (monostate)\n");
+      } else {
+        logProducerState(debugDump, dataFlow, prod);
+      }
+    };
+
+    std::visit(dumpProducer, dataFlow.producer);
+  }
 }
 
 }  // namespace chre

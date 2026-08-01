@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include "chre/platform/linux/debug_dump_helper.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/system/message_common_types.h"
 #include "chre/util/system/message_hub_callback_v2.h"
@@ -1725,6 +1726,94 @@ TEST_F(DataFlowTest, StoppingNanoappRejectsDataFlowOperations) {
       TestNanoappInfo{.name = "STOPPING_DF_TEST", .id = 0x99aa}));
   unloadNanoapp(appId);
   EXPECT_EQ(StoppingNanoappDataFlowTestApp::sFreeCallbackCount.load(), 1);
+}
+
+TEST_F(DataFlowTest, DebugDumpDetailed) {
+  uint32_t dataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  TestNanoappInfo info = {.name = "DataFlowTest", .id = 0x1234};
+  uint64_t appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info));
+  ASSERT_NE(getNanoappByAppId(appId), nullptr);
+
+  // Register the hub.
+  auto callback =
+      pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+  std::optional<EndpointInfo> endpointInfo = EndpointInfo(
+      kTestEndpointId, "test_endpoint", 1, EndpointType::HOST_NATIVE, 0);
+  EXPECT_CALL(*callback, getEndpointInfo(kTestEndpointId))
+      .WillRepeatedly(Return(endpointInfo));
+  EXPECT_CALL(*callback, onRegisterDataFlowSink(_))
+      .WillRepeatedly(
+          Invoke([&dataFlowId](DataFlowSinkRegistration &&registration) {
+            EXPECT_EQ(registration.dataFlowId.id, dataFlowId);
+          }));
+
+  MessageHubInfo messageHubInfo = {
+      .id = kTestHubId,
+      .name = "TEST_HUB",
+      .sharedDataCapabilities = {.dataFlowsSupported = true}};
+  std::optional<message::MessageRouter::MessageHub> messageHub =
+      message::MessageRouterSingleton::get()->registerMessageHubV2(
+          messageHubInfo, callback);
+  ASSERT_TRUE(messageHub.has_value());
+
+  // 1. Create a fixed-size data flow.
+  sendEventToNanoappAndWait(appId, TEST_CREATE_FIXED_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+
+  // 2. Add a sink.
+  sendEventToNanoappAndWait(appId, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+
+  // 3. Push some data to allocate blocks.
+  sendEventToNanoappAndWait(appId, TEST_SOURCE_PUSH, TEST_SOURCE_PUSH);
+
+  // 4. Trigger debug dump and verify detailed output.
+  clearDebugDumpString();
+  EventLoopManagerSingleton::get()->getDebugDumpManager().trigger();
+  std::string debugDump = getDebugDumpStringBlocking(/* timeoutMs= */ 1000);
+
+  EXPECT_NE(debugDump.find("--- CHRE-Sourced Data Flows ---"),
+            std::string::npos)
+      << "Debug dump was: \n"
+      << debugDump;
+
+  // Verify basic flow info
+  EXPECT_NE(debugDump.find("Flow ID: " + std::to_string(dataFlowId)),
+            std::string::npos);
+  EXPECT_NE(debugDump.find("Region ID:"), std::string::npos);
+  EXPECT_NE(debugDump.find("test_data_flow"), std::string::npos);
+
+  // Verify queue info (Central Metadata)
+  EXPECT_NE(debugDump.find("Central Metadata (Queue)"), std::string::npos);
+  EXPECT_NE(debugDump.find("Element Config (Fixed): size=10, alignment=4"),
+            std::string::npos);
+
+  // Verify producer info (Source Metadata)
+  EXPECT_NE(debugDump.find("Source Metadata (ProducerDesc):"),
+            std::string::npos);
+  EXPECT_NE(debugDump.find("Write Index: 1"), std::string::npos);
+  EXPECT_NE(debugDump.find("Pending Write: 0"), std::string::npos);
+
+  // Verify block list
+  EXPECT_NE(debugDump.find("Block List:"), std::string::npos);
+  EXPECT_NE(debugDump.find("Block 0: offset="), std::string::npos);
+  EXPECT_NE(debugDump.find("Shadow: baseIndex="), std::string::npos);
+  EXPECT_NE(debugDump.find("Shared: baseIndex="), std::string::npos);
+  EXPECT_NE(debugDump.find("Total blocks: 1"), std::string::npos);
+
+  // Verify sinks
+  EXPECT_NE(debugDump.find("Registered Sinks:"), std::string::npos);
+  EXPECT_NE(debugDump.find(
+                "Sink 0: hub=0x1234567812345678, endpoint=0x8765432187654321"),
+            std::string::npos);
+  EXPECT_NE(debugDump.find("Policy: notification=Never, overwrite=Allowed"),
+            std::string::npos);
+
+  // Clean up
+  sendEventToNanoappAndWait(appId, TEST_DESTROY_DATA_FLOW,
+                            TEST_DESTROY_DATA_FLOW);
 }
 
 }  // namespace

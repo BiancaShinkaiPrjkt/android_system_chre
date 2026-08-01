@@ -1203,10 +1203,12 @@ void ProducerBase::setConsumerFlag(ConsumerNode &node, uint32_t current,
       .store(static_cast<uint32_t>(flag) | flagCounter);
   // Notify the consumer if the flag is new, and if either forceNotify is set or
   // the consumer policy allows notifications.
-  // NOTE: If forceNotify, still check that the consumer has been initialized.
-  if (currentFlags != flag &&
-      ((forceNotify && currentFlags != ProducerFlags::kPendingInit) ||
-       node.policy.notification != NotificationPolicy::kNever)) {
+  // Skip notification if the consumer is still in kPendingInit state. In this
+  // state, the consumer's notification callback is not yet initialized and its
+  // ID union holds the endpoint ID instead of a valid callback pointer, which
+  // would cause a crash (SEGV) if we attempt to notify it.
+  if (currentFlags != flag && currentFlags != ProducerFlags::kPendingInit &&
+      (forceNotify || node.policy.notification != NotificationPolicy::kNever)) {
     notifyConsumer(*node.desc);
   }
 }

@@ -1,10 +1,9 @@
 #include "data_flow/data_flow_allocator.h"
-#include "data_flow/queue.h"
+#include "data_flow/internal/queue_internal.h"
 
 #include <gtest/gtest.h>
 #include <cmath>
 #include <vector>
-#include "pw_result/result.h"
 #include "pw_status/status.h"
 
 namespace android::contexthub::data_flow {
@@ -27,8 +26,7 @@ class DataFlowAllocatorTest : public ::testing::Test {
         << "calculateConfig failed for elementSize=" << elementSize
         << ", min=" << minElements << ", max=" << maxElements;
     const auto &config = *result;
-    EXPECT_EQ(config.blockLayout.size(),
-              expectedBlockSize - DataFlowAllocator::kBuddyHeaderSize)
+    EXPECT_EQ(config.blockLayout.size(), expectedBlockSize)
         << "Mismatch blockSize for elementSize=" << elementSize
         << ", min=" << minElements << ", max=" << maxElements;
     EXPECT_EQ(config.blockLayout.alignment(),
@@ -106,6 +104,20 @@ TEST_F(DataFlowAllocatorTest, MetadataMultipleSlots) {
   }
   for (void *ptr : slots) {
     allocator.Deallocate(ptr);
+  }
+}
+
+TEST_F(DataFlowAllocatorTest, DestructorDeallocatesDynamicMetadataPools) {
+  {
+    DataFlowAllocator allocator(mBackingMemory);
+
+    // Allocate 25 slots to trigger 3 metadata pool allocations (each block
+    // holds 12)
+    for (int i = 0; i < 25; ++i) {
+      void *slot = allocator.Allocate(::pw::allocator::Layout(72, 8));
+      ASSERT_NE(slot, nullptr) << "Failed at index " << i;
+    }
+    // Allocator goes out of scope and its destructor is invoked here.
   }
 }
 
@@ -532,8 +544,7 @@ TEST_F(DataFlowAllocatorTest, AlignmentPadding) {
       ::pw::allocator::Layout::Of<internal::BlockHeader>());
   ASSERT_TRUE(result.ok());
   const auto &config = *result;
-  EXPECT_EQ(config.blockLayout.size(),
-            512U - DataFlowAllocator::kBuddyHeaderSize);
+  EXPECT_EQ(config.blockLayout.size(), 512U);
   EXPECT_EQ(config.blockLayout.alignment(), 64U);
 
   // Directly allocate using config.blockLayout!
@@ -633,6 +644,60 @@ TEST_F(DataFlowAllocatorTest, DeallocateAfterPlacementNew) {
   ASSERT_NE(payload2, nullptr);
   EXPECT_EQ(payload2, payload);  // Should reuse the exact same slot
   allocator.Delete(payload2);
+}
+
+TEST_F(DataFlowAllocatorTest, MultipleMetadataPoolsAndLocalAllocator) {
+  DataFlowAllocator allocator(mBackingMemory);
+
+  // 1KB metadata block / 80B slot = 12 slots per pool.
+  constexpr size_t kSlotsPerBlock = 12;
+  std::vector<void *> slots;
+  slots.reserve(kSlotsPerBlock * 2);
+
+  // Allocate all 12 slots from the default pool
+  for (size_t i = 0; i < kSlotsPerBlock; ++i) {
+    void *ptr = allocator.Allocate(::pw::allocator::Layout(48, 8));
+    ASSERT_NE(ptr, nullptr) << "Failed at slot " << i;
+    slots.push_back(ptr);
+  }
+
+  // Allocate 13th slot - forces creation of 2nd pool node via mLocalAllocator (mBuddyAllocator)
+  void *slot13 = allocator.Allocate(::pw::allocator::Layout(48, 8));
+  ASSERT_NE(slot13, nullptr);
+  slots.push_back(slot13);
+
+  // Free all slots
+  for (void *ptr : slots) {
+    allocator.Deallocate(ptr);
+  }
+
+  // Verification: Can allocate again after all pools were freed
+  void *newSlot = allocator.Allocate(::pw::allocator::Layout(48, 8));
+  ASSERT_NE(newSlot, nullptr);
+  allocator.Deallocate(newSlot);
+}
+
+TEST_F(DataFlowAllocatorTest, SharedMemoryCorruptionResilience) {
+  DataFlowAllocator allocator(mBackingMemory);
+
+  // Allocate metadata slots
+  void *slot1 = allocator.Allocate(::pw::allocator::Layout(48, 8));
+  void *slot2 = allocator.Allocate(::pw::allocator::Layout(48, 8));
+  ASSERT_NE(slot1, nullptr);
+  ASSERT_NE(slot2, nullptr);
+
+  // Simulate a malicious/buggy consumer overwriting 100% of the shared memory region with garbage
+  std::memset(mBackingMemory.data(), 0xA5, mBackingMemory.size());
+
+  // Deallocating slot1 and slot2 should NOT follow corrupted pointers in shared memory,
+  // because NonIntrusivePool tracking structures are entirely in local memory!
+  allocator.Deallocate(slot1);
+  allocator.Deallocate(slot2);
+
+  // Verify allocator is still functional and uncorrupted
+  void *slot3 = allocator.Allocate(::pw::allocator::Layout(48, 8));
+  ASSERT_NE(slot3, nullptr);
+  allocator.Deallocate(slot3);
 }
 
 }  // namespace

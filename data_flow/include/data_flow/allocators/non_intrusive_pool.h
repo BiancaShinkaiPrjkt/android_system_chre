@@ -18,6 +18,7 @@
 
 #include <array>
 #include <cstdint>
+
 #include "chre/util/non_copyable.h"
 #include "pw_allocator/pool.h"
 #include "pw_bytes/span.h"
@@ -56,8 +57,17 @@ class NonIntrusivePool : public ::pw::allocator::Pool,
   NonIntrusivePool(pw::ByteSpan sharedMemory,
                    ::pw::allocator::Layout blockLayout,
                    pw::span<uint64_t> bitmapStorage);
+  virtual ~NonIntrusivePool() = default;
 
-  ~NonIntrusivePool() override = default;
+  /** Returns true if no blocks are allocated. */
+  bool isEmpty() const {
+    return mAllocatedCount == 0;
+  }
+
+  /** Returns the number of currently allocated blocks. */
+  size_t allocatedCount() const {
+    return mAllocatedCount;
+  }
 
  private:
   // From pw::allocator::Pool
@@ -73,10 +83,13 @@ class NonIntrusivePool : public ::pw::allocator::Pool,
   pw::ByteSpan mSharedMemory;
 
   //! The base address aligned to the block layout alignment.
-  uintptr_t mAlignedBase;
+  const uintptr_t kAlignedBase;
 
   //! The total number of blocks that can fit in the aligned shared memory.
-  size_t mNumBlocks;
+  const size_t kTotalBlocks;
+
+  //! Number of currently allocated blocks.
+  size_t mAllocatedCount = 0;
 
   //! Bitmap to track allocation status. 1 bit per block.
   //! 0 indicates the block is free, 1 indicates it is allocated.

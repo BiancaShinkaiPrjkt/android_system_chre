@@ -598,7 +598,9 @@ TEST_F(FakeLinkWithClientSyncTests, MalformedWifiScanEventNotificationDoesNotCra
       /*ackSeq=*/1, /*seq=*/2, &payloadSpan);
 
   deliverRxPacket(pkt);
-  EXPECT_TRUE(scan_callback_called);
+  // The malformed packet (resultCount > 0 but results.length == 0) is rejected
+  // by the conversion validation logic, so the callback shouldn't be called.
+  EXPECT_FALSE(scan_callback_called);
 }
 
 TEST_F(FakeLinkWithClientSyncTests, MalformedWifiRangingEventNotificationDoesNotCrash) {
@@ -636,7 +638,9 @@ TEST_F(FakeLinkWithClientSyncTests, MalformedWifiRangingEventNotificationDoesNot
       /*ackSeq=*/1, /*seq=*/2, &payloadSpan);
 
   deliverRxPacket(pkt);
-  EXPECT_TRUE(ranging_callback_called);
+  // The malformed packet (resultCount > 0 but results.length == 0) is rejected
+  // by the conversion validation logic, so the callback shouldn't be called.
+  EXPECT_FALSE(ranging_callback_called);
 }
 
 class FakeLinkWithTestClientSyncTests : public FakeLinkSyncTests {

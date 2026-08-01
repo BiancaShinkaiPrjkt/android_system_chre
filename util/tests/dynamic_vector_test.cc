@@ -25,6 +25,7 @@
 #include "chre/util/macros.h"
 #include "test_util.h"
 
+#include <limits>
 #include <stdint.h>
 
 using chre::CopyOnlyMemoryTrackingType;
@@ -906,3 +907,11 @@ TEST(DynamicVector, ShrinkToFitNonTrivial) {
   }
   EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
 }
+
+TEST(DynamicVector, ReserveOverflowReturnsFalse) {
+  DynamicVector<uint64_t> vec;
+  size_t overflowCapacity =
+      (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) + 1;
+  EXPECT_FALSE(vec.reserve(overflowCapacity));
+}
+
