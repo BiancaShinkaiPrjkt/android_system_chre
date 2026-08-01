@@ -1212,7 +1212,7 @@ cc_defaults {
         "libbase",
         "liblog",
     ],
-    min_sdk_version: "23",
+    min_sdk_version: "24",
 }
 
 // For running as a standalone binary.
