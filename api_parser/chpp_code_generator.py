@@ -99,6 +99,8 @@ class CodeGenerator:
         # Otherwise, use the existing type name, just replace the "chre" prefix with "Chpp"
         if chre_type.startswith('chre'):
             return prefix + 'Chpp' + chre_type[4:]
+        elif chre_type.startswith('anon'):
+            return prefix.strip()
         else:
             raise RuntimeError(
                 "Couldn't figure out new type name for {}".format(chre_type))
@@ -211,20 +213,37 @@ class CodeGenerator:
         out.append('\n')
         return out
 
+    def _gen_member_declaration(self, member_info, indent_level=1):
+        indent = '  ' * indent_level
+        if member_info['is_nested_type'] and member_info['nested_type_name'].startswith('anon'):
+            nested_name = member_info['nested_type_name']
+            nested_info = self.api.structs_and_unions[nested_name]
+            kind = 'union' if nested_info['is_union'] else 'struct'
+            lines = ['{}{}{{\n'.format(indent, kind)]
+            for m in nested_info['members']:
+                lines.append(self._gen_member_declaration(m, indent_level + 1))
+            var_name = (' ' + member_info['name']) if member_info['name'] is not None else ''
+            lines.append('{}}} CHPP_PACKED_ATTR{};\n'.format(indent, var_name))
+            return ''.join(lines)
+        else:
+            var_name = member_info['name'] if member_info['name'] is not None else ''
+            return '{}{} {}{};{}\n'.format(
+                indent,
+                self._get_member_type(member_info),
+                var_name,
+                self._get_member_type_suffix(member_info),
+                self._get_member_comment(member_info))
+
     def _gen_struct_or_union(self, name):
         """Generates the definition for a single struct/union type."""
 
         out = []
-        if not name.startswith('anon'):
-            out.append('//! See {{@link {}}} for details\n'.format(name))
+        if name.startswith('anon'):
+            return out
+        out.append('//! See {{@link {}}} for details\n'.format(name))
         out.append('{} {{\n'.format(self._get_chpp_type_from_chre(name)))
         for member_info in self.api.structs_and_unions[name]['members']:
-            member_name_str = member_info['name'] if member_info['name'] is not None else ''
-            out.append('  {} {}{};{}\n'.format(self._get_member_type(member_info),
-                                               member_name_str,
-                                               self._get_member_type_suffix(
-                                                   member_info),
-                                               self._get_member_comment(member_info)))
+            out.append(self._gen_member_declaration(member_info, 1))
 
         out.append('} CHPP_PACKED_ATTR;\n\n')
         return out
@@ -498,7 +517,8 @@ class CodeGenerator:
                                             in_vla_loop=False,
                                             containing_field_name=None,
                                             decode_mode=False,
-                                            discriminator_expr=None):
+                                            discriminator_expr=None,
+                                            chre_type=None):
         """Returns a statement to assign the provided member
 
         :param member_info:
@@ -531,6 +551,21 @@ class CodeGenerator:
             chre_type = member_info['nested_type_name']
             if self.api.structs_and_unions[chre_type]['is_union']:
                 raise RuntimeError("Unannotated union '{}' found. Unions must be annotated with 'union_variant'.".format(chre_type))
+            if chre_type.startswith('anon'):
+                nested_info = self.api.structs_and_unions[chre_type]
+                out = ''
+                if nested_info['is_union']:
+                    return self._get_assignment_statement_for_field(
+                        nested_info['members'][0], in_vla_loop=in_vla_loop,
+                        containing_field_name=containing_field_name,
+                        decode_mode=decode_mode, chre_type=chre_type)
+                else:
+                    for m in nested_info['members']:
+                        out += self._get_assignment_statement_for_field(
+                            m, in_vla_loop=in_vla_loop,
+                            containing_field_name=containing_field_name,
+                            decode_mode=decode_mode, chre_type=chre_type)
+                return out
             has_vla_member = self.api.structs_and_unions[chre_type]['has_vla_member']
             if decode_mode:
                 # Use decoding function
@@ -565,6 +600,18 @@ class CodeGenerator:
             return 'memcpy({}, {}, sizeof({}));\n'.format(output_variable, input_variable,
                                                           output_variable)
         else:
+            if chre_type is not None and chre_type in self.api.structs_and_unions:
+                for m in self.api.structs_and_unions[chre_type]['members']:
+                    if self._is_array_type(m['type']) and not m['is_nested_type']:
+                        if member_info['name'] == m['name'] + 'Len' or member_info['name'] == m['name'] + '_len':
+                            array_var = '{}{}{}'.format(output_accessor, containing_field, m['name'])
+                            if decode_mode:
+                                return 'if ({} > sizeof({})) {{\n    return false;\n  }}\n  {} = {};\n'.format(
+                                    input_variable, array_var, output_variable, input_variable)
+                            else:
+                                type_cast = self._get_member_type(member_info)
+                                return '{} = MIN({}, ({})sizeof({}));\n'.format(
+                                    output_variable, input_variable, type_cast, array_var)
             # Regular assignment
             return '{} = {};\n'.format(output_variable, input_variable)
 
@@ -622,6 +669,16 @@ class CodeGenerator:
                    '  }\n')
 
         return out
+
+    def _has_union_variant_annotation(self, chre_type):
+        for struct_name, struct_data in self.api.structs_and_unions.items():
+            for m in struct_data['members']:
+                if m.get('nested_type_name') == chre_type:
+                    for a in m['annotations']:
+                        if a['annotation'] == 'union_variant':
+                            return True
+        return False
+
     def _gen_assignments_for_type(self, chre_type, decode_mode):
         out = []
         for member_info in self.api.structs_and_unions[chre_type]['members']:
@@ -670,7 +727,8 @@ class CodeGenerator:
 
             if not generated_by_annotation:
                 out.append('  {}'.format(
-                    self._get_assignment_statement_for_field(member_info, decode_mode=decode_mode)))
+                    self._get_assignment_statement_for_field(
+                        member_info, decode_mode=decode_mode, chre_type=chre_type)))
         return out
     def _gen_conversion_function(self, chre_type, already_generated, decode_mode):
         out = []
@@ -681,10 +739,8 @@ class CodeGenerator:
                 out.extend(
                     self._gen_conversion_function(dependency, already_generated, decode_mode))
 
-        # Skip if we've already generated code for this type, or if it's a union (in which case we
-        # handle the assignment in the parent structure to enable support for discrimination of
-        # which field in the union to use)
-        if chre_type in already_generated or struct_info['is_union']:
+        # Skip if we've already generated code for this type, or if it's a union with a union_variant annotation
+        if chre_type in already_generated or (struct_info['is_union'] and self._has_union_variant_annotation(chre_type)) or chre_type.startswith('anon'):
             return out
         already_generated.add(chre_type)
 
@@ -726,6 +782,8 @@ class CodeGenerator:
     def _strip_prefix_and_service_from_chre_struct_name(self, struct):
         """Strips 'chre' and service prefix, e.g. 'chreWwanCellResultInfo' -> 'CellResultInfo'."""
 
+        if struct.startswith('anon'):
+            return struct
         chre_stripped = struct[4:]
         upcased_service_name = self.service_name[0].upper(
         ) + self.service_name[1:]
