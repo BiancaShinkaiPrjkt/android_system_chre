@@ -24,8 +24,10 @@
 #include "chre/platform/assert.h"
 #include "chre/platform/log.h"
 #include "chre/platform/memory.h"
-#include "chre/platform/shared/memory.h"
+#include "chre/util/memory_pool.h"
 #include "chre/util/non_copyable.h"
+#include "chre/util/pigweed/default_pw_allocator.h"
+#include "pw_allocator/allocator.h"
 
 namespace chre {
 
@@ -41,13 +43,16 @@ namespace chre {
 template <typename ElementType>
 class DynamicMemoryPool : public NonCopyable {
  public:
+  using MemoryPoolBlock = chre::MemoryPoolBlock<ElementType>;
+
   /**
    * Constructs a dynamically sized memory pool.
    *
    * @param size The maximum number of elements the pool can hold.
-   * @param useDram Whether to allocate the pool on DRAM instead of SRAM.
+   * @param allocator The allocator to use for internal block storage.
    */
-  DynamicMemoryPool(size_t size, bool useDram = false);
+  explicit DynamicMemoryPool(
+      size_t size, pw::Allocator &allocator = DefaultPwAllocator::get());
 
   /**
    * Destroys the memory pool, invoking the destructor of any active elements.
@@ -98,12 +103,6 @@ class DynamicMemoryPool : public NonCopyable {
   void deallocateMemory(ElementType *element);
 
  private:
-  union MemoryPoolBlock {
-    ~MemoryPoolBlock() = delete;
-    ElementType mElement;
-    size_t mNextFreeBlockIndex;
-  };
-
   static constexpr size_t kBitSizeOfUInt32 = sizeof(uint32_t) * 8;
 
   bool getBlockIndex(ElementType *element, size_t *indexOutput);
@@ -111,7 +110,7 @@ class DynamicMemoryPool : public NonCopyable {
   void setBlockActiveStatus(size_t blockIndex, bool isActive);
 
   size_t mSize = 0;
-  bool mUseDram = false;
+  pw::Allocator &mAllocator;
   MemoryPoolBlock *mBlocks = nullptr;
   size_t mNextFreeBlockIndex = 0;
   size_t mFreeBlockCount = 0;

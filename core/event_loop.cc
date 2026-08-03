@@ -55,11 +55,6 @@ namespace {
 constexpr Nanoseconds kIntervalWakeupBucket =
     Nanoseconds(180 * kOneMinuteInNanoseconds);
 
-#ifndef CHRE_STATIC_EVENT_LOOP
-using DynamicMemoryPool =
-    SynchronizedExpandableMemoryPool<Event, CHRE_EVENT_PER_BLOCK,
-                                     CHRE_MAX_EVENT_BLOCKS>;
-#endif
 // TODO(b/264108686): Make this a compile time parameter.
 // How many low priority event to remove if the event queue is full
 // and a new event needs to be pushed.

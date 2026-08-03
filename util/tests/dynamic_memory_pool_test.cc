@@ -17,6 +17,8 @@
 #include "gtest/gtest.h"
 
 #include "chre/util/dynamic_memory_pool.h"
+#include "pw_allocator/allocator.h"
+#include "pw_allocator/layout.h"
 
 #include <cstddef>
 #include <random>
@@ -134,4 +136,39 @@ TEST(DynamicMemoryPool, CallDestructorOnPoolDestroy) {
     // Allow the pool to go out of scope.
   }
   EXPECT_TRUE(gDestructorCalled);
+}
+
+namespace {
+class MockAllocator : public pw::Allocator {
+ public:
+  static constexpr pw::allocator::Capabilities kCapabilities = 0;
+
+  constexpr MockAllocator() : Allocator(kCapabilities) {}
+
+  size_t mAllocatedBytes = 0;
+  size_t mDeallocatedCount = 0;
+
+ private:
+  void *DoAllocate(pw::allocator::Layout layout) override {
+    mAllocatedBytes += layout.size();
+    return chre::memoryAlloc(layout.size());
+  }
+
+  void DoDeallocate(void *ptr) override {
+    mDeallocatedCount++;
+    chre::memoryFree(ptr);
+  }
+};
+}  // anonymous namespace
+
+TEST(DynamicMemoryPool, CustomAllocator) {
+  MockAllocator mockAllocator;
+  {
+    DynamicMemoryPool<int> pool(10, mockAllocator);
+    EXPECT_EQ(mockAllocator.mAllocatedBytes,
+              10 * sizeof(DynamicMemoryPool<int>::MemoryPoolBlock) +
+                  sizeof(uint32_t));
+  }
+  // 2 deallocations: one for mBlocks and one for mActiveTrackerBlocks.
+  EXPECT_EQ(mockAllocator.mDeallocatedCount, 2);
 }

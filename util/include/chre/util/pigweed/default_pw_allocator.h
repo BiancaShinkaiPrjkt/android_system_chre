@@ -32,6 +32,11 @@ class DefaultPwAllocator : public pw::Allocator {
 
   constexpr DefaultPwAllocator() : Allocator(kCapabilities) {}
 
+  static DefaultPwAllocator &get() {
+    static DefaultPwAllocator sInstance;
+    return sInstance;
+  }
+
  private:
   void *DoAllocate(pw::allocator::Layout layout) override {
     return memoryAlloc(layout.size());
