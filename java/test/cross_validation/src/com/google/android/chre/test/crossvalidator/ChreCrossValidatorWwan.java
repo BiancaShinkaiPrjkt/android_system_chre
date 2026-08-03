@@ -146,7 +146,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         mCollectingData.set(false);
         verifyCapabilities();
 
-        boolean success = true;
+        boolean success = false;
         for (int i = 0; i < MAX_CELL_INFO_COMPARISON_RETRIES; i++) {
             requestCellInfoRefresh();
             waitForCellInfoForAp();
@@ -172,6 +172,9 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                 sleep(MAX_CELL_INFO_RETRY_DELAY_MS);
             }
         }
+        assertWithMessage("Cell info comparison between AP and CHRE failed after "
+                + MAX_CELL_INFO_COMPARISON_RETRIES + " retries")
+                .that(success).isTrue();
     }
 
     @Override
@@ -381,7 +384,10 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         }
         boolean success = getSuccessFromTestResult(testResult);
         if (!success) {
-            setErrorStr("Nanoapp error: " + testResult.getErrorMessage().toStringUtf8());
+            String errorMsg = testResult.hasErrorMessage()
+                    ? testResult.getErrorMessage().toStringUtf8()
+                    : "Nanoapp test failed with code " + testResult.getCode().name();
+            setErrorStr("Nanoapp error: " + errorMsg);
         }
     }
 
