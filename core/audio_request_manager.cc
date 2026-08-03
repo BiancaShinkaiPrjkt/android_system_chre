@@ -122,17 +122,15 @@ void AudioRequestManager::logStateToBuffer(DebugDumpWrapper &debugDump) const {
     struct chreAudioSource source;
     mPlatformAudio.getAudioSource(handle, &source);
 
-    Nanoseconds timeSinceLastAudioEvent =
-        SystemTime::getMonotonicTime() -
-        mAudioRequestLists[i].lastEventTimestamp;
     debugDump.print(
         " handle=%" PRIu32 ", name=\"%s\", available=%d, sampleRate=%" PRIu32
         ", buffer(ms)=[%" PRIu64 ",%" PRIu64 "], format=%" PRIu8
-        ", timeSinceLastAudioEvent(ms)=%" PRIu64 "\n",
+        ", last event ts=%" PRIu64 "\n",
         handle, source.name, mAudioRequestLists[i].available, source.sampleRate,
         Milliseconds(Nanoseconds(source.minBufferDuration)).getMilliseconds(),
         Milliseconds(Nanoseconds(source.maxBufferDuration)).getMilliseconds(),
-        source.format, Milliseconds(timeSinceLastAudioEvent).getMilliseconds());
+        source.format,
+        mAudioRequestLists[i].lastEventTimestamp.toRawNanoseconds());
 
     for (const auto &request : mAudioRequestLists[i].requests) {
       for (const auto &instanceId : request.instanceIds) {

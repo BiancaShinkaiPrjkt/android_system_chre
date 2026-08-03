@@ -949,7 +949,7 @@ void SensorRequestManager::logSensorLastSampleTimestampsToBuffer(
     uint64_t lastTimestamp = sensor.getLastSampleTimestamp();
     if (lastTimestamp != 0) {
       debugDump.print("  Sensor Type %s, idx=%" PRIu8 ", mask=0x%" PRIx16
-                      " ts=%" PRIu64 " ns\n",
+                      " ts=%" PRIu64 "\n",
                       sensor.getSensorTypeName(), sensor.getSensorIndex(),
                       sensor.getTargetGroupMask(), lastTimestamp);
     }
