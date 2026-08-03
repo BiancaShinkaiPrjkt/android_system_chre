@@ -42,3 +42,4 @@ COMMON_SRCS += $(PIGWEED_DIR)/pw_containers/intrusive_item.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block/basic.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/fragmentation.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/managed_ptr.cc
+COMMON_SRCS += $(PIGWEED_DIR)/pw_bytes/alignment.cc
