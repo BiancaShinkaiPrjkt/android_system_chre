@@ -18,6 +18,7 @@
 #include <chre_host/host_protocol_host.h>
 #include <fstream>
 #include <unordered_map>
+#include "chre/util/system/napp_header_utils.h"
 #include "chre_host/config_util.h"
 #include "chre_host/file_stream.h"
 #include "chre_host/fragmented_load_transaction.h"
@@ -97,19 +98,29 @@ int PreloadedNanoappLoader::loadPreloadedNanoapps(
     return numOfNanoappsLoaded;
   }
 
+  struct PreloadedNanoapp {
+    std::string headerFilename;
+    std::string nanoappFilename;
+    std::vector<uint8_t> headerBuffer;
+  };
+
+  std::vector<PreloadedNanoapp> preloadedApps;
+  size_t sramCount = 0;
+  size_t dramCount = 0;
+
   for (const auto &entry : nanoappsByDir) {
     const std::string &directory = entry.first;
     const std::vector<std::string> &nanoapps = entry.second;
 
-    for (uint32_t i = 0; i < nanoapps.size(); ++i) {
+    for (const std::string &nanoappName : nanoapps) {
       std::string headerFilename =
-          directory + "/" + nanoapps[i] + ".napp_header";
-      std::string nanoappFilename = directory + "/" + nanoapps[i] + ".so";
+          directory + "/" + nanoappName + ".napp_header";
+      std::string nanoappFilename = directory + "/" + nanoappName + ".so";
       // parse the header
       std::vector<uint8_t> headerBuffer;
       if (!getNanoappHeaderFromFile(headerFilename.c_str(), headerBuffer)) {
         LOGE("Failed to parse the nanoapp header for %s",
-             nanoappFilename.c_str());
+             headerFilename.c_str());
         continue;
       }
       const auto header =
@@ -119,15 +130,39 @@ int PreloadedNanoappLoader::loadPreloadedNanoapps(
         LOGI("Loading of %s is skipped.", nanoappFilename.c_str());
         continue;
       }
-      // load the binary
-      if (loadNanoapp(header, nanoappFilename, /* transactionId= */ i)) {
-        numOfNanoappsLoaded++;
+
+      if ((header->flags & CHRE_NAPP_HEADER_TCM_CAPABLE) != 0) {
+        sramCount++;
       } else {
-        LOGE("Failed to load nanoapp 0x%" PRIx64 " in preloaded nanoapp loader",
-             header->appId);
-        if (mNanoappLoadListener != nullptr) {
-          mNanoappLoadListener->onNanoappLoadFailed(header->appId);
-        }
+        dramCount++;
+      }
+
+      preloadedApps.push_back({.headerFilename = std::move(headerFilename),
+                               .nanoappFilename = std::move(nanoappFilename),
+                               .headerBuffer = std::move(headerBuffer)});
+    }
+  }
+
+  flatbuffers::FlatBufferBuilder builder;
+  HostProtocolHost::encodeConfigureMemoryPoolsRequest(builder, sramCount,
+                                                      dramCount);
+  if (!mConnection->sendMessage(builder.GetBufferPointer(),
+                                builder.GetSize())) {
+    LOGE("Failed to send ConfigureMemoryPoolsRequest to CHRE");
+  }
+
+  uint32_t transactionId = 0;
+  for (const auto &app : preloadedApps) {
+    const auto header =
+        reinterpret_cast<const NanoAppBinaryHeader *>(app.headerBuffer.data());
+    // load the binary
+    if (loadNanoapp(header, app.nanoappFilename, transactionId++)) {
+      numOfNanoappsLoaded++;
+    } else {
+      LOGE("Failed to load nanoapp 0x%" PRIx64 " in preloaded nanoapp loader",
+           header->appId);
+      if (mNanoappLoadListener != nullptr) {
+        mNanoappLoadListener->onNanoappLoadFailed(header->appId);
       }
     }
   }

@@ -321,6 +321,7 @@ pw_add_library(chre.platform.shared.dlfcn STATIC
     chre.platform.assert
     chre.platform.log
     chre.platform.shared.nanoapp_loader
+    chre.platform.shared.nanoapp_loader_manager
     chre.util
 )
 
@@ -359,6 +360,7 @@ pw_add_library(chre.platform.shared.host_protocol_chre STATIC
     chre.core
     chre.platform.log
     chre.platform.shared.nanoapp_load_manager
+    chre.platform.shared.nanoapp_loader_manager
 )
 
 pw_add_library(chre.platform.shared.host_protocol_common STATIC
@@ -466,6 +468,16 @@ pw_add_facade(chre.platform.shared.memory INTERFACE
     include
 )
 
+pw_add_library(chre.platform.shared.dram_pw_allocator INTERFACE
+  HEADERS
+    include/chre/platform/shared/dram_pw_allocator.h
+  PUBLIC_INCLUDES
+    include
+  PUBLIC_DEPS
+    chre.platform.shared.memory
+    pw_allocator.abstract_allocator
+)
+
 # Partial backend for chre.platform.memory_manger which implements:
 # 1) void *MemoryManager::nanoappAlloc(Nanoapp *app, uint32_t bytes)
 # 2) void MemoryManager::nanoappFree(Nanoapp *app, void *ptr)
@@ -507,8 +519,9 @@ pw_add_facade(chre.platform.shared.nanoapp_loader STATIC
   PUBLIC_INCLUDES
     include
   PUBLIC_DEPS
-    chre.util
     chre.platform.shared.loader_util
+    chre.util
+    chre.util.pigweed.allocators
   SOURCES
     nanoapp_loader.cc
   PRIVATE_DEPS
@@ -535,6 +548,24 @@ pw_add_library(chre.platform.shared.nanoapp_load_manager STATIC
     chre.util
   SOURCES
     nanoapp_load_manager.cc
+)
+
+pw_add_library(chre.platform.shared.nanoapp_loader_manager STATIC
+  HEADERS
+    include/chre/platform/shared/nanoapp_loader_manager.h
+  PUBLIC_INCLUDES
+    include
+  PUBLIC_DEPS
+    chre.platform.shared.dram_pw_allocator
+    chre.platform.shared.nanoapp_loader
+    chre.util
+    chre.util.pigweed.allocators
+  SOURCES
+    nanoapp_loader_manager.cc
+  PRIVATE_DEPS
+    chre.platform.log
+    chre.platform.memory
+    chre.platform.shared.memory
 )
 
 # Note that this does NOT actually implement, which are only required for

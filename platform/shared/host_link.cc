@@ -20,6 +20,7 @@
 #include "chre/platform/context.h"
 #include "chre/platform/shared/host_protocol_chre.h"
 #include "chre/platform/shared/nanoapp_load_manager.h"
+#include "chre/platform/shared/nanoapp_loader_manager.h"
 
 namespace chre {
 
@@ -35,6 +36,11 @@ void HostMessageHandlers::handleDebugConfiguration(
       ->getSystemHealthMonitor()
       .setFatalErrorOnCheckFailure(
           debugConfiguration->health_monitor_failure_crash());
+}
+
+void HostMessageHandlers::handleConfigureMemoryPoolsRequest(
+    uint32_t sramPoolSize, uint32_t dramPoolSize) {
+  NanoappLoaderManager::get().initPools(sramPoolSize, dramPoolSize);
 }
 
 void HostMessageHandlers::startNanoappCallback(
