@@ -16,6 +16,7 @@
 
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.hardware.location.ContextHubClient;
@@ -30,6 +31,7 @@ import android.util.Log;
 import com.google.android.chre.nanoapp.proto.ChreReliableMessageTest;
 import com.google.android.chre.nanoapp.proto.ChreTestCommon;
 import com.google.android.utils.chre.ContextHubServiceTestHelper;
+import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
 import java.util.HashSet;
@@ -37,7 +39,6 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -123,8 +124,7 @@ public class ContextHubReliableMessageTestExecutor {
      * @param messageSize Size of the messages.
      */
     public void messageToHostTest(int numMessages, int messageSize) {
-        AtomicBoolean testSuccess = new AtomicBoolean(false);
-        AtomicReference<String> testMessage = new AtomicReference<>("");
+        AtomicReference<ChreTestCommon.TestResult> testResult = new AtomicReference<>();
         CountDownLatch testLatch = new CountDownLatch(1);
         ContextHubClient client;
         Set<Integer> messageSequenceNumberSet = new HashSet<Integer>();
@@ -139,22 +139,32 @@ public class ContextHubReliableMessageTestExecutor {
                                 ChreTestCommon.TestResult result =
                                         ChreTestCommon.TestResult.parseFrom(
                                                 message.getMessageBody());
-                                testSuccess.set(
-                                        result.getCode() == ChreTestCommon.TestResult.Code.PASSED);
-                                testMessage.set(result.getErrorMessage().toString());
+                                Log.d(TAG, "Got test result message with code: " + result.getCode()
+                                        + (result.hasErrorMessage() ? ", error message: "
+                                                + result.getErrorMessage().toStringUtf8() : ""));
+                                testResult.set(result);
                                 testLatch.countDown();
                             } catch (InvalidProtocolBufferException e) {
-                                testSuccess.set(false);
-                                testMessage.set(e.getMessage());
+                                Log.e(TAG, "Failed to parse message: " + e.getMessage());
+                                testResult.set(ChreTestCommon.TestResult.newBuilder()
+                                        .setCode(ChreTestCommon.TestResult.Code.FAILED)
+                                        .setErrorMessage(ByteString.copyFromUtf8(
+                                                e.getMessage() != null
+                                                        ? e.getMessage()
+                                                        : "Failed to parse message"))
+                                        .build());
                                 testLatch.countDown();
                             }
                             break;
                         case ChreReliableMessageTest.MessageType.HOST_ECHO_MESSAGE_VALUE:
                             if (messageSequenceNumberSet.contains(
                                         message.getMessageSequenceNumber())) {
-                                testSuccess.set(false);
-                                testMessage.set("Duplicate message with sequence number: "
-                                        + message.getMessageSequenceNumber() + " detected");
+                                String error = "Duplicate message with sequence number: "
+                                        + message.getMessageSequenceNumber() + " detected";
+                                testResult.set(ChreTestCommon.TestResult.newBuilder()
+                                        .setCode(ChreTestCommon.TestResult.Code.FAILED)
+                                        .setErrorMessage(ByteString.copyFromUtf8(error))
+                                        .build());
                                 testLatch.countDown();
                                 break;
                             }
@@ -190,9 +200,16 @@ public class ContextHubReliableMessageTestExecutor {
             assertWithMessage("Timeout")
                     .that(testLatch.await(5, TimeUnit.SECONDS))
                     .isTrue();
-            assertWithMessage(testMessage.get())
-                    .that(testSuccess.get())
-                    .isTrue();
+            assertWithMessage("No test result received").that(testResult.get()).isNotNull();
+            ChreTestCommon.TestResult result = testResult.get();
+            if (result.hasErrorMessage()) {
+                assertWithMessage(result.getErrorMessage().toStringUtf8())
+                        .that(result.getCode())
+                        .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
+            } else {
+                assertThat(result.getCode())
+                        .isEqualTo(ChreTestCommon.TestResult.Code.PASSED);
+            }
         } catch (InterruptedException e) {
             assertWithMessage(e.toString()).fail();
         }
