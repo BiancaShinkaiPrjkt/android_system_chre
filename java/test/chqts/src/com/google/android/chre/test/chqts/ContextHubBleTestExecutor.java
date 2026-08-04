@@ -401,10 +401,16 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                 util.callServerStreamingRpcMethodSync(getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreBleReadRssiSync",
                         message.build());
-        assertThat(response).isNotEmpty();
+        assertWithMessage("ChreBleReadRssiSync response is empty for connection handle: "
+                + connectionHandle).that(response).isNotEmpty();
         for (ChreApiTest.ChreBleReadRssiEvent status: response) {
-            assertThat(status.getStatus()).isTrue();
-            assertThat(status.getRssi()).isNotEqualTo(CHRE_BLE_RSSI_NONE);
+            assertWithMessage("ChreBleReadRssiSync failed for connection handle: "
+                    + connectionHandle + ", status=" + status.getStatus()
+                    + ", rssi=" + status.getRssi()).that(status.getStatus()).isTrue();
+            assertWithMessage(
+                    "ChreBleReadRssiSync returned CHRE_BLE_RSSI_NONE for connection handle: "
+                            + connectionHandle)
+                    .that(status.getRssi()).isNotEqualTo(CHRE_BLE_RSSI_NONE);
         }
         return true;
     }
@@ -617,9 +623,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                 util.callServerStreamingRpcMethodSync(getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreBleStartScanSync",
                         inputBuilder.build());
-        assertThat(response).isNotEmpty();
+        assertWithMessage("ChreBleStartScanSync response is empty").that(response).isNotEmpty();
         for (ChreApiTest.GeneralSyncMessage status: response) {
-            assertThat(status.getStatus()).isTrue();
+            assertWithMessage("ChreBleStartScanSync failed (status=false)")
+                    .that(status.getStatus()).isTrue();
         }
     }
 
@@ -647,9 +654,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                         getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreBleStartScanSyncV1_9",
                         inputBuilder.build());
-        assertThat(response).isNotEmpty();
+        assertWithMessage("ChreBleStartScanSyncV1_9 response is empty").that(response).isNotEmpty();
         for (ChreApiTest.GeneralSyncMessage status : response) {
-            assertThat(status.getStatus()).isTrue();
+            assertWithMessage("ChreBleStartScanSyncV1_9 failed (status=false)")
+                    .that(status.getStatus()).isTrue();
         }
     }
 
@@ -668,9 +676,10 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
             response = util.callServerStreamingRpcMethodSync(getRpcClient(),
                     "chre.rpc.ChreApiTestService.ChreBleStopScanSync");
         }
-        assertThat(response).isNotEmpty();
+        assertWithMessage("ChreBleStopScanSync response is empty").that(response).isNotEmpty();
         for (ChreApiTest.GeneralSyncMessage status: response) {
-            assertThat(status.getStatus()).isTrue();
+            assertWithMessage("ChreBleStopScanSync failed (status=false)")
+                    .that(status.getStatus()).isTrue();
         }
     }
 
@@ -773,7 +782,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                 /* ownAddress= */ null, /* periodicParameters= */ null,
                 /* periodicData= */ null, mAdvertisingSetCallback);
         mAdvertisingStartLatch.await();
-        assertThat(mIsAdvertising.get()).isTrue();
+        assertWithMessage("mIsAdvertising is false after starting advertising")
+                .that(mIsAdvertising.get()).isTrue();
     }
 
     /**
@@ -805,7 +815,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                 /* ownAddress= */ null, /* periodicParameters= */ null,
                 /* periodicData= */ null, mAdvertisingSetCallback);
         mAdvertisingStartLatch.await();
-        assertThat(mIsAdvertising.get()).isTrue();
+        assertWithMessage("mIsAdvertising is false after starting advertising")
+                .that(mIsAdvertising.get()).isTrue();
     }
 
     /**
@@ -837,7 +848,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                  /* ownAddress= */ null, /* periodicParameters= */ null,
                 /* periodicData= */ null, mAdvertisingSetCallback);
         mAdvertisingStartLatch.await();
-        assertThat(mIsAdvertising.get()).isTrue();
+        assertWithMessage("mIsAdvertising is false after starting advertising")
+                .that(mIsAdvertising.get()).isTrue();
     }
 
     /**
@@ -869,7 +881,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
                 /* ownAddress= */ null, /* periodicParameters= */ null,
                 /* periodicData= */ null, mAdvertisingSetCallback);
         mAdvertisingStartLatch.await();
-        assertThat(mIsAdvertising.get()).isTrue();
+        assertWithMessage("mIsAdvertising is false after starting advertising")
+                .that(mIsAdvertising.get()).isTrue();
     }
 
     /**
@@ -886,7 +899,8 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
 
         mBluetoothLeAdvertiser.stopAdvertisingSet(mAdvertisingSetCallback);
         mAdvertisingStopLatch.await();
-        assertThat(mIsAdvertising.get()).isFalse();
+        assertWithMessage("mIsAdvertising is true after stopping advertising")
+                .that(mIsAdvertising.get()).isFalse();
     }
 
     /**
