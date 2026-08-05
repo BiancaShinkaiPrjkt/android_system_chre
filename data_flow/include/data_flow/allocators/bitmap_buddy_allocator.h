@@ -21,10 +21,8 @@
 #include <cstdint>
 
 #include "pw_allocator/abstract_allocator.h"
-#include "pw_allocator/capability.h"
 #include "pw_assert/assert.h"
 #include "pw_bytes/span.h"
-#include "pw_result/result.h"
 #include "pw_span/span.h"
 
 namespace android::contexthub::data_flow {
@@ -98,10 +96,16 @@ class GenericBitmapBuddyAllocator : public pw::allocator::AbstractAllocator {
    * and 0 if split.
    *
    * Assumes that either node is the root (1) or some node in its ancestry tree
-   * (possibly itself) has been allocated or split as this is only called when
-   * validating a possible free node or when releasing an allocation.
+   * (possibly itself) has been allocated or split.
    */
   size_t findAllocatedAncestor(size_t node) const;
+
+  /**
+   * Finds the nearest node in the ancestor tree of the given node (including
+   * itself) that is whole (either free or allocated). Assumes that the node
+   * state is kNodeState::kFreeOrWholeAncestor.
+   */
+  size_t findWholeAncestor(size_t node) const;
 
   /**
    * Returns a node within the subtree whose root is the given node at the

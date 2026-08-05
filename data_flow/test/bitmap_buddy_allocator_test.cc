@@ -343,5 +343,32 @@ TEST_F(BitmapBuddyAllocatorTest, LargerNonPowerOfTwoRegion) {
   allocator.Deallocate(fullPtr);
 }
 
+TEST_F(BitmapBuddyAllocatorTest, OddBlockCountNoCollision) {
+  // Proves that when region size has an odd number of minimum blocks,
+  // subsequent allocations do not return overlapping addresses due to
+  // buddy tree tracking state bugs.
+  constexpr size_t kNumBlocks = 4095;
+  constexpr size_t kRegionSize = kNumBlocks * kMinBlockSize;
+  alignas(kMinBlockSize) static uint8_t buffer[kRegionSize];
+
+  BitmapBuddyAllocator<12> allocator(
+      pw::as_writable_bytes(pw::span(buffer, kRegionSize)), kMinBlockSize);
+
+  void *ptr1 = allocator.Allocate(Layout(1024, 16));
+  void *ptr2 = allocator.Allocate(Layout(176, 4));
+  void *ptr3 = allocator.Allocate(Layout(80, 8));
+
+  EXPECT_NE(ptr1, nullptr);
+  EXPECT_NE(ptr2, nullptr);
+  EXPECT_NE(ptr3, nullptr);
+  EXPECT_NE(ptr1, ptr2);
+  EXPECT_NE(ptr2, ptr3);
+  EXPECT_NE(ptr1, ptr3);
+
+  allocator.Deallocate(ptr1);
+  allocator.Deallocate(ptr2);
+  allocator.Deallocate(ptr3);
+}
+
 }  // namespace
 }  // namespace android::contexthub::data_flow
