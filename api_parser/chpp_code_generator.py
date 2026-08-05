@@ -921,6 +921,10 @@ class CodeGenerator:
         out.append('  if (in->{}.length == 0) {{\n'.format(variable_name))
         out.append('    out->{} = NULL;\n'.format(variable_name))
         out.append('  } else {\n')
+        out.append('    if (in->{}.offset + in->{}.length > inSize) {{\n'.format(
+            variable_name, variable_name))
+        out.append('      return false;\n')
+        out.append('    }\n\n')
         out.append('    char *{}Out = chppMalloc(in->{}.length);\n'.format(
             variable_name, variable_name))
         out.append('    if ({}Out == NULL) {{\n'.format(variable_name))

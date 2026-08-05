@@ -471,30 +471,39 @@ bool WifiRequestManager::requestScan(Nanoapp *nanoapp,
     params = &paramsCompat;
   }
 
-  bool success = false;
   uint16_t nanoappInstanceId = nanoapp->getInstanceId();
   if (nanoappHasPendingScanRequest(nanoappInstanceId)) {
     LOGE("Can't issue new scan request: nanoapp: 0x%" PRIx64
          " already has a pending request",
          nanoapp->getAppId());
-  } else if (!mPendingScanRequests.emplace(nanoappInstanceId, cookie, params)) {
-    LOG_OOM();
-  } else if (!EventLoopManagerSingleton::get()
-                  ->getSettingManager()
-                  .getSettingEnabled(Setting::WIFI_AVAILABLE)) {
-    // Treat as success, but send an async failure per API contract.
-    success = true;
-    handleScanResponse(false /* pending */, CHRE_ERROR_FUNCTION_DISABLED);
-  } else {
-    // If this is the only request, and we can serve it now, attempt to do so
-    if (mPendingScanRequests.size() == 1 && !mScanRequestResultsArePending) {
-      dispatchQueuedScanRequests();
-    }
-
-    success = true;
+    return false;
   }
 
-  return success;
+  if (!mPendingScanRequests.emplace(nanoappInstanceId, cookie)) {
+    LOG_OOM();
+    return false;
+  }
+
+  PendingScanRequest &req = mPendingScanRequests.back();
+  if (!copyScanParamsToRequest(req, params)) {
+    mPendingScanRequests.pop_back();
+    return false;
+  }
+
+  if (!EventLoopManagerSingleton::get()
+           ->getSettingManager()
+           .getSettingEnabled(Setting::WIFI_AVAILABLE)) {
+    // Treat as success, but send an async failure per API contract.
+    handleScanResponse(false /* pending */, CHRE_ERROR_FUNCTION_DISABLED);
+    return true;
+  }
+
+  // If this is the only request, and we can serve it now, attempt to do so
+  if (mPendingScanRequests.size() == 1 && !mScanRequestResultsArePending) {
+    dispatchQueuedScanRequests();
+  }
+
+  return true;
 }
 
 void WifiRequestManager::handleScanMonitorStateChange(bool enabled,
@@ -1441,6 +1450,36 @@ bool WifiRequestManager::nanSubscribeCancel(Nanoapp *nanoapp,
   if (!success) {
     LOGE("Failed to cancel subscription %" PRIu32 " for napp %" PRIu16,
          subscriptionId, nanoapp->getInstanceId());
+  }
+
+  return success;
+}
+
+bool WifiRequestManager::copyScanParamsToRequest(
+    PendingScanRequest &req, const struct chreWifiScanParams *params) {
+  req.scanParams = *params;
+  req.scanParams.frequencyList = nullptr;
+  req.scanParams.ssidList = nullptr;
+
+  bool success = true;
+  if (params->frequencyListLen > 0 && params->frequencyList != nullptr) {
+    success &= req.frequencyList.copy_array(params->frequencyList,
+                                            params->frequencyListLen);
+  } else {
+    req.scanParams.frequencyListLen = 0;
+  }
+
+  if (params->ssidListLen > 0 && params->ssidList != nullptr) {
+    success &= req.ssidList.copy_array(params->ssidList, params->ssidListLen);
+  } else {
+    req.scanParams.ssidListLen = 0;
+  }
+
+  if (success) {
+    req.scanParams.frequencyList = req.frequencyList.data();
+    req.scanParams.ssidList = req.ssidList.data();
+  } else {
+    LOG_OOM();
   }
 
   return success;

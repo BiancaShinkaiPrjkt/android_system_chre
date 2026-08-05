@@ -40,7 +40,9 @@ GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/array_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/atomic_spsc_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/blocking_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/buffer_test.cc
+ifeq ($(NANOPB_INCLUDE_LIBRARY),true)
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/chre_channel_output_test.cc
+endif
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/copyable_fixed_size_vector_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/debug_dump_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/default_allocator_provider_test.cc

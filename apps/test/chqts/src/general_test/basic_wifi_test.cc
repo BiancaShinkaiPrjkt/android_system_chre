@@ -152,6 +152,8 @@ void validateFreqAndChannel(uint32_t centerFrequency, uint8_t band,
   } else {
     LOGE("Invalid band for wifi scan result. Band: %" PRIu8, band);
   }
+  // TODO(b/537462477): change this to failure after QCom support this
+  // correctly.
   if (centerFrequency == 0) {
     LOGW("%s is 0 for band %" PRIu8, fieldName, band);
     return;
@@ -200,9 +202,11 @@ void validateCenterFreq(const chreWifiScanResult &result, uint32_t apiVersion) {
     validateFreqAndChannel(result.centerFreqSecondary, result.band, apiVersion,
                            "centerFreqSecondary");
   } else {
-    EXPECT_EQ_OR_RETURN(
-        result.centerFreqSecondary, 0,
-        "centerFreqSecondary must be 0 if channelWidth is not 80+80MHZ");
+    // TODO(b/537462477): change this to failure after QCom support this
+    // correctly.
+    if (result.centerFreqSecondary != 0) {
+      LOGW("centerFreqSecondary must be 0 if channelWidth is not 80+80MHZ");
+    }
   }
 }
 
