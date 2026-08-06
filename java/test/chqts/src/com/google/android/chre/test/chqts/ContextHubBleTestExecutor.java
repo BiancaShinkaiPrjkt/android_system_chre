@@ -23,6 +23,7 @@ import static com.google.common.truth.Truth.assertWithMessage;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
 
+import android.Manifest;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
@@ -48,6 +49,8 @@ import android.os.ParcelUuid;
 import android.util.Log;
 
 import androidx.test.core.app.ApplicationProvider;
+import androidx.test.platform.app.InstrumentationRegistry;
+
 
 import com.google.android.utils.chre.ChreApiTestUtil;
 import com.google.common.collect.ImmutableList;
@@ -239,6 +242,12 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
     }
 
     private void initializeBle() {
+        InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation()
+                .adoptShellPermissionIdentity(
+                        Manifest.permission.BLUETOOTH_SCAN,
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_PRIVILEGED);
         BluetoothManager bluetoothManager = mContext.getSystemService(BluetoothManager.class);
         assertThat(bluetoothManager).isNotNull();
         mBluetoothAdapter = bluetoothManager.getAdapter();
