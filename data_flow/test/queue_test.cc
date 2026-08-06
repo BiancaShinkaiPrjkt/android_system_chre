@@ -193,6 +193,16 @@ RemoteEndpointId getId(long endpointId) {
   return {.aidlId = {.hubId = 0, .endpointId = endpointId}};
 }
 
+class TestDataNotifier : public DataNotifier {
+ public:
+  TestDataNotifier() = default;
+  virtual ~TestDataNotifier() {
+    stopAll();
+  }
+
+  virtual void stopAll() {}
+};
+
 class QueueTest : public ::testing::Test {
  protected:
   static constexpr size_t kBlockCapacity = 32;
@@ -204,15 +214,28 @@ class QueueTest : public ::testing::Test {
     mStorage.resize(8192);
     std::fill(mStorage.begin(), mStorage.end(), std::byte(0));
     mAllocator.Init(pw::ByteSpan(mStorage.data(), mStorage.size()));
+    mDataNotifier = std::make_unique<TestDataNotifier>();
   }
 
   void TearDown() override {
+    if (mDataNotifier) {
+      mDataNotifier->stopAll();
+    }
     mConsumers.clear();
     mVarDataConsumers.clear();
     mUntypedConsumers.clear();
     mProducer.reset();
     mVarDataProducer.reset();
     mUntypedProducer.reset();
+    mDataNotifier.reset();
+  }
+
+  void setNotifier(std::unique_ptr<TestDataNotifier> notifier) {
+    mDataNotifier = std::move(notifier);
+  }
+
+  TestDataNotifier &getNotifier() {
+    return *mDataNotifier;
   }
 
   uintptr_t base() {
@@ -226,7 +249,7 @@ class QueueTest : public ::testing::Test {
   pw::Result<Producer<int>> createLocalProducer(LocalNotifyArgs notifyArgs) {
     return Producer<int>::createLocal(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
-        kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+        kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, *mDataNotifier,
         notifyArgs);
   }
 
@@ -235,7 +258,7 @@ class QueueTest : public ::testing::Test {
     return VariableDataProducer::createLocal(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
         kVarDataBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount,
-        mDataNotifier, notifyArgs);
+        *mDataNotifier, notifyArgs);
   }
 
   pw::Result<VariableDataProducer> createRemoteVarDataProducer(
@@ -243,13 +266,13 @@ class QueueTest : public ::testing::Test {
     return VariableDataProducer::createRemote(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
         kVarDataBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount,
-        mDataNotifier, std::move(notifyArgs));
+        *mDataNotifier, std::move(notifyArgs));
   }
 
   pw::Result<Producer<int>> createRemoteProducer(RemoteNotifyArgs notifyArgs) {
     return Producer<int>::createRemote(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
-        kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+        kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, *mDataNotifier,
         std::move(notifyArgs));
   }
 
@@ -411,7 +434,7 @@ class QueueTest : public ::testing::Test {
 
   std::vector<std::byte> mStorage;
   pw::allocator::FirstFitAllocator<> mAllocator;
-  DataNotifier mDataNotifier;
+  std::unique_ptr<TestDataNotifier> mDataNotifier;
   std::optional<Producer<int>> mProducer;
   std::optional<VariableDataProducer> mVarDataProducer;
   std::optional<UntypedProducer> mUntypedProducer;
@@ -559,7 +582,7 @@ TEST_F(QueueTest, ConsumerManagerAddConsumerNodeSeparateAllocatorSuccess) {
   // Create producer passing the separate allocator
   auto maybeProducer = Producer<int>::createLocal(
       {{.base = base(), .size = size()}, .allocator = &mAllocator},
-      kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+      kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, *mDataNotifier,
       kEmptyLocalNotifyArgs, /*memAccess=*/nullptr, &nodeAllocator);
   ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
 
@@ -1368,7 +1391,7 @@ TEST_F(QueueTest, VariableDataQueueCapacityRestriction) {
 
   auto maybeProducer = VariableDataProducer::createLocal(
       {{.base = base(), .size = size()}, .allocator = &mAllocator},
-      requestedCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+      requestedCapacity, kBaseMaxBlockCount, kBaseMinBlockCount, *mDataNotifier,
       kEmptyLocalNotifyArgs);
 
   ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
@@ -1834,7 +1857,7 @@ TEST_F(QueueTest, UntypedProducerAndTypedConsumer) {
   auto maybeProducer = UntypedProducer::createLocal(
       {{.base = base(), .size = size()}, .allocator = &mAllocator},
       kBlockCapacity, sizeof(int), alignof(int), kBaseMaxBlockCount,
-      kBaseMinBlockCount, mDataNotifier, kEmptyLocalNotifyArgs);
+      kBaseMinBlockCount, *mDataNotifier, kEmptyLocalNotifyArgs);
   ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
   mUntypedProducer.emplace(std::move(*maybeProducer));
   ASSERT_EQ(mUntypedProducer->getElementSize(), sizeof(int));
@@ -1891,7 +1914,7 @@ TEST_F(QueueTest, UntypedProducerAndUntypedConsumer) {
   auto maybeProducer = UntypedProducer::createLocal(
       {{.base = base(), .size = size()}, .allocator = &mAllocator},
       kBlockCapacity, sizeof(int), alignof(int), kBaseMaxBlockCount,
-      kBaseMinBlockCount, mDataNotifier, kEmptyLocalNotifyArgs);
+      kBaseMinBlockCount, *mDataNotifier, kEmptyLocalNotifyArgs);
   ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
   mUntypedProducer.emplace(std::move(*maybeProducer));
 
@@ -2210,7 +2233,7 @@ TEST_F(MemoryAccessTest, ProducerOperations) {
           AllocatorRegion region = {{base(), size()}, &mAllocator};
           auto res = Producer<int>::createLocal(
               region, kBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount,
-              mDataNotifier, kEmptyLocalNotifyArgs, &mMockMemoryAccess);
+              *mDataNotifier, kEmptyLocalNotifyArgs, &mMockMemoryAccess);
           ASSERT_EQ(res.status(), pw::OkStatus());
           producer.emplace(std::move(*res));
         },
@@ -2269,7 +2292,7 @@ TEST_F(MemoryAccessTest, ProducerOperations) {
           AllocatorRegion region = {{base(), size()}, &mAllocator};
           auto res = UntypedProducer::createLocal(
               region, kBlockCapacity, sizeof(int), alignof(int),
-              kBaseMaxBlockCount, kBaseMinBlockCount, mDataNotifier,
+              kBaseMaxBlockCount, kBaseMinBlockCount, *mDataNotifier,
               kEmptyLocalNotifyArgs, &mMockMemoryAccess);
           ASSERT_EQ(res.status(), pw::OkStatus());
           producer.emplace(std::move(*res));
@@ -2305,7 +2328,7 @@ TEST_F(MemoryAccessTest, ProducerOperations) {
           AllocatorRegion region = {{base(), size()}, &mAllocator};
           auto res = VariableDataProducer::createLocal(
               region, kVarDataBlockCapacity, kBaseMaxBlockCount,
-              kBaseMinBlockCount, mDataNotifier, kEmptyLocalNotifyArgs,
+              kBaseMinBlockCount, *mDataNotifier, kEmptyLocalNotifyArgs,
               &mMockMemoryAccess);
           ASSERT_EQ(res.status(), pw::OkStatus());
           producer.emplace(std::move(*res));
@@ -2399,7 +2422,7 @@ TEST_F(MemoryAccessTest, ConsumerOperations) {
     auto producer = UntypedProducer::createLocal(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
         kBlockCapacity, sizeof(int), alignof(int), kBaseMaxBlockCount,
-        kBaseMinBlockCount, mDataNotifier, kEmptyLocalNotifyArgs);
+        kBaseMinBlockCount, *mDataNotifier, kEmptyLocalNotifyArgs);
     ASSERT_EQ(producer.status(), pw::OkStatus());
     mUntypedProducer.emplace(std::move(*producer));
 
@@ -3569,6 +3592,314 @@ TEST_F(QueueTest, DebugAccessors) {
   EXPECT_EQ(it->policy.watermark, 5u);
   EXPECT_EQ(it->policy.overwrite, OverwritePolicy::kDisallowed);
   EXPECT_NE(it->desc, nullptr);
+}
+
+/** Derived DataNotifier implementation for testing NotificationPolicy::kPeriodic. */
+class TestPeriodicDataNotifier : public TestDataNotifier {
+ public:
+  /** Returns true to indicate periodic notification support. */
+  bool supportsPeriodic() const override {
+    return true;
+  }
+
+  /** Configures or disables the periodic timer for a consumer node based on periodMs. */
+  void updatePeriod(internal::ProducerBase &producer,
+                    internal::ConsumerNode &consumer,
+                    std::optional<uint32_t> periodMs) override {
+    std::lock_guard<std::mutex> lock(mMutex);
+    auto it = mTimers.find(&consumer);
+    if (!periodMs.has_value() || *periodMs == 0) {
+      if (it != mTimers.end()) {
+        it->second->stop();
+        mTimers.erase(it);
+      }
+    } else {
+      if (it != mTimers.end()) {
+        it->second->setPeriod(*periodMs);
+      } else {
+        auto timer = std::make_unique<ConsumerTimer>(producer, consumer, *periodMs, *this);
+        timer->start();
+        mTimers[&consumer] = std::move(timer);
+      }
+    }
+  }
+
+  /** Stops all active consumer timers and clears the timer map. */
+  void stopAll() override {
+    std::lock_guard<std::mutex> lock(mMutex);
+    for (auto &[consumer, timer] : mTimers) {
+      timer->stop();
+    }
+    mTimers.clear();
+  }
+
+  /** Triggers a consumer notification out-of-band. */
+  void triggerNotification(internal::ProducerBase &producer,
+                           internal::ConsumerNode &consumer) {
+    notifyConsumer(producer, consumer);
+  }
+
+ private:
+  /** Manages a background timer thread for periodic notification checks on a single consumer. */
+  class ConsumerTimer {
+   public:
+    ConsumerTimer(internal::ProducerBase &p, internal::ConsumerNode &c,
+                  uint32_t period, TestPeriodicDataNotifier &n)
+        : mProducer(p), mConsumer(c), mPeriodMs(period), mNotifier(n) {}
+
+    ~ConsumerTimer() { stop(); }
+
+    /** Updates the timer period and wakes up the timer thread. */
+    void setPeriod(uint32_t period) {
+      mPeriodMs.store(period);
+      mCv.notify_all();
+    }
+
+    /** Starts the background timer loop thread. */
+    void start() {
+      mRunning.store(true);
+      mThread = std::thread([this]() {
+        while (mRunning.load()) {
+          uint32_t period = mPeriodMs.load();
+          {
+            std::unique_lock<std::mutex> lock(mCvMutex);
+            if (mCv.wait_for(lock, std::chrono::milliseconds(period),
+                            [this]() { return !mRunning.load(); })) {
+              break;
+            }
+          }
+          if (!mRunning.load()) {
+            break;
+          }
+          if (std::atomic_ref(mConsumer.writesSinceLastNotify).exchange(0) >
+              0) {
+            mNotifier.triggerNotification(mProducer, mConsumer);
+          }
+        }
+      });
+    }
+
+    /** Stops the background timer loop thread and joins it. */
+    void stop() {
+      if (mRunning.exchange(false)) {
+        mCv.notify_all();
+        if (mThread.joinable()) {
+          mThread.join();
+        }
+      }
+    }
+
+   private:
+    internal::ProducerBase &mProducer;
+    internal::ConsumerNode &mConsumer;
+    std::atomic<uint32_t> mPeriodMs;
+    TestPeriodicDataNotifier &mNotifier;
+    std::atomic<bool> mRunning{false};
+    std::thread mThread;
+    std::mutex mCvMutex;
+    std::condition_variable mCv;
+  };
+
+  std::mutex mMutex;
+  std::unordered_map<internal::ConsumerNode *, std::unique_ptr<ConsumerTimer>> mTimers;
+};
+
+/** Thread-safe helper for waiting on asynchronous consumer notifications in unit tests. */
+struct NotificationWaitHelper {
+  std::mutex mutex;
+  std::condition_variable cv;
+  uint32_t count = 0;
+
+  /** Increments the notification count and notifies waiting threads. */
+  void notify() {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      count++;
+    }
+    cv.notify_all();
+  }
+
+  /** Blocks until the notification count reaches targetCount or the timeout expires. */
+  bool waitForCount(uint32_t targetCount,
+                    std::chrono::milliseconds timeout = std::chrono::milliseconds(300)) {
+    std::unique_lock<std::mutex> lock(mutex);
+    return cv.wait_for(lock, timeout, [this, targetCount]() {
+      return count >= targetCount;
+    });
+  }
+
+  /** Returns the current notification count. */
+  uint32_t getCount() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return count;
+  }
+};
+
+TEST_F(QueueTest, PeriodicNotificationBasicWrites) {
+  setNotifier(std::make_unique<TestPeriodicDataNotifier>());
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  NotificationWaitHelper helper;
+  LocalNotifyArgs consumerNotifyArgs = {
+      .fn = [](void *ctx) {
+        static_cast<NotificationWaitHelper *>(ctx)->notify();
+      },
+      .ctx = &helper};
+
+  ConsumerPolicyBuilder policyBuilder;
+  policyBuilder.setPeriodic(20);
+  auto maybeConsumer =
+      createLocalConsumer(getId(1), consumerNotifyArgs, policyBuilder);
+  ASSERT_EQ(maybeConsumer.status(), pw::OkStatus());
+  mConsumers.emplace_back(std::move(*maybeConsumer));
+
+  EXPECT_EQ(mProducer->push(42), pw::OkStatus());
+  EXPECT_TRUE(helper.waitForCount(1, std::chrono::milliseconds(200)));
+  EXPECT_EQ(helper.getCount(), 1u);
+  EXPECT_RESULT_EQ(mConsumers[0].pop(), 42);
+
+  // Wait another period without writing and verify count remains 1 (no spurious notifications).
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT_EQ(helper.getCount(), 1u);
+}
+
+TEST_F(QueueTest, PeriodicNotificationBatchingMultipleWrites) {
+  setNotifier(std::make_unique<TestPeriodicDataNotifier>());
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  NotificationWaitHelper helper;
+  LocalNotifyArgs consumerNotifyArgs = {
+      .fn = [](void *ctx) {
+        static_cast<NotificationWaitHelper *>(ctx)->notify();
+      },
+      .ctx = &helper};
+
+  ConsumerPolicyBuilder policyBuilder;
+  policyBuilder.setPeriodic(50);
+  auto maybeConsumer =
+      createLocalConsumer(getId(1), consumerNotifyArgs, policyBuilder);
+  ASSERT_EQ(maybeConsumer.status(), pw::OkStatus());
+  mConsumers.emplace_back(std::move(*maybeConsumer));
+
+  for (int i = 1; i <= 5; ++i) {
+    EXPECT_EQ(mProducer->push(i), pw::OkStatus());
+  }
+
+  // Wait for consumer to be notified and pop all items.
+  EXPECT_TRUE(helper.waitForCount(1, std::chrono::milliseconds(300)));
+  for (int i = 1; i <= 5; ++i) {
+    EXPECT_RESULT_EQ(mConsumers[0].pop(), i);
+  }
+
+  // Total notifications delivered should be between 1 and 5 without flakiness.
+  uint32_t totalNotifications = helper.getCount();
+  EXPECT_GE(totalNotifications, 1u);
+  EXPECT_LE(totalNotifications, 5u);
+}
+
+TEST_F(QueueTest, PeriodicNotificationPolicyUpdateDisablesTimer) {
+  setNotifier(std::make_unique<TestPeriodicDataNotifier>());
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  NotificationWaitHelper helper;
+  LocalNotifyArgs consumerNotifyArgs = {
+      .fn = [](void *ctx) {
+        static_cast<NotificationWaitHelper *>(ctx)->notify();
+      },
+      .ctx = &helper};
+
+  ConsumerPolicyBuilder policyBuilder;
+  policyBuilder.setPeriodic(20);
+  auto maybeConsumer =
+      createLocalConsumer(getId(1), consumerNotifyArgs, policyBuilder);
+  ASSERT_EQ(maybeConsumer.status(), pw::OkStatus());
+  mConsumers.emplace_back(std::move(*maybeConsumer));
+
+  EXPECT_EQ(mProducer->push(100), pw::OkStatus());
+  EXPECT_TRUE(helper.waitForCount(1, std::chrono::milliseconds(200)));
+  EXPECT_RESULT_EQ(mConsumers[0].pop(), 100);
+
+  // Update policy to setNeverNotify, which should disable the periodic timer.
+  ConsumerPolicyBuilder disablePolicy;
+  disablePolicy.setNeverNotify();
+  EXPECT_EQ(mProducer->getConsumerManager().updateConsumerPolicy(getId(1), disablePolicy),
+            pw::OkStatus());
+
+  // Push another item and verify no notification is delivered.
+  EXPECT_EQ(mProducer->push(200), pw::OkStatus());
+  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  EXPECT_EQ(helper.getCount(), 1u);
+}
+
+TEST_F(QueueTest, PeriodicNotificationContinuousRearming) {
+  setNotifier(std::make_unique<TestPeriodicDataNotifier>());
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  NotificationWaitHelper helper;
+  LocalNotifyArgs consumerNotifyArgs = {
+      .fn = [](void *ctx) {
+        static_cast<NotificationWaitHelper *>(ctx)->notify();
+      },
+      .ctx = &helper};
+
+  ConsumerPolicyBuilder policyBuilder;
+  policyBuilder.setPeriodic(20);
+  auto maybeConsumer =
+      createLocalConsumer(getId(1), consumerNotifyArgs, policyBuilder);
+  ASSERT_EQ(maybeConsumer.status(), pw::OkStatus());
+  mConsumers.emplace_back(std::move(*maybeConsumer));
+
+  for (int i = 1; i <= 3; ++i) {
+    EXPECT_EQ(mProducer->push(i * 10), pw::OkStatus());
+    EXPECT_TRUE(helper.waitForCount(i, std::chrono::milliseconds(200)));
+    EXPECT_RESULT_EQ(mConsumers[0].pop(), i * 10);
+  }
+
+  EXPECT_EQ(helper.getCount(), 3u);
+}
+
+TEST_F(QueueTest, PeriodicNotificationPendingInitNotNotified) {
+  setNotifier(std::make_unique<TestPeriodicDataNotifier>());
+  initLocalProducer(kEmptyLocalNotifyArgs);
+
+  NotificationWaitHelper helper;
+  LocalNotifyArgs consumerNotifyArgs = {
+      .fn = [](void *ctx) {
+        static_cast<NotificationWaitHelper *>(ctx)->notify();
+      },
+      .ctx = &helper};
+
+  ConsumerPolicyBuilder policyBuilder;
+  policyBuilder.setPeriodic(20);
+
+  // Register consumer in Producer manager directly. Pass consumerNotifyArgs so
+  // localNotify callback is present. The consumer descriptor is allocated with
+  // ProducerFlags::kPendingInit state.
+  RemoteEndpointId id = getId(1);
+  pw::Result<uint32_t> descOffsetResult =
+      mProducer->getConsumerManager().addConsumer(id, policyBuilder);
+  ASSERT_EQ(descOffsetResult.status(), pw::OkStatus());
+
+  // Push data while consumer is in kPendingInit state.
+  EXPECT_EQ(mProducer->push(42), pw::OkStatus());
+
+  // Verify consumer is NOT notified while in kPendingInit.
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  EXPECT_EQ(helper.getCount(), 0u);
+
+  // Create/initialize Consumer instance, which clears kPendingInit state.
+  auto maybeConsumer = Consumer<int>::createLocal(
+      {.base = base(), .size = size()}, mProducer->getQueueOffset(),
+      *descOffsetResult, consumerNotifyArgs);
+  ASSERT_EQ(maybeConsumer.status(), pw::OkStatus());
+  mConsumers.emplace_back(std::move(*maybeConsumer));
+
+  // Push data after initialization and verify notification is delivered normally.
+  EXPECT_EQ(mProducer->push(43), pw::OkStatus());
+  EXPECT_TRUE(helper.waitForCount(1, std::chrono::milliseconds(200)));
+  EXPECT_EQ(helper.getCount(), 1u);
+  EXPECT_RESULT_EQ(mConsumers[0].pop(), 42);
+  EXPECT_RESULT_EQ(mConsumers[0].pop(), 43);
 }
 
 TEST_F(QueueTest, ProducerDescPendingWriteHelpers) {

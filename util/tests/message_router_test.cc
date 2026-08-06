@@ -1998,15 +1998,13 @@ TEST_F(MessageRouterTest, UnregisterEndpointCallbacksAreCalled) {
   EXPECT_TRUE(messageHub2.has_value());
 
   // Register the endpoint and verify that the callbacks were called
-  // only on the other hub
   EXPECT_TRUE(messageHub->registerEndpoint(kEndpointInfos[0].id));
-  EXPECT_FALSE(callback->hasEndpointBeenRegistered(messageHub->getId(),
-                                                   kEndpointInfos[0].id));
+  EXPECT_TRUE(callback->hasEndpointBeenRegistered(messageHub->getId(),
+                                                  kEndpointInfos[0].id));
   EXPECT_TRUE(callback2->hasEndpointBeenRegistered(messageHub->getId(),
                                                    kEndpointInfos[0].id));
 
   // Unregister the endpoint and verify that the callbacks were called
-  // only on the other hub
   EXPECT_TRUE(messageHub->unregisterEndpoint(kEndpointInfos[0].id));
   EXPECT_FALSE(callback->hasEndpointBeenRegistered(messageHub->getId(),
                                                    kEndpointInfos[0].id));

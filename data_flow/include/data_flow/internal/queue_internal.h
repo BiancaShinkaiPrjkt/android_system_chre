@@ -18,6 +18,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 
 #if __has_include(<aidl/android/hardware/contexthub/SharedDataRegion.h>)
@@ -198,6 +199,10 @@ struct ConsumerNode : public ConsumerListNode {
   RemoteEndpointId id;     // The consumer's id.
   ConsumerDesc *desc;      // The descriptor in shared memory.
   ConsumerPolicy policy;   // The consumer's policy.
+  // The number of writes since the last notification. This field is
+  // atomically incremented and cleared (NOTE: both operations are local to the
+  // producer's core(s) so read-modify-write operations are safe).
+  uint32_t writesSinceLastNotify = 0;
 
   ConsumerNode(const RemoteEndpointId &_id, const PoolRegion &_region,
                ConsumerDesc *_desc, ConsumerPolicy _policy)
@@ -811,9 +816,9 @@ class ProducerBase {
   /**
    * Notifies a consumer.
    *
-   * @param desc The consumer descriptor.
+   * @param node The consumer node.
    */
-  void notifyConsumer(ConsumerDesc &desc);
+  void notifyConsumer(ConsumerNode &node);
 
   /**
    * Allocates a new consumer and links it to the list in shared memory.
@@ -832,10 +837,10 @@ class ProducerBase {
    * Updates the policy associated with a consumer.
    *
    * @param id The id of the consumer previously registered with addConsumer().
-   * @param policy The new policy to apply to the consumer.
+   * @param newPolicy The new policy to apply to the consumer.
    */
   pw::Status updateConsumerPolicy(const RemoteEndpointId &id,
-                                  ConsumerPolicy policy);
+                                  ConsumerPolicy newPolicy);
 
   /**
    * Removes and deletes all consumers whose ids are matched by the predicate.
@@ -876,13 +881,13 @@ class ProducerBase {
    *
    * Also unsets flags if the consumer has acked them.
    *
-   * @param desc ConsumerDesc.
+   * @param node The node tracking the consumer.
    * @param producerFlags desc.producerFlags.load().
    * @param consumerFlags desc.consumerFlags.load().
    * @param producerMask The mask of ProducerFlag values to check for.
    * @return true iff the consumer is in the state.
    */
-  bool isFlagInMask(internal::ConsumerDesc &desc, uint32_t producerFlags,
+  bool isFlagInMask(ConsumerNode &node, uint32_t producerFlags,
                     uint32_t consumerFlags, uint16_t producerMask);
 
   /**
@@ -1477,12 +1482,13 @@ void ProducerBase::forAllConsumers(uint16_t excludeMask, const Fn &fn,
         static_cast<uint16_t>(internal::ConsumerFlags::kFinished)) {
       eraseConsumerNode(node);  // Moves node forward.
     } else {
+      auto next = std::next(node);
       // NOTE: producerFlag and consumerFlags are cached and passed in to
       // avoid an unnecessary load(). fn() may reload them if required.
-      if (!isFlagInMask(*desc, producerFlags, consumerFlags, excludeMask)) {
+      if (!isFlagInMask(*node, producerFlags, consumerFlags, excludeMask)) {
         fn(*node, producerFlags, args...);
       }
-      ++node;
+      node = next;
     }
   }
 }

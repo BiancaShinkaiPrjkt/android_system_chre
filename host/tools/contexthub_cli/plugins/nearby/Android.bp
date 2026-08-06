@@ -37,10 +37,12 @@ cc_library_shared {
     generated_sources: [
         "nearby_filter_proto_source",
         "nearby_ble_filter_proto_source",
+        "nearby_extension_proto_source",
     ],
     generated_headers: [
         "nearby_filter_proto_header",
         "nearby_ble_filter_proto_header",
+        "nearby_extension_proto_header",
     ],
     defaults: [
         "pw_rpc_cflags_chre",

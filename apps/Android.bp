@@ -72,3 +72,31 @@ genrule {
         "ble_filter.pb.c",
     ],
 }
+
+genrule {
+    name: "nearby_extension_proto_header",
+    defaults: [
+        "pw_rpc_generate_nanopb_proto",
+    ],
+    srcs: [
+        "nearby/location/lbs/contexthub/nanoapps/nearby/proto/nearby_extension.proto",
+        "nearby/location/lbs/contexthub/nanoapps/nearby/proto/nearby_extension.options",
+    ],
+    out: [
+        "nearby_extension.pb.h",
+    ],
+}
+
+genrule {
+    name: "nearby_extension_proto_source",
+    defaults: [
+        "pw_rpc_generate_nanopb_proto",
+    ],
+    srcs: [
+        "nearby/location/lbs/contexthub/nanoapps/nearby/proto/nearby_extension.proto",
+        "nearby/location/lbs/contexthub/nanoapps/nearby/proto/nearby_extension.options",
+    ],
+    out: [
+        "nearby_extension.pb.c",
+    ],
+}

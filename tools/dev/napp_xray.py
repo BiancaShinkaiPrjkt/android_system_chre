@@ -586,6 +586,7 @@ def process_files(files_to_process: list[Path]):
     platform_id = " - "
     app_id = " - "
     app_version = " - "
+    target_api_version = " - "
 
     if header:
       platform_id = f"0x{header.hwHubType:016x}"
@@ -594,12 +595,20 @@ def process_files(files_to_process: list[Path]):
       v_minor = (header.appVersion >> 16) & 0xFF
       v_major = (header.appVersion >> 24) & 0xFF
       app_version = f"{v_major}.{v_minor}.{v_patch}"
+      target_api_version = (
+          f"{header.targetChreApiMajorVersion}.{header.targetChreApiMinorVersion}"
+      )
 
     if nanoapp_info:
       if nanoapp_info.get("appId") is not None:
         app_id = f"0x{nanoapp_info.get('appId'):x}"
       if nanoapp_info.get("appVersion") is not None:
         app_version = f"{nanoapp_info.get('appVersion')}"
+      if nanoapp_info.get("targetApiVersion") is not None:
+        target_api = nanoapp_info.get("targetApiVersion")
+        api_major = (target_api >> 24) & 0xFF
+        api_minor = (target_api >> 16) & 0xFF
+        target_api_version = f"{api_major}.{api_minor}"
 
     file_data.append({
         "name": filename,
@@ -615,6 +624,7 @@ def process_files(files_to_process: list[Path]):
         "nanoapp_app_id": app_id,
         "platform_id": platform_id,
         "nanoapp_app_version": app_version,
+        "target_api_version": target_api_version,
         "nanoapp_is_system": (
             "Yes"
             if nanoapp_info and nanoapp_info.get("isSystemNanoapp")
@@ -648,8 +658,9 @@ def process_files(files_to_process: list[Path]):
   header7 = "App ID"
   header_platform_id = "Platform ID"
   header8 = "App Version"
-  header9 = "System"
-  header10 = "TCM"
+  header9 = "Target API Version"
+  header10 = "System"
+  header11 = "TCM"
   total_label = f"Total ({file_count} files) :"
 
   # Convert all data to strings for width calculation
@@ -665,6 +676,7 @@ def process_files(files_to_process: list[Path]):
         "nanoapp_app_id": f["nanoapp_app_id"],
         "platform_id": f["platform_id"],
         "nanoapp_app_version": f["nanoapp_app_version"],
+        "target_api_version": f["target_api_version"],
         "nanoapp_is_system": f["nanoapp_is_system"],
         "nanoapp_is_tcm": f["nanoapp_is_tcm"],
     })
@@ -699,11 +711,14 @@ def process_files(files_to_process: list[Path]):
   max_nanoapp_app_version_len = max(
       [len(d["nanoapp_app_version"]) for d in col_data_str] + [len(header8)]
   )
+  max_target_api_version_len = max(
+      [len(d["target_api_version"]) for d in col_data_str] + [len(header9)]
+  )
   max_nanoapp_is_system_len = max(
-      [len(d["nanoapp_is_system"]) for d in col_data_str] + [len(header9)]
+      [len(d["nanoapp_is_system"]) for d in col_data_str] + [len(header10)]
   )
   max_nanoapp_is_tcm_len = max(
-      [len(d["nanoapp_is_tcm"]) for d in col_data_str] + [len(header10)]
+      [len(d["nanoapp_is_tcm"]) for d in col_data_str] + [len(header11)]
   )
 
   # Define column widths and formats
@@ -720,8 +735,9 @@ def process_files(files_to_process: list[Path]):
     columns_width.append(max(len(header_platform_id), max_platform_id_len))
   columns_width.extend([
       max(len(header8), max_nanoapp_app_version_len),
-      max(len(header9), max_nanoapp_is_system_len),
-      max(len(header10), max_nanoapp_is_tcm_len),
+      max(len(header9), max_target_api_version_len),
+      max(len(header10), max_nanoapp_is_system_len),
+      max(len(header11), max_nanoapp_is_tcm_len),
   ])
 
   row_fmt = "  ".join(f"{{:>{width}}}" for width in columns_width)
@@ -746,6 +762,7 @@ def process_files(files_to_process: list[Path]):
       header8,
       header9,
       header10,
+      header11,
   ])
   print("\n" + row_fmt.format(*headers))
   print(separator)
@@ -765,6 +782,7 @@ def process_files(files_to_process: list[Path]):
       row_data.append(d_str["platform_id"])
     row_data.extend([
         d_str["nanoapp_app_version"],
+        d_str["target_api_version"],
         d_str["nanoapp_is_system"],
         d_str["nanoapp_is_tcm"],
     ])
@@ -786,6 +804,7 @@ def process_files(files_to_process: list[Path]):
       total_row.append("")  # Empty for platform ID total
     total_row.extend([
         "",  # Empty for nanoapp app version total
+        "",  # Empty for target api version total
         "",  # Empty for nanoapp is_system total
         "",  # Empty for nanoapp is_tcm total
     ])

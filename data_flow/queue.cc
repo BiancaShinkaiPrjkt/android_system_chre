@@ -1209,12 +1209,13 @@ void ProducerBase::setConsumerFlag(ConsumerNode &node, uint32_t current,
   // would cause a crash (SEGV) if we attempt to notify it.
   if (currentFlags != flag && currentFlags != ProducerFlags::kPendingInit &&
       (forceNotify || node.policy.notification != NotificationPolicy::kNever)) {
-    notifyConsumer(*node.desc);
+    notifyConsumer(node);
   }
 }
 
-void ProducerBase::notifyConsumer(ConsumerDesc &desc) {
-  notify(*reinterpret_cast<IdOrNotifyFn *>(&desc.id), mRemoteNotifyFn);
+void ProducerBase::notifyConsumer(ConsumerNode &node) {
+  ::chre::AtomicUint32Ref(node.writesSinceLastNotify).store(0);
+  notify(*reinterpret_cast<IdOrNotifyFn *>(&node.desc->id), mRemoteNotifyFn);
 }
 
 pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
@@ -1263,14 +1264,29 @@ pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
 }
 
 pw::Status ProducerBase::updateConsumerPolicy(const RemoteEndpointId &id,
-                                              ConsumerPolicy policy) {
+                                              ConsumerPolicy newPolicy) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  PW_TRY(checkPolicy(policy));
+  PW_TRY(checkPolicy(newPolicy));
   for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     if (!std::memcmp(&node->id, &id, sizeof(id))) {
-      node->policy = policy;
+      // Only modify periodic notification configuration if the consumer is
+      // initialized.
+      auto sourceFlags =
+          ::chre::AtomicUint32Ref(node->desc->sourceFlags).load();
+      auto sinkFlags = ::chre::AtomicUint32Ref(node->desc->sinkFlags).load();
+      if (internal::getAndCheckProducerFlags(sourceFlags, sinkFlags) !=
+              ProducerFlags::kPendingInit &&
+          mDataNotifier->supportsPeriodic()) {
+        if (newPolicy.notification == NotificationPolicy::kPeriodic) {
+          mDataNotifier->updatePeriod(*this, *node, newPolicy.data);
+        } else if (node->policy.notification == NotificationPolicy::kPeriodic) {
+          // Switching from a periodic policy, disable it.
+          mDataNotifier->updatePeriod(*this, *node, /*periodMs=*/{});
+        }
+      }
+      node->policy = newPolicy;
       node->desc->isOverwritable =
-          policy.overwrite == OverwritePolicy::kAllowed;
+          newPolicy.overwrite == OverwritePolicy::kAllowed;
       return pw::OkStatus();
     }
     ++node;
@@ -1315,23 +1331,32 @@ size_t ProducerBase::getNumConsumers() {
   // consumers so that consumers that have set ConsumerFlags::kFinished are
   // pruned and not counted.
   forAllConsumers(
-      /*excludeMask=*/0,
-      [&count](internal::ConsumerNode &, uint32_t) { ++count; });
+      /*excludeMask=*/0, [&count](ConsumerNode &, uint32_t) { ++count; });
   return count;
 }
 
-bool ProducerBase::isFlagInMask(internal::ConsumerDesc &desc,
-                                uint32_t producerFlags, uint32_t consumerFlags,
-                                uint16_t producerMask) {
+bool ProducerBase::isFlagInMask(ConsumerNode &node, uint32_t producerFlags,
+                                uint32_t consumerFlags, uint16_t producerMask) {
   // Check whether the consumer has acked the latest flag value.
-  if (internal::getAndCheckProducerFlags(producerFlags, consumerFlags) ==
-      internal::ProducerFlags::kNone) {
+  if (getAndCheckProducerFlags(producerFlags, consumerFlags) ==
+      ProducerFlags::kNone) {
     // If the flag hasn't been cleared, clear it now.
-    if (internal::getProducerFlags(producerFlags) !=
-        internal::ProducerFlags::kNone) {
-      ::chre::AtomicUint32Ref(desc.sourceFlags)
-          .store(internal::getFlagsCounter(producerFlags) |
-                 static_cast<uint32_t>(internal::ProducerFlags::kNone));
+    auto currentFlags = getProducerFlags(producerFlags);
+    if (currentFlags != ProducerFlags::kNone) {
+      if (currentFlags == ProducerFlags::kPendingInit &&
+          node.policy.notification == NotificationPolicy::kPeriodic) {
+        // The consumer is ready for periodic notifications. Send one off now
+        // if needed, then enable them.
+        if (::chre::AtomicUint32Ref(node.writesSinceLastNotify).exchange(0)) {
+          notifyConsumer(node);
+        }
+        if (mDataNotifier->supportsPeriodic()) {
+          mDataNotifier->updatePeriod(*this, node, node.policy.data);
+        }
+      }
+      ::chre::AtomicUint32Ref(node.desc->sourceFlags)
+          .store(getFlagsCounter(producerFlags) |
+                 static_cast<uint32_t>(ProducerFlags::kNone));
     }
     return false;
   }
@@ -1342,6 +1367,12 @@ bool ProducerBase::isFlagInMask(internal::ConsumerDesc &desc,
 void ProducerBase::eraseConsumerNode(ConsumerList::iterator &node) {
   // Remove the node from all containers.
   auto *nodePtr = &*node;
+  if (node->policy.notification == NotificationPolicy::kPeriodic &&
+      mDataNotifier->supportsPeriodic()) {
+    // Remove this consumer from any tracking in the DataNotifier
+    // implementation.
+    mDataNotifier->updatePeriod(*this, *node, /*periodMs=*/{});
+  }
   node = mConsumerList.erase(node);
   // TODO(b/449573761): Remove the consumer from any other containers it
   // may be present in.
@@ -2233,8 +2264,7 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
       excludeMask,
       [&](internal::ConsumerNode &node, uint32_t /*producerFlags*/,
           uint32_t tail) {
-        auto &desc = *node.desc;
-        bool clearPeriod = true;
+        ::chre::AtomicUint32Ref(node.writesSinceLastNotify).fetch_increment();
         auto policyData = node.policy.data;
         switch (node.policy.notification) {
           case NotificationPolicy::kNever:
@@ -2243,44 +2273,32 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
             // Check that either the queue is local or the remote endpoint is
             // active. Then check that the low watermark has been reached.
             if ((!producer.mRemoteNotifyFn || isActive(node.id))) {
-              notifyIfAtWatermark(producer, tail, policyData, desc);
+              notifyIfAtWatermark(producer, tail, policyData, node);
             }
             break;
           case NotificationPolicy::kHighWaterMark:
-            notifyIfAtWatermark(producer, tail, policyData, desc);
+            notifyIfAtWatermark(producer, tail, policyData, node);
             break;
           case NotificationPolicy::kStreaming:
-            producer.notifyConsumer(desc);
+            producer.notifyConsumer(node);
             break;
-          case NotificationPolicy::kPeriodic:
-            clearPeriod = false;
-            updatePeriod(producer, node, policyData);
+          case NotificationPolicy::kPeriodic: {
+            if (!supportsPeriodic()) {
+              producer.notifyConsumer(node);
+            }
             break;
+          }
           default:
             // Invalid policy. Ignore.
             break;
-        }
-        if (clearPeriod) {
-          // Disable any timers associated with this consumer.
-          updatePeriod(producer, node, /*periodMs=*/std::nullopt);
         }
       },
       tail);
 }
 
-void DataNotifier::updatePeriod(internal::ProducerBase &producer,
-                                internal::ConsumerNode &consumer,
-                                std::optional<uint32_t> periodMs) {
-  if (periodMs) {
-    // The default implementation has no timer support, so just notify the
-    // consumer.
-    producer.notifyConsumer(*consumer.desc);
-  }
-}
-
 void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
                                        uint32_t writeIndex, uint32_t policyData,
-                                       internal::ConsumerDesc &consumer) {
+                                       internal::ConsumerNode &consumer) {
   // Calculate the threshold in bytes from the policy data and queue
   // configuration.
   uint32_t threshold = policyData;
@@ -2291,7 +2309,8 @@ void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
                      .elementSizeBytes;
   }
   if (internal::writeReadDiff(
-          writeIndex, ::chre::AtomicUint32Ref(consumer.readIndex).load()) >=
+          writeIndex,
+          ::chre::AtomicUint32Ref(consumer.desc->readIndex).load()) >=
       threshold) {
     producer.notifyConsumer(consumer);
   }

@@ -58,6 +58,13 @@ class MemoryAccess {
  */
 using ScopedMemoryAccess = internal::ScopedMemoryAccess;
 
+// Forward declaration for friend access.
+template <typename ElementType>
+class Producer;
+class UntypedProducer;
+class VariableDataProducer;
+class ConsumerManager;
+
 /**
  * Handles data availability notifications on a Queue.
  *
@@ -71,6 +78,10 @@ class DataNotifier {
   DataNotifier() = default;
   virtual ~DataNotifier() = default;
 
+ protected:
+  friend class internal::ProducerBase;
+  friend class VariableDataProducer;
+
   /**
    * Called whenever the write index is advanced.
    *
@@ -78,7 +89,6 @@ class DataNotifier {
    */
   virtual void onWrite(internal::ProducerBase &producer);
 
- protected:
   /**
    * Checks if the given endpoint should receive opportunistic notifications.
    *
@@ -90,17 +100,22 @@ class DataNotifier {
     return true;
   }
 
+  /** Returns true if this notifier supports periodic notifications. */
+  virtual bool supportsPeriodic() const {
+    return false;
+  }
+
   /**
-   * Updates the consumer's batching period during onWrite().
+   * Updates the consumer's batching period during a policy update.
    *
    * @param producer The associated producer.
    * @param consumer The consumer node.
    * @param periodMs The period to update to in milliseconds. Disables timer if
    * empty.
    */
-  virtual void updatePeriod(internal::ProducerBase &producer,
-                            internal::ConsumerNode &consumer,
-                            std::optional<uint32_t> periodMs);
+  virtual void updatePeriod(internal::ProducerBase & /*producer*/,
+                            internal::ConsumerNode & /*consumer*/,
+                            std::optional<uint32_t> /*periodMs*/) {}
 
   /**
    * Notifies the consumer if the watermark has been reached.
@@ -108,19 +123,23 @@ class DataNotifier {
    * @param producer The associated producer.
    * @param writeIndex The current write index.
    * @param policyData The data field from the notification policy.
-   * @param consumer The consumer descriptor.
+   * @param consumer The consumer node.
    */
   virtual void notifyIfAtWatermark(internal::ProducerBase &producer,
                                    uint32_t writeIndex, uint32_t policyData,
-                                   internal::ConsumerDesc &consumer);
-};
+                                   internal::ConsumerNode &consumer);
 
-// Forward declaration for friend access.
-template <typename ElementType>
-class Producer;
-class UntypedProducer;
-class VariableDataProducer;
-class ConsumerManager;
+  /**
+   * Notifies the consumer out-of-band.
+   *
+   * @param producer The associated producer.
+   * @param consumer The consumer node.
+   */
+  void notifyConsumer(internal::ProducerBase &producer,
+                      internal::ConsumerNode &consumer) {
+    producer.notifyConsumer(consumer);
+  }
+};
 
 /**
  * Builder for notification and overwrite policy passed to a Consumer instance.

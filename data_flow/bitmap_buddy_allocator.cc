@@ -109,45 +109,35 @@ void GenericBitmapBuddyAllocator::initializeBitmap() {
   std::fill(mMap.begin(), mMap.end(), ~0ULL);
   std::fill(mFreeCounts.begin(), mFreeCounts.end(), 0U);
 
-  // Iterate through the levels, identifying unusable nodes and updating the
-  // free counts as required.
+  // Determine which blocks are actually available at the start. Starting at the
+  // first leaf node, identify the largest allocatable block starting at the
+  // same offset and increment the free count at the corresponding level. Move
+  // to the leaf node at the offset right after that block and repeat the
+  // process.
+  const size_t kNumMinBlocks = mRegion.size() / kMinBlockSize;
+  size_t blockIndex = 0, alignOrder = kNumLevels - 1;
+  while (blockIndex < kNumMinBlocks) {
+    size_t remainingBlocks = kNumMinBlocks - blockIndex;
+    size_t sizeOrder =
+        static_cast<size_t>(cpp20::bit_width(remainingBlocks) - 1);
+    size_t order = std::min({alignOrder, sizeOrder, kNumLevels - 1});
+    size_t level = (kNumLevels - 1) - order;
+    mFreeCounts[level]++;
+
+    blockIndex += (1ULL << order);
+    alignOrder = static_cast<size_t>(cpp20::countr_zero(blockIndex));
+  }
+
+  // At each level, mark nodes beyond the end of the region as allocated so they
+  // won't be mistaken for free nodes.
   for (size_t level = 0; level < kNumLevels; ++level) {
     size_t blockSize = kMinBlockSize << (kNumLevels - 1 - level);
     size_t blocksInside = mRegion.size() / blockSize;
-
-    // If there are an odd number of blocks in this level, one is necessarily
-    // available because it cannot be coalesced up.
-    mFreeCounts[level] = blocksInside & 1;
-
-    size_t startNode = 1ULL << level;
+    size_t startNode = (1ULL << level) + blocksInside;
     size_t endNode = (1ULL << (level + 1)) - 1;
-    size_t firstSplitNode = startNode + blocksInside;
-    if (firstSplitNode > endNode) {
-      continue;  // All nodes in this level are usable.
-    }
-
-    size_t firstWord = firstSplitNode / 64;
-    size_t lastWord = endNode / 64;
-    size_t firstFullWord = (firstSplitNode + 63) / 64;
-    size_t endFullWord = (endNode + 1) / 64;
-
-    // Mark out-of-bounds nodes in the first word if it straddles the usable
-    // memory boundary.
-    if (firstSplitNode % 64 != 0) {
-      size_t firstWordEndNode = std::min(endNode, firstWord * 64 + 63);
-      setState(firstSplitNode, firstWordEndNode, NodeState::kSplitOrAllocated);
-    }
-
-    // Mark out-of-bounds nodes in the last word if it does not end on a word
-    // boundary and was not already covered by the first word.
-    if ((endNode + 1) % 64 != 0 && lastWord >= firstFullWord) {
-      size_t lastWordStartNode = std::max(firstSplitNode, lastWord * 64);
-      setState(lastWordStartNode, endNode, NodeState::kSplitOrAllocated);
-    }
-
-    // Bulk-zero any whole words entirely covered by out-of-bounds nodes.
-    if (firstFullWord < endFullWord) {
-      std::fill(mMap.begin() + firstFullWord, mMap.begin() + endFullWord, 0ULL);
+    // Check that the first out-of-bounds node is actually within the level.
+    if (startNode <= endNode) {
+      setState(startNode, endNode, NodeState::kSplitOrAllocated);
     }
   }
 }
@@ -273,8 +263,8 @@ size_t GenericBitmapBuddyAllocator::scanLevelForFreeNode(size_t level) const {
     uint64_t word = mMap[wordIdx] & mask;
 
     // Find and validate a candidate free node. On failure, skip the subtree of
-    // its allocated ancestor and retry as long as there are more candidate
-    // nodes in the current word.
+    // its allocated or free ancestor and retry as long as there are more
+    // candidate nodes in the current word.
     do {
       if (word == 0) {
         node = endNodeInWord + 1;
@@ -282,11 +272,14 @@ size_t GenericBitmapBuddyAllocator::scanLevelForFreeNode(size_t level) const {
       }
       size_t firstSetBit = cpp20::countr_zero(word);
       node = wordIdx * 64 + firstSetBit;
-      size_t ancestor = findAllocatedAncestor(node);
-      if (ancestor == 0) {
+
+      // If the nearest whole ancestor is the node itself, it is free.
+      size_t ancestor = findWholeAncestor(node);
+      if (ancestor == node) {
         return node;
       }
-      // Skip the subtree below the allocated ancestor. Clear any associated
+
+      // Skip the subtree below the whole ancestor. Clear any associated
       // bits in the mask.
       node = (ancestor + 1) << (level - getLevel(ancestor));
       size_t unmaskEndBit = std::min(node - 1, endNodeInWord) % 64;
@@ -320,6 +313,17 @@ size_t GenericBitmapBuddyAllocator::findAllocatedAncestor(size_t node) const {
     return node;
   }
   return 0;
+}
+
+size_t GenericBitmapBuddyAllocator::findWholeAncestor(size_t node) const {
+  PW_ASSERT(getState(node) == NodeState::kFreeOrWholeAncestor);
+  // If a node and its buddy are both kFreeOrWholeAncestor, then their parent or
+  // some higher ancestor must be whole.
+  while (node > 1 && getState(node) == NodeState::kFreeOrWholeAncestor &&
+         getState(node ^ 1) == NodeState::kFreeOrWholeAncestor) {
+    node /= 2;
+  }
+  return node;
 }
 
 size_t GenericBitmapBuddyAllocator::splitAndAllocate(size_t node,
