@@ -26,8 +26,7 @@ such as CLion or by CMake to generate  `compile_commands.json` for code
 completion
 and analysis.
 
-The build command must include the dry-run option (`-n`) and must not specify
-parallel execution greater than 1 (e.g., `-j2`, `-j4`).
+The build command must include the dry-run option (`-n`).
 """
 
 import argparse
@@ -49,31 +48,6 @@ def _validate_build_command(command: str):
   # Check for dry-run option
   if '-n' not in tokens:
     fatal_error("The build command must include the '-n' (dry-run) option.")
-
-  # Check for parallel execution
-  for token in tokens:
-    if token.startswith('-j'):
-      if token == '-j':
-        # If -j is separate, the next token might be the number
-        try:
-          idx = tokens.index(token)
-          if idx + 1 < len(tokens):
-            jobs = int(tokens[idx + 1])
-            if jobs > 1:
-              fatal_error('Parallel execution (-j > 1) is not supported.')
-          else:
-            fatal_error('Parallel execution (unlimited jobs) is not supported.')
-        except ValueError:
-          # -j without number means unlimited
-          fatal_error('Parallel execution (unlimited jobs) is not supported.')
-      else:
-        # -jX case
-        try:
-          jobs = int(token[2:])
-          if jobs > 1:
-            fatal_error(f'Parallel execution ({token}) is not supported.')
-        except ValueError:
-          pass  # Not a number, assuming something else starts with -j
 
 
 def _write_header(output, project_name):

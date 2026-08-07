@@ -247,7 +247,7 @@ chre_make() {
   if [[ $1 == "-C" ]]; then
     shift
     make clean && \
-    python3 $CHRE_DEV_SCRIPT_PATH/cml_gen.py -c "make -j1 -n ${CHRE_CML_GEN_ARGS} $CHRE_BUILD_TARGET" -o out/$CHRE_BUILD_TARGET "$@" && \
+    python3 $CHRE_DEV_SCRIPT_PATH/cml_gen.py -c "make -j$(nproc) --output-sync=recurse -n ${CHRE_CML_GEN_ARGS} $CHRE_BUILD_TARGET" -o out/$CHRE_BUILD_TARGET "$@" && \
     pushd out/$CHRE_BUILD_TARGET > /dev/null
     if [[ $? -eq 0 ]]; then
       cmake -DCMAKE_EXPORT_COMPILE_COMMANDS=ON . && \
