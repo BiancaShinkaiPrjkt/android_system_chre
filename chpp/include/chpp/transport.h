@@ -422,6 +422,7 @@ struct ChppTransportState {
   struct ChppMutex mutex;            // Lock for transport state (i.e. context)
   struct ChppNotifier notifier;      // Notifier for main thread
   bool initialized;                  // Has been initialized
+  bool disabled;                     // True if the transport is disabled (e.g. powered off)
   enum ChppResetState resetState;    // Maintains state of a reset
   uint16_t resetCount;               // (Unsuccessful) reset attempts
   uint64_t resetTimeNs;              // Time of last reset
@@ -430,9 +431,24 @@ struct ChppTransportState {
   struct ChppConditionVariable
       resetCondVar;  // Condvar specifically to wait for resetState
 
+  struct ChppConditionVariable
+      disableCondVar;  // Condvar for disable synchronization
+
 #ifdef CHPP_ENABLE_WORK_MONITOR
   struct ChppWorkMonitor workMonitor;  // Monitor used for the transport thread
 #endif
+};
+
+/**
+ * Optional configuration for the transport layer initialization.
+ * Used with chppTransportInitWithConfig() to control boot-time behavior.
+ */
+struct ChppTransportConfig {
+  /**
+   * If true, the transport layer starts in the disabled state at boot.
+   * The link layer init will be skipped until chppTransportEnable() is called.
+   */
+  bool startDisabled;
 };
 
 /************************************************
@@ -451,6 +467,9 @@ struct ChppTransportState {
  * Calling this method will in turn call the init method of the linkApi with the
  * linkContext as the first parameter.
  *
+ * To customize initialization behavior (e.g., starting in a disabled state),
+ * use chppTransportInitWithConfig() instead.
+ *
  * @param transportContext Maintains state for each transport layer instance.
  * @param appContext The app layer state associated with this transport
  *                   layer instance.
@@ -462,6 +481,24 @@ void chppTransportInit(struct ChppTransportState *transportContext,
                        const struct ChppLinkApi *linkApi);
 
 /**
+ * Same as chppTransportInit(), but accepts an additional transport
+ * configuration to control boot-time behavior (e.g., starting in a disabled
+ * state to prevent pin leakage before peripheral rails are powered on).
+ *
+ * @param transportContext Maintains state for each transport layer instance.
+ * @param appContext The app layer state associated with this transport
+ *                   layer instance.
+ * @param linkContext The associated link layer state.
+ * @param linkApi The API of the link layer.
+ * @param config Transport layer configuration for initialization behavior.
+ */
+void chppTransportInitWithConfig(struct ChppTransportState *transportContext,
+                                 struct ChppAppState *appContext,
+                                 void *linkContext,
+                                 const struct ChppLinkApi *linkApi,
+                                 const struct ChppTransportConfig *config);
+
+/**
  * Deinitializes the CHPP transport layer and does necessary clean-ups for
  * e.g. clean shutdown.
  *
@@ -469,6 +506,27 @@ void chppTransportInit(struct ChppTransportState *transportContext,
  * initialized previously in chppTransportInit().
  */
 void chppTransportDeinit(struct ChppTransportState *transportContext);
+
+/**
+ * Disables the transport layer instance. Signals the CHPP work thread to
+ * deinitialize the link layer, purge pending TX/RX queues, and close any
+ * outstanding requests with CHPP_APP_ERROR_DISABLED.
+ * This call blocks until the work thread has completed the disable operation.
+ *
+ * @param transportContext Maintains state for each transport layer instance.
+ * @return true if success, false if timed out.
+ */
+bool chppTransportDisable(struct ChppTransportState *transportContext);
+
+/**
+ * Enables the transport layer instance. Signals the CHPP work thread to
+ * reinitialize the link layer and initiate a clean reset/re-discovery.
+ * This call blocks until the work thread has completed the enable operation.
+ *
+ * @param transportContext Maintains state for each transport layer instance.
+ * @return true if success, false if timed out.
+ */
+bool chppTransportEnable(struct ChppTransportState *transportContext);
 
 /**
  * Blocking call until CHPP has finished resetting.
