@@ -309,6 +309,16 @@ struct ChppSyncResponse {
 };
 
 /**
+ * Support for client initialization sync.
+ *
+ * @see chppWaitForClientInit.
+ */
+struct ChppSyncInit {
+  struct ChppMutex mutex;
+  struct ChppConditionVariable condVar;
+};
+
+/**
  * CHPP definition of a service descriptor as sent over the wire.
  */
 CHPP_PACKED_START
@@ -516,6 +526,7 @@ struct ChppEndpointState {
   void *context;  //!< Private state of the endpoint.
 
   struct ChppSyncResponse syncResponse;
+  struct ChppSyncInit syncInit;
 
   uint8_t index;        //!< Index (in ChppAppState lists).
   uint8_t handle;       //!< Handle used to match client and service.

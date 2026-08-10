@@ -251,6 +251,7 @@ TEST_F(AppDiscoveryTest, workWhenThereIsNoService) {
 
 TEST_F(AppDiscoveryTest, servicesShouldBeDiscovered) {
   // Start the client thread (no client registered).
+  memset(&mClientState, 0, sizeof(mClientState));
   pthread_create(&mClientWorkThread, NULL, workThread,
                  &mClientTransportContext);
 
@@ -277,6 +278,10 @@ TEST_F(AppDiscoveryTest, servicesShouldBeDiscovered) {
       chppWaitForDiscoveryComplete(&mClientAppContext, kDiscoveryWaitTimeMs));
   EXPECT_TRUE(
       chppWaitForDiscoveryComplete(&mServiceAppContext, kDiscoveryWaitTimeMs));
+
+  EXPECT_FALSE(mClientState.chppClientState.initialized);
+  EXPECT_FALSE(
+      chppWaitForClientInit(&mClientState.chppClientState, 10 /*timeoutMs*/));
 
   EXPECT_FALSE(mClientState.resetNotified);
   EXPECT_TRUE(mServiceState.resetNotified);
@@ -321,6 +326,9 @@ TEST_F(AppDiscoveryTest, discoveredServiceShouldBeMatchedWithClients) {
   EXPECT_TRUE(
       chppWaitForDiscoveryComplete(&mServiceAppContext, kDiscoveryWaitTimeMs));
 
+  EXPECT_TRUE(chppWaitForClientInit(&mClientState.chppClientState,
+                                    kDiscoveryWaitTimeMs));
+
   EXPECT_FALSE(mClientState.resetNotified);
   EXPECT_TRUE(mServiceState.resetNotified);
   EXPECT_TRUE(mClientState.matchNotified);
@@ -329,6 +337,42 @@ TEST_F(AppDiscoveryTest, discoveredServiceShouldBeMatchedWithClients) {
   EXPECT_TRUE(mClientState.chppClientState.initialized);
   EXPECT_EQ(mServiceAppContext.discoveredServiceCount, 0);
   EXPECT_EQ(mServiceAppContext.matchedClientCount, 0);
+}
+
+TEST(ChppClientInitTest, TimeoutMsZero) {
+  struct ChppEndpointState clientState = {};
+  EXPECT_FALSE(chppWaitForClientInit(&clientState, 0));
+
+  chppClientInit(&clientState, 1);
+  EXPECT_TRUE(chppWaitForClientInit(&clientState, 0));
+
+  chppClientDeinit(&clientState);
+  EXPECT_FALSE(chppWaitForClientInit(&clientState, 0));
+}
+
+TEST(ChppClientInitTest, TimesOutWhenUnmatched) {
+  struct ChppEndpointState clientState = {};
+  auto start = std::chrono::steady_clock::now();
+  EXPECT_FALSE(chppWaitForClientInit(&clientState, 50 /*timeoutMs*/));
+  auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::steady_clock::now() - start)
+                     .count();
+  EXPECT_GE(elapsed, 40);
+}
+
+TEST(ChppClientInitTest, AsynchronousInitializationWakesWaiter) {
+  struct ChppEndpointState clientState = {};
+
+  std::thread initThread([&]() {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    chppClientInit(&clientState, 1);
+  });
+
+  EXPECT_TRUE(chppWaitForClientInit(&clientState, 1000 /*timeoutMs*/));
+  EXPECT_TRUE(clientState.initialized);
+
+  initThread.join();
+  chppClientDeinit(&clientState);
 }
 
 }  // namespace
