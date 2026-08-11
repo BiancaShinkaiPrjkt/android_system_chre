@@ -16,7 +16,6 @@
 
 package com.google.android.chre.test.chreconcurrency;
 
-import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.hardware.location.NanoAppBinary;
@@ -71,16 +70,18 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         super(Arrays.asList(nanoapp, nanoapp2));
     }
 
-    /**
-     * Constructs an executor for statically linked (preloaded) nanoapps.
-     * Defaults to using the CHRE_API_TEST_NANOAPP_ID and CHRE_API_TEST2_NANOAPP_ID.
-     */
     public ContextHubChreConcurrencyTestExecutor() {
         super(Arrays.asList(CHRE_API_TEST_NANOAPP_ID, CHRE_API_TEST2_NANOAPP_ID), true);
     }
 
     /**
-     * Tests for accelerometer data concurrency.
+     * Executes the accelerometer concurrency test.
+     *
+     * 1. Asynchronously wait for accelerometer data and sampling change events.
+     * 2. Find the handle for the default accelerometer.
+     * 3. Assert the min interval is the same for all nanoapps.
+     * 4. Configure the nanoapps with different intervals.
+     * 5. Gather the events and assert they were correct.
      */
     public void runAccelerometerConcurrencyTest() throws Exception {
         Future<List<List<ChreApiTest.GeneralEventsMessage>>> eventsFuture =
@@ -98,12 +99,16 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
 
         List<List<ChreApiTest.GeneralEventsMessage>> events =
                 eventsFuture.get(2 * TIMEOUT_IN_NS, TimeUnit.NANOSECONDS);
-        assertThat(events).isNotNull();
+        assertWithMessage("Gathered events list is null").that(events).isNotNull();
 
         for (int i = 0; i < events.size(); ++i) {
             List<ChreApiTest.GeneralEventsMessage> eventsFromNanoapp = events.get(i);
-            assertThat(eventsFromNanoapp).isNotNull();
-            assertThat(eventsFromNanoapp.size()).isEqualTo(NUM_EVENTS_TO_GATHER);
+            assertWithMessage("Events list for nanoapp client " + i + " is null")
+                    .that(eventsFromNanoapp).isNotNull();
+            assertWithMessage("Events count mismatch for nanoapp client " + i
+                    + ": expected " + NUM_EVENTS_TO_GATHER
+                    + " but got " + eventsFromNanoapp.size())
+                    .that(eventsFromNanoapp.size()).isEqualTo(NUM_EVENTS_TO_GATHER);
             assertSensorIntervalsAreCorrect(accelerometerHandle, eventsFromNanoapp,
                     configureInputs.get(i).getInterval());
         }
@@ -121,18 +126,24 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         List<ChreApiTest.ChreSensorFindDefaultOutput> responses =
                 ChreApiTestUtil.callConcurrentUnaryRpcMethodSync(mRpcClients,
                         "chre.rpc.ChreApiTestService.ChreSensorFindDefault", input);
-        assertThat(responses).isNotNull();
+        assertWithMessage("ChreSensorFindDefault responses is null")
+                .that(responses).isNotNull();
 
         Integer accelerometerHandle = null;
-        for (ChreApiTest.ChreSensorFindDefaultOutput response: responses) {
-            assertThat(response.getFoundSensor()).isTrue();
+        for (int i = 0; i < responses.size(); ++i) {
+            ChreApiTest.ChreSensorFindDefaultOutput response = responses.get(i);
+            assertWithMessage("Sensor not found for type " + CHRE_SENSOR_TYPE_ACCELEROMETER
+                    + " on nanoapp client " + i).that(response.getFoundSensor()).isTrue();
             if (accelerometerHandle == null) {
                 accelerometerHandle = response.getSensorHandle();
             } else {
-                assertThat(response.getSensorHandle()).isEqualTo(accelerometerHandle.intValue());
+                assertWithMessage("Accelerometer handle mismatch on nanoapp client " + i)
+                        .that(response.getSensorHandle())
+                        .isEqualTo(accelerometerHandle.intValue());
             }
         }
-        assertThat(accelerometerHandle).isNotNull();
+        assertWithMessage("Accelerometer handle is null")
+                .that(accelerometerHandle).isNotNull();
         return accelerometerHandle;
     }
 
@@ -150,18 +161,24 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         List<ChreApiTest.ChreGetSensorInfoOutput> accelerometerInfos =
                 ChreApiTestUtil.callConcurrentUnaryRpcMethodSync(mRpcClients,
                         "chre.rpc.ChreApiTestService.ChreGetSensorInfo", input);
-        assertThat(accelerometerInfos).isNotNull();
+        assertWithMessage("ChreGetSensorInfo responses is null")
+                .that(accelerometerInfos).isNotNull();
 
         Long minInterval = null;
-        for (ChreApiTest.ChreGetSensorInfoOutput accelerometerInfo: accelerometerInfos) {
+        for (int i = 0; i < accelerometerInfos.size(); ++i) {
+            ChreApiTest.ChreGetSensorInfoOutput accelerometerInfo = accelerometerInfos.get(i);
+            assertWithMessage("ChreGetSensorInfo failed for handle " + accelerometerHandle
+                    + " on nanoapp client " + i).that(accelerometerInfo.getStatus()).isTrue();
             if (minInterval == null) {
                 minInterval = accelerometerInfo.getMinInterval();
             } else {
-                assertThat(accelerometerInfo.getMinInterval()).isEqualTo(minInterval.longValue());
+                assertWithMessage("Min interval mismatch on nanoapp client " + i)
+                        .that(accelerometerInfo.getMinInterval())
+                        .isEqualTo(minInterval.longValue());
             }
         }
 
-        assertThat(minInterval).isNotNull();
+        assertWithMessage("Min interval is null").that(minInterval).isNotNull();
         return minInterval;
     }
 
@@ -194,9 +211,15 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
         List<ChreApiTest.Status> responses =
                 ChreApiTestUtil.callConcurrentUnaryRpcMethodSync(mRpcClients,
                 "chre.rpc.ChreApiTestService.ChreSensorConfigure", configureInputs);
-        assertThat(responses).isNotNull();
-        for (ChreApiTest.Status response: responses) {
-            assertThat(response.getStatus()).isTrue();
+        assertWithMessage("ChreSensorConfigure responses is null")
+                .that(responses).isNotNull();
+        for (int i = 0; i < responses.size(); ++i) {
+            ChreApiTest.Status response = responses.get(i);
+            assertWithMessage("ChreSensorConfigure failed on nanoapp client " + i
+                    + " with interval: " + configureInputs.get(i).getInterval()
+                    + ", mode: " + configureInputs.get(i).getMode()
+                    + ", latency: " + configureInputs.get(i).getLatency())
+                    .that(response.getStatus()).isTrue();
         }
 
         return configureInputs;
@@ -215,13 +238,15 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
             int accelerometerHandle,
             List<ChreApiTest.GeneralEventsMessage> events,
             long requestedIntervalNs) {
-        assertThat(events).isNotNull();
+        assertWithMessage("Events list is null").that(events).isNotNull();
 
         Long lastReadingTimestamp = null;
         mIntervalSumNs = 0;
         mTimestampCount = 0;
-        for (ChreApiTest.GeneralEventsMessage event: events) {
-            assertThat(event.getStatus()).isTrue();
+        for (int i = 0; i < events.size(); ++i) {
+            ChreApiTest.GeneralEventsMessage event = events.get(i);
+            assertWithMessage("GeneralEventsMessage at index " + i + " returned status false")
+                    .that(event.getStatus()).isTrue();
             if (event.hasChreSensorThreeAxisData()) {
                 lastReadingTimestamp = handleChreSensorThreeAxisData(event, requestedIntervalNs,
                         lastReadingTimestamp, accelerometerHandle);
@@ -235,7 +260,8 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
                 requestedIntervalNs = handleChreSensorSamplingStatusEvent(event,
                         requestedIntervalNs, accelerometerHandle);
             } else {
-                assertWithMessage("Event does not contain any requested data.").fail();
+                assertWithMessage(
+                        "Event at index " + i + " does not contain any requested data.").fail();
             }
         }
 
@@ -254,8 +280,10 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
     private Long handleChreSensorThreeAxisData(ChreApiTest.GeneralEventsMessage event,
             long requestedIntervalNs, Long lastReadingTimestamp, int accelerometerHandle) {
         ChreApiTest.ChreSensorThreeAxisData data = event.getChreSensorThreeAxisData();
-        assertThat(data.getHeader().getSensorHandle()).isEqualTo(accelerometerHandle);
-        assertThat(data.getReadingsCount()).isGreaterThan(0);
+        assertWithMessage("Sensor handle in three axis data mismatch")
+                .that(data.getHeader().getSensorHandle()).isEqualTo(accelerometerHandle);
+        assertWithMessage("Readings count in three axis data is 0")
+                .that(data.getReadingsCount()).isGreaterThan(0);
 
         for (int i = 0; i < data.getReadingsCount(); ++i) {
             ChreApiTest.ChreSensorThreeAxisSampleData sampleData = data.getReadings(i);
@@ -288,7 +316,8 @@ public class ContextHubChreConcurrencyTestExecutor extends ContextHubChreApiTest
             long requestedIntervalNs, int accelerometerHandle) {
         ChreApiTest.ChreSensorSamplingStatusEvent samplingStatusEvent =
                 event.getChreSensorSamplingStatusEvent();
-        assertThat(samplingStatusEvent.getSensorHandle()).isEqualTo(accelerometerHandle);
+        assertWithMessage("Sensor handle in sampling status event mismatch")
+                .that(samplingStatusEvent.getSensorHandle()).isEqualTo(accelerometerHandle);
         ChreApiTest.ChreSensorSamplingStatus samplingStatus = samplingStatusEvent.getStatus();
         return samplingStatus.getEnabled() ? samplingStatus.getInterval() : requestedIntervalNs;
     }

@@ -217,8 +217,14 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
         if (mTestResult.get() == null) {
             assertWithMessage("No test result received").fail();
         } else {
-            assertThat(mTestResult.get().getCode())
-                    .isEqualTo(ChreSettingsTest.TestResult.Code.PASSED);
+            if (mTestResult.get().hasErrorMessage()) {
+                assertWithMessage(mTestResult.get().getErrorMessage().toStringUtf8())
+                        .that(mTestResult.get().getCode())
+                        .isEqualTo(ChreSettingsTest.TestResult.Code.PASSED);
+            } else {
+                assertThat(mTestResult.get().getCode())
+                        .isEqualTo(ChreSettingsTest.TestResult.Code.PASSED);
+            }
         }
     }
 

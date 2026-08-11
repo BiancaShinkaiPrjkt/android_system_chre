@@ -16,7 +16,6 @@
 
 package com.google.android.chre.test.chqts;
 
-import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.content.Context;
@@ -115,9 +114,9 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
      */
     private void initializeContextHub() {
         mContextHubManager = mContext.getSystemService(ContextHubManager.class);
-        assertThat(mContextHubManager).isNotNull();
+        assertWithMessage("ContextHubManager is null").that(mContextHubManager).isNotNull();
         List<ContextHubInfo> contextHubs = mContextHubManager.getContextHubs();
-        assertThat(contextHubs.size() > 0).isTrue();
+        assertWithMessage("No context hubs found").that(contextHubs).isNotEmpty();
         mContextHub = contextHubs.get(0);
         mContextHubClient = mContextHubManager.createClient(mContextHub, this);
     }

@@ -184,6 +184,11 @@
         "name": "chreWifiScanResult",
         "annotations": [
           {
+            "field": "reserved0",
+            "annotation": "fixed_value",
+            "value": "0"
+          },
+          {
             "field": "reserved",
             "annotation": "fixed_value",
             "value": "0"
@@ -286,6 +291,16 @@
             "field": "serviceSpecificInfo",
             "annotation": "var_len_array",
             "length_field": "serviceSpecificInfoSize"
+          }
+        ]
+      },
+      {
+        "name": "chreWifiNanSessionTerminatedEvent",
+        "annotations": [
+          {
+            "field": "reserved",
+            "annotation": "fixed_value",
+            "value": "0"
           }
         ]
       }
