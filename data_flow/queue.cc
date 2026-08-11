@@ -1467,6 +1467,9 @@ pw::Status ProducerBase::verifyField(uint32_t expected, uint32_t actual,
 
 pw::Status ProducerBase::updateBaseIndex(ShadowBlockNode *node,
                                          uint32_t newBaseIndex) {
+  PW_ASSERT(node != nullptr);
+  PW_ASSERT(node->blockHeader != nullptr);
+
   uint32_t sharedBaseIndex =
       ::chre::AtomicUint32Ref(node->blockHeader->baseIndex).load();
   if (sharedBaseIndex != node->baseIndex) {
@@ -1482,6 +1485,9 @@ pw::Status ProducerBase::updateBaseIndex(ShadowBlockNode *node,
 
 pw::Status ProducerBase::updateSkipIndex(ShadowBlockNode *node,
                                          uint32_t newSkipIndex) {
+  PW_ASSERT(node != nullptr);
+  PW_ASSERT(node->blockHeader != nullptr);
+
   uint32_t sharedSkipIndex =
       ::chre::AtomicUint32Ref(node->blockHeader->skipIndex).load();
   if (sharedSkipIndex != node->skipIndex) {
