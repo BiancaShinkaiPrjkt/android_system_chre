@@ -43,5 +43,6 @@ COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block_allocator.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/buddy_allocator.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/allocator_as_pool.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_containers/intrusive_item.cc
+COMMON_SRCS += $(PIGWEED_DIR)/pw_status/status.cc
 
 endif  # $(CHRE_DATA_FLOW_SUPPORT_ENABLED) == true
