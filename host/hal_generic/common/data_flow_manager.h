@@ -346,6 +346,10 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   pw::Result<std::pair<DataFlow *, Endpoint *>> lookupDataFlowAndEndpointLocked(
       DataFlowId dataFlowId, EndpointId endpointId) REQUIRES(mLock);
 
+  // Alerts a single host endpoint for a data flow.
+  pw::Status alertHostEndpointLocked(EndpointId endpointId, DataFlowId dataFlowId,
+                                     bool isWaking) REQUIRES(mLock);
+
   // Looks up an endpoint in the map. Fatal if not found.
   EndpointMap::iterator getEndpointLocked(EndpointId endpointId)
       REQUIRES(mLock);

@@ -314,6 +314,34 @@ pw::Status DataFlowManager::verifyEndpointOnDataFlow(DataFlowId dataFlowId,
   return pw::OkStatus();
 }
 
+pw::Status DataFlowManager::alertHostEndpointLocked(EndpointId endpointId,
+                                                    DataFlowId dataFlowId,
+                                                    bool isWaking) {
+  auto endpointIt = getEndpointLocked(endpointId);
+  if (!endpointIt->second.isHost) {
+    LOGE("Endpoint (0x%" PRIx64 ", 0x%" PRIx64 ") is not a host endpoint",
+         endpointId.hubId, endpointId.id);
+    return pw::Status::InvalidArgument();
+  }
+  auto &endpoint = endpointIt->second;
+  auto &[alertFds, outstandingWakeCount] =
+      getAlertFdsAndWakeCountMapLocked(endpointId, endpoint, dataFlowId);
+  bool decrementWakeCountOnFailure =
+      isWaking &&
+      !incrementWakeCountLocked(endpointId, dataFlowId, outstandingWakeCount);
+  if (auto status = sendAlert(alertFds, isWaking); !status.ok()) {
+    LOGE("Failed to send alert for data flow (0x%" PRIx64 ", %" PRId32
+         ") to endpoint (0x%" PRIx64 ", 0x%" PRIx64 ") with %d",
+         dataFlowId.hubId, dataFlowId.id, endpointId.hubId, endpointId.id,
+         status.code());
+    if (decrementWakeCountOnFailure) {
+      decreaseWakeCountLocked(endpointId, dataFlowId, outstandingWakeCount,
+                              /*decrease=*/1);
+    }
+  }
+  return pw::OkStatus();
+}
+
 pw::Status DataFlowManager::alertHostEndpoints(
     DataFlowId dataFlowId, const std::vector<EndpointId> &endpointIds,
     bool isWaking) {
@@ -323,36 +351,33 @@ pw::Status DataFlowManager::alertHostEndpoints(
     LOGE("Data flow (0x%" PRIx64 ", %" PRId32 ") not found", dataFlowId.hubId,
          dataFlowId.id);
     return pw::Status::NotFound();
-  } else if (dataFlowIt->second->isHostSource) {
-    LOGE(
-        "alertHostEndpoints() called on data flow with a host source "
-        "(0x%" PRIx64 ", %" PRId32 ")",
-        dataFlowId.hubId, dataFlowId.id);
-    return pw::Status::InvalidArgument();
   }
+
+  const auto &dataFlow = *dataFlowIt->second;
+  auto sourceIt = mIdToEndpoint.find(dataFlow.source);
+  bool isHostSource =
+      (sourceIt != mIdToEndpoint.end() && sourceIt->second.isHost);
+
+  if (isHostSource) {
+    EndpointId targetSourceId = dataFlow.source;
+    if (!endpointIds.empty() &&
+        (endpointIds.size() > 1 || endpointIds[0] != targetSourceId)) {
+      LOGE("Invalid endpoint(s) specified for host source alert on data flow (0x%" PRIx64
+           ", %" PRId32 ")",
+           dataFlowId.hubId, dataFlowId.id);
+      return pw::Status::InvalidArgument();
+    }
+    return alertHostEndpointLocked(targetSourceId, dataFlowId, isWaking);
+  }
+
   for (const auto &endpointId : endpointIds) {
-    if (!dataFlowIt->second->sinks.contains(endpointId)) {
-      LOGW("Sink (0x%" PRIx64 ", 0x%" PRIx64
+    if (!dataFlow.sinks.contains(endpointId)) {
+      LOGW("Endpoint (0x%" PRIx64 ", 0x%" PRIx64
            ") not found on data flow (0x%" PRIx64 ", %" PRId32 ")",
            endpointId.hubId, endpointId.id, dataFlowId.hubId, dataFlowId.id);
       continue;
     }
-    auto &endpoint = getEndpointLocked(endpointId)->second;
-    auto &[alertFds, outstandingWakeCount] =
-        getAlertFdsAndWakeCountMapLocked(endpointId, endpoint, dataFlowId);
-    bool decrementWakeCountOnFailure =
-        isWaking &&
-        !incrementWakeCountLocked(endpointId, dataFlowId, outstandingWakeCount);
-    if (auto status = sendAlert(alertFds, isWaking); !status.ok()) {
-      LOGE("Failed to send alert for data flow (0x%" PRIx64 ", %" PRId32
-           ") to endpoint (0x%" PRIx64 ", 0x%" PRIx64 ") with %d",
-           dataFlowId.hubId, dataFlowId.id, endpointId.hubId, endpointId.id,
-           status.code());
-      if (decrementWakeCountOnFailure) {
-        decreaseWakeCountLocked(endpointId, dataFlowId, outstandingWakeCount,
-                                /*decrease=*/1);
-      }
-    }
+    PW_TRY(alertHostEndpointLocked(endpointId, dataFlowId, isWaking));
   }
   return pw::OkStatus();
 }
