@@ -46,6 +46,11 @@ class NanoappPwAllocator : public pw::allocator::AbstractAllocator {
   void DoDeallocate(void *ptr) override {
     chreHeapFree(ptr);
   }
+
+  bool DoResize([[maybe_unused]] void* ptr,
+                [[maybe_unused]] size_t new_size) override {
+    return false;
+  }
 };
 
 }  // namespace chre
