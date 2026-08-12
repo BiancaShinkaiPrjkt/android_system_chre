@@ -362,7 +362,7 @@ class LogBuffer {
    * than max size. This function must only be called with the log buffer mutex
    * locked.
    */
-  void discardExcessOldLogsLocked(uint8_t currentLogLen);
+  void discardExcessOldLogsLocked(size_t currentLogLen);
 
   /**
    * Add an encoding header to the log message if the encoding param is true.
