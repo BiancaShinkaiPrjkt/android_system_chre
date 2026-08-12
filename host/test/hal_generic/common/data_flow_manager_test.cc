@@ -895,12 +895,28 @@ TEST_F(DataFlowManagerTest, AlertHostEndpointsNonWaking) {
   EXPECT_EQ(counter, 1);
 }
 
-TEST_F(DataFlowManagerTest, AlertHostEndpointsInvalidArgument) {
+TEST_F(DataFlowManagerTest, AlertHostEndpointsHostSourceWaking) {
   EndpointId hostSource{.id = 1, .hubId = kHubId};
   ASSERT_RESULT_OK_AND_ASSIGN(DataFlowId hostFlowId,
                               createHostSourceDataFlow(hostSource, kRegionId));
 
+  EXPECT_CALL(*mWakelockManager,
+              increaseWakeCount(WakelockManager::Usage::kDataFlow, 1))
+      .WillOnce(Return(pw::OkStatus()));
+
   EXPECT_EQ(mDataFlowManager->alertHostEndpoints(hostFlowId, {hostSource},
+                                                 /*isWaking=*/true),
+            pw::OkStatus());
+}
+
+TEST_F(DataFlowManagerTest, AlertHostEndpointsInvalidArgument) {
+  EndpointId hostSource{.id = 1, .hubId = kHubId};
+  ASSERT_RESULT_OK_AND_ASSIGN(DataFlowId hostFlowId,
+                              createHostSourceDataFlow(hostSource, kRegionId));
+  EndpointId offloadSink{.id = 2, .hubId = kSinkHubId};
+  addOffloadSink(hostFlowId, hostSource, offloadSink);
+
+  EXPECT_EQ(mDataFlowManager->alertHostEndpoints(hostFlowId, {offloadSink},
                                                  /*isWaking=*/true),
             pw::Status::InvalidArgument());
 }

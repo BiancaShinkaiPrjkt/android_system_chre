@@ -62,6 +62,10 @@ bool DataFlowManager::handleDataFlowEvent(uint16_t eventType,
       mCallback.onDataFlowSinkRegistered(*info);
       return true;
     }
+    case CHRE_EVENT_DATA_FLOW_INVALIDATED: {
+      // TODO(b/538256628): Implement this.
+      return true;
+    }
     case CHRE_EVENT_DATA_FLOW_STOPPED: {
       auto *info = static_cast<const chreDataFlowStoppedInfo *>(eventData);
       if (auto *sink = findSink(info->hubId, info->dataFlowId); sink) {

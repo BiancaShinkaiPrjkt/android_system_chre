@@ -18,6 +18,7 @@
 #include <cinttypes>
 #include <cstring>
 
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/nanoapp/string.h"
 #include "chre/util/nanoapp/wifi.h"
@@ -114,7 +115,7 @@ void Manager::handleStepStartMessage(
       if (!chreWifiConfigureScanMonitorAsync(/* enable= */ true,
                                              &kScanMonitoringCookie)) {
         LOGE("chreWifiConfigureScanMonitorAsync() failed");
-        sendTestResult(/*success=*/false, "setupWifiScanMonitoring failed");
+        sendTestResult("setupWifiScanMonitoring failed");
         break;
       }
       LOGD("chreWifiConfigureScanMonitorAsync() succeeded");
@@ -146,7 +147,7 @@ void Manager::handleDataMessage(const chreMessageFromHostData *hostData) {
   }
   if (!mApScanResults.push_back(scanResult)) {
     LOG_OOM();
-    sendTestResult(/*success=*/false, "OOM handling AP scan results");
+    sendTestResult("OOM handling AP scan results");
   }
   LOGD("%s: AP wifi result %" PRIu8 "/%" PRIu8 " is received", __func__,
        static_cast<uint8_t>(scanResultIndex + 1),
@@ -165,7 +166,7 @@ void Manager::handleWifiScanResult(const chreWifiScanEvent *event) {
     mScanStartSeen = true;
     if (!mChreScanResults.emplace_back()) {
       LOG_OOM();
-      sendTestResult(/*success=*/false, "OOM handling CHRE scan batch");
+      sendTestResult("OOM handling CHRE scan batch");
       return;
     }
   }
@@ -179,7 +180,7 @@ void Manager::handleWifiScanResult(const chreWifiScanEvent *event) {
   for (uint8_t i = 0; i < event->resultCount; i++) {
     if (!currentBatch.push_back(event->results[i])) {
       LOG_OOM();
-      sendTestResult(/*success=*/false, "OOM handling CHRE scan result");
+      sendTestResult("OOM handling CHRE scan result");
       return;
     }
   }
@@ -203,7 +204,7 @@ void Manager::compareAndSendResultToHost() {
       chreTimerCancel(mTimeoutTimerHandle);
       mTimeoutTimerHandle = CHRE_TIMER_INVALID;
     }
-    sendTestResult(/*success=*/true);
+    sendTestResult();
   } else {
     // Start the timer to wait for more data if we haven't already.
     if (mTimeoutTimerHandle == CHRE_TIMER_INVALID) {
@@ -259,7 +260,9 @@ bool Manager::verifyScanResultCounts(
   if (isExactCountMismatch || isChreCountLargerThanAp) {
     LOGW("Scan results differ: AP = %zu, CHRE = %zu, MAX = %" PRIu8,
          apResults.size(), chreBatch.size(), maxExpected);
-    setLastError("Scan results count mismatch");
+    mLastErrorMsg.clear();
+    mLastErrorMsg << "Scan results count mismatch: AP=" << apResults.size()
+                  << " CHRE=" << chreBatch.size() << " MAX=" << maxExpected;
     return false;
   }
   return true;
@@ -286,7 +289,8 @@ bool Manager::verifyChreResultsMatchAp(
       if (apScanResult.getSeen()) {
         isValidResult = false;
         LOGW("CHRE Scan Result with bssid: %s has a duplicate BSSID", bssidStr);
-        setLastError("Duplicate BSSID in CHRE results");
+        mLastErrorMsg.clear();
+        mLastErrorMsg << "Duplicate BSSID in CHRE results: " << bssidStr;
       }
       if (!WifiScanResult::areEqual(chreScanResult, apScanResult)) {
         isValidResult = false;
@@ -294,7 +298,9 @@ bool Manager::verifyChreResultsMatchAp(
             "CHRE Scan Result with bssid: %s ssid: %s found fields differ "
             "with an AP scan result with same Bssid",
             bssidStr, chreScanResult.getSsid());
-        setLastError("CHRE/AP scan result fields differ");
+        mLastErrorMsg.clear();
+        mLastErrorMsg << "CHRE/AP scan result fields differ: BSSID=" << bssidStr
+                      << " SSID=" << chreScanResult.getSsid();
       }
       apScanResult.didSee();
     } else {
@@ -303,7 +309,9 @@ bool Manager::verifyChreResultsMatchAp(
           "CHRE Scan Result with bssid: %s fail to find an AP scan "
           "with same Bssid",
           bssidStr);
-      setLastError("CHRE scan result BSSID not found in AP results");
+      mLastErrorMsg.clear();
+      mLastErrorMsg << "CHRE scan result BSSID not found in AP results: "
+                    << bssidStr;
     }
 
     if (!isValidResult) {
@@ -334,7 +342,9 @@ bool Manager::verifyApResultsSeenInChre(
         LOGW(
             "Extra AP information shown in host "
             "when small number of AP results presenting");
-        setLastError("AP result not seen in CHRE");
+        mLastErrorMsg.clear();
+        mLastErrorMsg << "AP result not seen in CHRE: SSID="
+                      << scanResult.getSsid() << " BSSID=" << bssidStr;
         batchSuccess = false;
       }
     }
@@ -353,11 +363,17 @@ size_t Manager::getMatchingScanResultIndex(
   return SIZE_MAX;
 }
 
-void Manager::sendTestResult(bool success, const char *errorMessage) const {
+void Manager::sendTestResult(const char *errorMessage) const {
   test_shared::sendTestResultWithMsgToHost(
       mCrossValidatorState.hostEndpoint,
-      chre_cross_validation_wifi_MessageType_STEP_RESULT, success, errorMessage,
-      /* abortOnFailure= */ false);
+      chre_cross_validation_wifi_MessageType_STEP_RESULT,
+      /*success=*/errorMessage == nullptr, errorMessage,
+      /*abortOnFailure=*/false);
+}
+
+void Manager::sendTestResult(
+    const FixedStringBuilder<256> &errorMessage) const {
+  sendTestResult(errorMessage.empty() ? nullptr : errorMessage.c_str());
 }
 
 chre_cross_validation_wifi_WifiCapabilities
@@ -370,41 +386,45 @@ Manager::makeWifiCapabilitiesMessage(uint32_t capabilitiesFromChre) {
 
 void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
   if (result->requestType != CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR) {
-    sendTestResult(/*success=*/false,
-                   /*errorMessage=*/"Unknown chre async result type received");
+    mLastErrorMsg.clear();
+    mLastErrorMsg << "Unknown chre async result type received: "
+                  << result->requestType;
+    sendTestResult(mLastErrorMsg);
     return;
   }
   if (mStep != chre_cross_validation_wifi_Step_SETUP) {
-    sendTestResult(
-        /*success=*/false,
-        /*errorMessage=*/"Received scan monitor result but step is not SETUP");
+    setLastError("Received scan monitor result but step is not SETUP");
+    sendTestResult(mLastErrorMsg);
     return;
   }
   if (result->success) {
     LOGI("Wifi scan monitoring setup successfully");
     mTimeoutTimerHandle =
         chreTimerSet(kDataCollectionTimeoutNs, &kTimeoutTimerCookie, true);
-    sendTestResult(/*success=*/true);
+    sendTestResult();
   } else {
     LOGE("Wifi scan monitoring setup failed async w/ error code %" PRIu8,
          result->errorCode);
-    sendTestResult(/*success=*/false,
-                   /*errorMessage=*/"Wifi scan monitoring setup failed async");
+    mLastErrorMsg.clear();
+    mLastErrorMsg << "Wifi scan monitoring setup failed async w/ error code "
+                  << result->errorCode;
+    sendTestResult(mLastErrorMsg);
   }
 }
 
 void Manager::handleTimerEvent(const void *eventData) {
   if (eventData == &kTimeoutTimerCookie) {
     LOGE("Timeout waiting for more wifi scan results");
-    if (mLastErrorMsg[0] == '\0') {
+    if (mLastErrorMsg.empty()) {
       setLastError("Timeout waiting for more wifi scan results");
     }
-    sendTestResult(/*success=*/false, mLastErrorMsg);
+    sendTestResult(mLastErrorMsg);
   }
 }
 
 void Manager::setLastError(const char *errorMsg) {
-  chre::copyString(mLastErrorMsg, errorMsg, kMaxErrorMsgLen);
+  mLastErrorMsg.clear();
+  mLastErrorMsg << errorMsg;
 }
 
 }  // namespace chre::cross_validator_wifi
