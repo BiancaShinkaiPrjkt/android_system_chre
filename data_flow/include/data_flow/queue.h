@@ -108,36 +108,26 @@ class DataNotifier {
   /**
    * Updates the consumer's batching period during a policy update.
    *
-   * @param producer The associated producer.
    * @param consumer The consumer node.
-   * @param periodMs The period to update to in milliseconds. Disables timer if
-   * empty.
    */
-  virtual void updatePeriod(internal::ProducerBase & /*producer*/,
-                            internal::ConsumerNode & /*consumer*/,
-                            std::optional<uint32_t> /*periodMs*/) {}
+  virtual void updatePeriod(internal::ConsumerNode & /*consumer*/) {}
 
   /**
    * Notifies the consumer if the watermark has been reached.
    *
-   * @param producer The associated producer.
    * @param writeIndex The current write index.
-   * @param policyData The data field from the notification policy.
    * @param consumer The consumer node.
    */
-  virtual void notifyIfAtWatermark(internal::ProducerBase &producer,
-                                   uint32_t writeIndex, uint32_t policyData,
+  virtual void notifyIfAtWatermark(uint32_t writeIndex,
                                    internal::ConsumerNode &consumer);
 
   /**
    * Notifies the consumer out-of-band.
    *
-   * @param producer The associated producer.
    * @param consumer The consumer node.
    */
-  void notifyConsumer(internal::ProducerBase &producer,
-                      internal::ConsumerNode &consumer) {
-    producer.notifyConsumer(consumer);
+  void notifyConsumer(internal::ConsumerNode &consumer) {
+    consumer.producer->notifyConsumer(consumer);
   }
 };
 

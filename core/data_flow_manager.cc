@@ -227,30 +227,31 @@ void DataFlowManager::logSinks(DebugDumpWrapper &debugDump,
   debugDump.print("  Registered Sinks:\n");
   uint32_t sinkCount = 0;
   for (const auto &node : consumers) {
+    const auto &sink = static_cast<const ConsumerNode &>(node);
     debugDump.print("    Sink %" PRIu32 ": hub=0x%" PRIx64
                     ", endpoint=0x%" PRIx64 "\n",
-                    sinkCount, static_cast<uint64_t>(node.id.aidlId.hubId),
-                    static_cast<uint64_t>(node.id.aidlId.endpointId));
+                    sinkCount, static_cast<uint64_t>(sink.id.aidlId.hubId),
+                    static_cast<uint64_t>(sink.id.aidlId.endpointId));
     debugDump.print("      Policy: notification=%s, overwrite=%s",
-                    logNotificationPolicy(node.policy.notification),
-                    logOverwritePolicy(node.policy.overwrite));
-    if (node.policy.notification == NotificationPolicy::kHighWaterMark ||
-        node.policy.notification == NotificationPolicy::kOpportunistic) {
-      debugDump.print(", watermark=%" PRIu32 "\n", node.policy.watermark);
-    } else if (node.policy.notification == NotificationPolicy::kPeriodic) {
-      debugDump.print(", periodMs=%" PRIu32 "\n", node.policy.periodMs);
+                    logNotificationPolicy(sink.policy.notification),
+                    logOverwritePolicy(sink.policy.overwrite));
+    if (sink.policy.notification == NotificationPolicy::kHighWaterMark ||
+        sink.policy.notification == NotificationPolicy::kOpportunistic) {
+      debugDump.print(", watermark=%" PRIu32 "\n", sink.policy.watermark);
+    } else if (sink.policy.notification == NotificationPolicy::kPeriodic) {
+      debugDump.print(", periodMs=%" PRIu32 "\n", sink.policy.periodMs);
     } else {
       debugDump.print("\n");
     }
-    if (node.desc != nullptr) {
+    if (sink.desc != nullptr) {
       debugDump.print("      Shared Memory Metadata (ConsumerDesc):\n");
       debugDump.print("        Read Index: %" PRId32
                       ", Index Correction: %" PRId32 "\n",
-                      node.desc->readIndex, node.desc->indexCorrection);
+                      sink.desc->readIndex, sink.desc->indexCorrection);
       debugDump.print("        Source Flags: 0x%" PRIx32
                       ", Sink Flags: 0x%" PRIx32 "\n",
-                      static_cast<uint32_t>(node.desc->sourceFlags),
-                      static_cast<uint32_t>(node.desc->sinkFlags));
+                      static_cast<uint32_t>(sink.desc->sourceFlags),
+                      static_cast<uint32_t>(sink.desc->sinkFlags));
     } else {
       debugDump.print("      Shared Memory Metadata: null\n");
     }

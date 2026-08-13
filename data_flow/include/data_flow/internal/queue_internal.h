@@ -53,6 +53,9 @@ class MemoryAccess;
 
 namespace internal {
 
+// Forward declarations.
+class ProducerBase;
+
 // The following types are aliases of the shared memory ABI types defined in the
 // ContextHub HAL AIDL. Note that in the interface, the names are mapped in the
 // following way: queue -> data flow, producer -> source, consumer -> sink.
@@ -178,6 +181,10 @@ struct ShadowBlockNode {
   uint32_t skipIndex;        // Local copy of skipIndex, source of truth.
 };
 
+/** Base class for consumer node tracked by DataNotifier. */
+struct NotifierListNode
+    : public pw::containers::future::IntrusiveList<NotifierListNode>::Item {};
+
 /** Base class for item tracked in the consumer list for a queue. */
 struct ConsumerListNode
     : public pw::containers::future::IntrusiveList<ConsumerListNode>::Item {};
@@ -194,19 +201,27 @@ struct ConsumerPolicy {
 };
 
 /** Node for tracking a consumer descriptor in multiple containers. */
-struct ConsumerNode : public ConsumerListNode {
+struct ConsumerNode : public ConsumerListNode, public NotifierListNode {
   PoolRegion region;       // The region the descriptor was allocated from.
   RemoteEndpointId id;     // The consumer's id.
+  ProducerBase *producer;  // The producer that owns this consumer.
   ConsumerDesc *desc;      // The descriptor in shared memory.
   ConsumerPolicy policy;   // The consumer's policy.
   // The number of writes since the last notification. This field is
   // atomically incremented and cleared (NOTE: both operations are local to the
   // producer's core(s) so read-modify-write operations are safe).
   uint32_t writesSinceLastNotify = 0;
+  //! Used by the DataNotifier implementation.
+  uint64_t deadlineNs = 0;
 
   ConsumerNode(const RemoteEndpointId &_id, const PoolRegion &_region,
-               ConsumerDesc *_desc, ConsumerPolicy _policy)
-      : region(_region), id(_id), desc(_desc), policy(_policy) {}
+               ProducerBase *_producer, ConsumerDesc *_desc,
+               ConsumerPolicy _policy)
+      : region(_region),
+        id(_id),
+        producer(_producer),
+        desc(_desc),
+        policy(_policy) {}
 };
 
 /**
@@ -288,7 +303,7 @@ uint32_t getProducerDescEpoch(const ProducerDesc &desc);
 /** Base class for Producers of any ElementType. */
 class ProducerBase {
  public:
-  using ConsumerList = pw::containers::future::IntrusiveList<ConsumerNode>;
+  using ConsumerList = pw::containers::future::IntrusiveList<ConsumerListNode>;
 
   const Queue *getQueue() const {
     return mQueue;
@@ -893,9 +908,9 @@ class ProducerBase {
   /**
    * Erases the given consumer node from the queue.
    *
-   * @param [in,out] node The consumer node to erase. Updated to the next node.
+   * @param [in,out] it The consumer node to erase. Updated to the next node.
    */
-  void eraseConsumerNode(ConsumerList::iterator &node);
+  void eraseConsumerNode(ConsumerList::iterator &it);
 
   /**
    * Checks that the policy is valid.
@@ -1475,21 +1490,21 @@ inline constexpr pw::Result<ObjType *> fromOffset(
 template <typename Fn, typename... Args>
 void ProducerBase::forAllConsumers(uint16_t excludeMask, const Fn &fn,
                                    Args... args) {
-  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
-    auto *desc = node->desc;
-    auto consumerFlags = ::chre::AtomicUint32Ref(desc->sinkFlags).load();
-    auto producerFlags = ::chre::AtomicUint32Ref(desc->sourceFlags).load();
+  for (auto it = mConsumerList.begin(); it != mConsumerList.end();) {
+    auto &node = static_cast<ConsumerNode &>(*it);
+    auto consumerFlags = ::chre::AtomicUint32Ref(node.desc->sinkFlags).load();
+    auto producerFlags = ::chre::AtomicUint32Ref(node.desc->sourceFlags).load();
     if (static_cast<uint16_t>(consumerFlags) ==
         static_cast<uint16_t>(internal::ConsumerFlags::kFinished)) {
-      eraseConsumerNode(node);  // Moves node forward.
+      eraseConsumerNode(it);  // Moves node forward.
     } else {
-      auto next = std::next(node);
+      auto nextIt = std::next(it);
       // NOTE: producerFlag and consumerFlags are cached and passed in to
       // avoid an unnecessary load(). fn() may reload them if required.
-      if (!isFlagInMask(*node, producerFlags, consumerFlags, excludeMask)) {
-        fn(*node, producerFlags, args...);
+      if (!isFlagInMask(node, producerFlags, consumerFlags, excludeMask)) {
+        fn(node, producerFlags, args...);
       }
-      node = next;
+      it = nextIt;
     }
   }
 }
