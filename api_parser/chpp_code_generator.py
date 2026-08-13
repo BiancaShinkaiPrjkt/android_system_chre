@@ -191,15 +191,57 @@ class CodeGenerator:
                     return True
         return False
 
+    def _resolve_discriminator_source_member(self, parent_struct_info, disc_src):
+        """Resolves the target member referenced by a discriminator_source dict.
+
+        :param parent_struct_info: Struct info dictionary containing the source array
+        :param disc_src: Dict with 'array' and 'field' keys
+        :return: (target_array_member, elem_field_member) or (None, None)
+        """
+        if not parent_struct_info or not disc_src:
+            return None, None
+        target_array_name = disc_src.get('array')
+        target_field_name = disc_src.get('field')
+        target_array_member = None
+        for member in parent_struct_info.get('members', []):
+            if member['name'] == target_array_name:
+                target_array_member = member
+                break
+        if not target_array_member:
+            return None, None
+        elem_type = target_array_member.get('nested_type_name', target_array_member['type'])
+        elem_info = self.api.structs_and_unions.get(elem_type)
+        if not elem_info:
+            return None, None
+        for member in elem_info.get('members', []):
+            if member['name'] == target_field_name:
+                return target_array_member, member
+        return target_array_member, None
+
+    def _get_external_discriminator_type_from_source(self, s_info, vla_annotation):
+        """Gets discriminator type from a VLA member's discriminator_source annotation."""
+        disc_src = vla_annotation.get('discriminator_source')
+        if not disc_src:
+            return None
+        _, field_member = self._resolve_discriminator_source_member(s_info, disc_src)
+        if not field_member:
+            return None
+        return getattr(field_member['type'], 'type_spec', str(field_member['type']))
+
     def _get_external_discriminator_type(self, chre_type):
-        struct_info = self.api.structs_and_unions.get(chre_type)
-        if not struct_info:
-            return 'uint8_t'
-        for member in struct_info['members']:
-            for annotation in member['annotations']:
-                if annotation['annotation'] == 'union_variant' and annotation.get('external_discriminator'):
-                    return annotation.get('discriminator_type', 'uint8_t')
-        return 'uint8_t'
+        for s_info in self.api.structs_and_unions.values():
+            for member in s_info['members']:
+                if member.get('nested_type_name') != chre_type and member.get('type') != chre_type:
+                    continue
+                for annotation in member['annotations']:
+                    if annotation['annotation'] == 'var_len_array' and 'discriminator_source' in annotation:
+                        disc_type = self._get_external_discriminator_type_from_source(s_info, annotation)
+                        if disc_type:
+                            return disc_type
+
+        raise RuntimeError(
+            "External discriminator type for '{}' could not be resolved from "
+            "any 'discriminator_source' annotation".format(chre_type))
 
     def _gen_header_includes(self):
         """Generates #include directives for use in <service>_types.h"""
@@ -741,6 +783,7 @@ class CodeGenerator:
                     self._get_assignment_statement_for_field(
                         member_info, decode_mode=decode_mode, chre_type=chre_type)))
         return out
+
     def _gen_conversion_function(self, chre_type, already_generated, decode_mode):
         out = []
 
