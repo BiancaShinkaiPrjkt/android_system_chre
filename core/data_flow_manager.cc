@@ -15,7 +15,6 @@
  */
 
 #include <cstddef>
-#include <type_traits>
 
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
 

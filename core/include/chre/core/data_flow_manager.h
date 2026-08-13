@@ -22,6 +22,7 @@
 #include <optional>
 #include <variant>
 
+#include "chre/core/data_flow_notifier.h"
 #include "chre/core/event_loop.h"
 #include "chre/core/nanoapp.h"
 #include "chre/core/shared_data_region_manager.h"
@@ -1011,7 +1012,7 @@ class DataFlowManager : public NonCopyable {
   uint32_t mNextDataFlowId = 1;
 
   //! The data notifier used for nanoapp producers.
-  android::contexthub::data_flow::DataNotifier mDataNotifier;
+  DataFlowNotifier mDataNotifier;
 
   //! Allocator for CHRE.
   DefaultPwAllocator mAllocator;

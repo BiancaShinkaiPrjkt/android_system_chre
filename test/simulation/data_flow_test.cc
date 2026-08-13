@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
+#include <atomic>
+
 #include "chre/platform/linux/debug_dump_helper.h"
+#include "chre/platform/linux/system_time.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/system/message_common_types.h"
 #include "chre/util/system/message_hub_callback_v2.h"
@@ -52,6 +55,8 @@ using ::chre::message::ServiceInfo;
 using ::chre::message::Session;
 using ::chre::message::SESSION_ID_INVALID;
 using ::chre::message::SessionId;
+using ::chre::platform_linux::overrideMonotonicTime;
+using ::chre::platform_linux::SystemTimeOverride;
 using ::testing::_;
 using ::testing::Invoke;
 using ::testing::Return;
@@ -132,6 +137,10 @@ CREATE_CHRE_TEST_EVENT(TEST_SINK_DISABLE, 24);
 CREATE_CHRE_TEST_EVENT(TEST_REMOTE_SINK_UNREGISTERED, 25);
 CREATE_CHRE_TEST_EVENT(TEST_CREATE_FIXED_DATA_FLOW_OPTIMIZED, 26);
 CREATE_CHRE_TEST_EVENT(TEST_CREATE_VARIABLE_DATA_FLOW_OPTIMIZED, 27);
+CREATE_CHRE_TEST_EVENT(TEST_SOURCE_ADD_SINK_PERIODIC, 28);
+CREATE_CHRE_TEST_EVENT(TEST_SOURCE_CONFIGURE_SINK_PERIODIC_UPDATE, 29);
+CREATE_CHRE_TEST_EVENT(TEST_SOURCE_CONFIGURE_SINK_NEVER, 30);
+CREATE_CHRE_TEST_EVENT(TEST_FLUSH, 31);
 
 class DataFlowTestApp : public TestNanoapp {
  public:
@@ -156,6 +165,10 @@ class DataFlowTestApp : public TestNanoapp {
 
   void setValidateSourceOnSinkEvents(bool validate) {
     mValidateSourceOnSinkEvents = validate;
+  }
+
+  void setAlertCount(std::atomic<uint32_t> *alertCount) {
+    mAlertCount = alertCount;
   }
 
   void handleEvent(uint32_t, uint16_t eventType,
@@ -224,6 +237,17 @@ class DataFlowTestApp : public TestNanoapp {
         EXPECT_EQ(info->dataFlowId, mDataFlowId);
         TestEventQueueSingleton::get()->pushEvent(
             CHRE_EVENT_DATA_FLOW_INVALIDATED);
+        break;
+      }
+      case CHRE_EVENT_DATA_FLOW_ALERT: {
+        auto *info = static_cast<const chreDataFlowNewDataAlert *>(eventData);
+        if (mValidateSourceOnSinkEvents) {
+          EXPECT_EQ(info->hubId, ChreMessageHubManager::kChreMessageHubId);
+        }
+        if (mAlertCount != nullptr) {
+          (*mAlertCount)++;
+        }
+        TestEventQueueSingleton::get()->pushEvent(CHRE_EVENT_DATA_FLOW_ALERT);
         break;
       }
       case CHRE_EVENT_TEST_EVENT: {
@@ -393,6 +417,20 @@ class DataFlowTestApp : public TestNanoapp {
             EXPECT_EQ(status, CHRE_STATUS_OK);
             break;
           }
+          case TEST_SOURCE_ADD_SINK_PERIODIC: {
+            chreDataFlowSinkPolicy policy = {};
+            policy.overwritePolicy =
+                CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_ALLOWED;
+            policy.newDataAlertPolicy =
+                CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_PERIODIC;
+            policy.newDataAlertPolicyData.periodMs = 200;
+
+            uint32_t status = chreDataFlowSourceAddSinkAsync(
+                /*hubId=*/mTargetHubId, /*endpointId=*/mTargetEndpointId,
+                /*dataFlowId=*/mDataFlowId, &policy);
+            EXPECT_EQ(status, CHRE_STATUS_OK);
+            break;
+          }
           case TEST_SOURCE_ADD_SINK_WITH_MESSAGE: {
             chreDataFlowSinkPolicy policy = {};
             policy.overwritePolicy =
@@ -428,10 +466,43 @@ class DataFlowTestApp : public TestNanoapp {
             policy.newDataAlertPolicyData.periodMs = 1000;
 
             uint32_t status = chreDataFlowSourceConfigureSink(
-                /*hubId=*/kTestHubId, /*endpointId=*/kTestEndpointId,
+                /*hubId=*/mTargetHubId, /*endpointId=*/mTargetEndpointId,
                 /*dataFlowId=*/mDataFlowId, &policy);
             EXPECT_EQ(status, CHRE_STATUS_OK);
             triggerWait(TEST_SOURCE_CONFIGURE_SINK);
+            break;
+          }
+          case TEST_SOURCE_CONFIGURE_SINK_PERIODIC_UPDATE: {
+            chreDataFlowSinkPolicy policy = {};
+            policy.overwritePolicy =
+                CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_ALLOWED;
+            policy.newDataAlertPolicy =
+                CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_PERIODIC;
+            policy.newDataAlertPolicyData.periodMs = 500;
+
+            uint32_t status = chreDataFlowSourceConfigureSink(
+                /*hubId=*/mTargetHubId, /*endpointId=*/mTargetEndpointId,
+                /*dataFlowId=*/mDataFlowId, &policy);
+            EXPECT_EQ(status, CHRE_STATUS_OK);
+            triggerWait(TEST_SOURCE_CONFIGURE_SINK_PERIODIC_UPDATE);
+            break;
+          }
+          case TEST_SOURCE_CONFIGURE_SINK_NEVER: {
+            chreDataFlowSinkPolicy policy = {};
+            policy.overwritePolicy =
+                CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_ALLOWED;
+            policy.newDataAlertPolicy =
+                CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_NEVER;
+
+            uint32_t status = chreDataFlowSourceConfigureSink(
+                /*hubId=*/mTargetHubId, /*endpointId=*/mTargetEndpointId,
+                /*dataFlowId=*/mDataFlowId, &policy);
+            EXPECT_EQ(status, CHRE_STATUS_OK);
+            triggerWait(TEST_SOURCE_CONFIGURE_SINK_NEVER);
+            break;
+          }
+          case TEST_FLUSH: {
+            triggerWait(TEST_FLUSH);
             break;
           }
           case TEST_SOURCE_RESERVE: {
@@ -611,6 +682,7 @@ class DataFlowTestApp : public TestNanoapp {
   bool mValidateSourceOnSinkEvents = true;
   uint32_t *mExpectedDataFlowStoppedId = nullptr;
   bool mExpectExactCapacity = false;
+  std::atomic<uint32_t> *mAlertCount = nullptr;
 };
 
 class DataFlowTestApp2 : public DataFlowTestApp {
@@ -1285,6 +1357,88 @@ TEST_F(DataFlowTest, SourceConfigureSink) {
 
   sendEventToNanoappAndWait(appId, TEST_SOURCE_CONFIGURE_SINK,
                             TEST_SOURCE_CONFIGURE_SINK);
+}
+
+TEST_F(DataFlowTest, SourcePeriodicNotificationPolicy) {
+  Nanoseconds currentTime = Milliseconds(1000);
+  SystemTimeOverride timeOverride(currentTime);
+
+  uint32_t dataFlowId1 = CHRE_DATA_FLOW_ID_INVALID;
+  uint32_t dummyDataFlowId = CHRE_DATA_FLOW_ID_INVALID;
+
+  std::atomic<uint32_t> alertCount{0};
+
+  // 1. Load Sink Nanoapp S.
+  TestNanoappInfo infoS = {.name = "SinkS", .id = 0x1236};
+  auto appS = MakeUnique<DataFlowTestApp>(dummyDataFlowId, infoS);
+  appS->setValidateSourceOnSinkEvents(false);
+  appS->setAlertCount(&alertCount);
+  uint64_t appIdS = loadNanoapp(std::move(appS));
+  ASSERT_NE(getNanoappByAppId(appIdS), nullptr);
+
+  // 2. Load Source Nanoapp A and set target sink to S.
+  TestNanoappInfo infoA = {.name = "SourceA", .id = 0x1234};
+  auto appA = MakeUnique<DataFlowTestApp>(dataFlowId1, infoA);
+  appA->setTargetSink(ChreMessageHubManager::kChreMessageHubId, appIdS);
+  appA->setAlertCount(&alertCount);
+  uint64_t appIdA = loadNanoapp(std::move(appA));
+  ASSERT_NE(getNanoappByAppId(appIdA), nullptr);
+
+  // 3. Source A creates data flow.
+  sendEventToNanoappAndWait(appIdA, TEST_CREATE_FIXED_DATA_FLOW,
+                            CHRE_EVENT_DATA_FLOW_CREATED);
+  EXPECT_NE(dataFlowId1, CHRE_DATA_FLOW_ID_INVALID);
+
+  // 4. Source A adds Sink S with periodic policy (200 ms).
+  sendEventToNanoappAndWait(appIdA, TEST_SOURCE_ADD_SINK_PERIODIC,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_CREATED);
+  sendEventToNanoappAndWait(appIdS, TEST_SINK_ENABLE, TEST_SINK_ENABLE);
+
+  // 5. Push data so there are writes since last notify.
+  sendEventToNanoappAndWait(appIdA, TEST_SOURCE_PUSH, TEST_SOURCE_PUSH);
+
+  // Advance time by 200 ms to trigger initial periodic notification.
+  currentTime = currentTime + Milliseconds(200);
+  overrideMonotonicTime(currentTime);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_ALERT);
+  EXPECT_EQ(alertCount.load(), 1);
+
+  // 6. Update sink policy to a new period (500 ms).
+  sendEventToNanoappAndWait(
+      appIdA, TEST_SOURCE_CONFIGURE_SINK_PERIODIC_UPDATE,
+      TEST_SOURCE_CONFIGURE_SINK_PERIODIC_UPDATE);
+
+  // Push new data.
+  sendEventToNanoappAndWait(appIdA, TEST_SOURCE_PUSH, TEST_SOURCE_PUSH);
+
+  // Advance time by 200 ms and check that no alert is triggered yet.
+  currentTime = currentTime + Milliseconds(200);
+  overrideMonotonicTime(currentTime);
+  sendEventToNanoappAndWait(appIdA, TEST_FLUSH, TEST_FLUSH);
+  EXPECT_EQ(alertCount.load(), 1);
+
+  // Advance time by remaining 300 ms (total 500 ms) to trigger updated
+  // periodic notification.
+  currentTime = currentTime + Milliseconds(300);
+  overrideMonotonicTime(currentTime);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_ALERT);
+  EXPECT_EQ(alertCount.load(), 2);
+
+  // 7. Final step: update sink to NEVER notify policy and verify no
+  // notifications are received.
+  sendEventToNanoappAndWait(appIdA, TEST_SOURCE_CONFIGURE_SINK_NEVER,
+                            TEST_SOURCE_CONFIGURE_SINK_NEVER);
+
+  // Push data.
+  sendEventToNanoappAndWait(appIdA, TEST_SOURCE_PUSH, TEST_SOURCE_PUSH);
+
+  // Advance time by 1000 ms.
+  currentTime = currentTime + Milliseconds(1000);
+  overrideMonotonicTime(currentTime);
+
+  sendEventToNanoappAndWait(appIdA, TEST_FLUSH, TEST_FLUSH);
+  EXPECT_EQ(alertCount.load(), 2);
 }
 
 TEST_F(DataFlowTest, SourceReserveAndCommit) {

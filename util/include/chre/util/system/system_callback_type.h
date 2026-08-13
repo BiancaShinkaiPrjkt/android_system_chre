@@ -98,6 +98,7 @@ enum class SystemCallbackType : uint16_t {
   DataFlowStoppedEvent,
   DataFlowAlertEvent,
   DataFlowSinkRegisteredWithMessageEvent,
+  DataFlowNotifierEvent,
   SharedDataRegionInvalidated,
   SensorConfigureComplete,
   SensorConfigureTimeout,
