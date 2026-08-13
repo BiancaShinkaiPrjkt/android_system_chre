@@ -87,7 +87,7 @@ void LogBuffer::handleBtLog(BtSnoopDirection direction, uint32_t timestampMs,
         "Error meessage size needs to be smaller than max log length");
     logLen = static_cast<uint8_t>(sizeof(kBtSnoopLogGenericErrorMsg));
     copyLogToBuffer(LogBufferLogLevel::INFO, timestampMs,
-                    kBtSnoopLogGenericErrorMsg, logLen, LogType::BLUETOOTH);
+                    kBtSnoopLogGenericErrorMsg, logLen, LogType::STRING);
   }
   dispatch();
 }
@@ -330,7 +330,7 @@ void LogBuffer::copyLogToBuffer(LogBufferLogLevel level, uint32_t timestampMs,
                          instanceId);
 }
 
-void LogBuffer::discardExcessOldLogsLocked(uint8_t currentLogLen) {
+void LogBuffer::discardExcessOldLogsLocked(size_t currentLogLen) {
   size_t totalLogSize = kLogDataOffset + currentLogLen;
   while (mBufferDataSize + totalLogSize > mBufferMaxSize) {
     mNumLogsDropped++;

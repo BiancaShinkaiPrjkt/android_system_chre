@@ -124,6 +124,16 @@ class ProducerPeerBase {
     return internal::getPendingWrite(*desc);
   }
 
+  pw::Status updateBaseIndex(internal::ShadowBlockNode *node,
+                             uint32_t newBaseIndex) {
+    return mProducer.updateBaseIndex(node, newBaseIndex);
+  }
+
+  pw::Status updateSkipIndex(internal::ShadowBlockNode *node,
+                             uint32_t newSkipIndex) {
+    return mProducer.updateSkipIndex(node, newSkipIndex);
+  }
+
   template <typename Fn, typename... Args>
   void forAllConsumers(uint16_t excludeMask, const Fn &fn, Args... args) {
     this->mProducer.forAllConsumers(excludeMask, fn, args...);
@@ -4023,6 +4033,94 @@ TEST_F(QueueTest, UntypedConsumerCreateValidation) {
     EXPECT_EQ(remoteConsumer->getElementSize(), sizeof(int));
     EXPECT_EQ(remoteConsumer->getElementAlignment(), alignof(int));
   }
+}
+
+TEST_F(QueueTest, UpdateBaseIndexNullNodeAsserts) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  EXPECT_DEATH_IF_SUPPORTED((void)peer.updateBaseIndex(nullptr, 0), "");
+}
+
+TEST_F(QueueTest, UpdateBaseIndexNullBlockHeaderAsserts) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  internal::ShadowBlockNode nodeWithNullHeader{};
+  nodeWithNullHeader.blockHeader = nullptr;
+
+  EXPECT_DEATH_IF_SUPPORTED((void)peer.updateBaseIndex(&nodeWithNullHeader, 0),
+                            "");
+}
+
+TEST_F(QueueTest, UpdateSkipIndexNullNodeAsserts) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  EXPECT_DEATH_IF_SUPPORTED((void)peer.updateSkipIndex(nullptr, 0), "");
+}
+
+TEST_F(QueueTest, UpdateSkipIndexNullBlockHeaderAsserts) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  internal::ShadowBlockNode nodeWithNullHeader{};
+  nodeWithNullHeader.blockHeader = nullptr;
+
+  EXPECT_DEATH_IF_SUPPORTED((void)peer.updateSkipIndex(&nodeWithNullHeader, 0),
+                            "");
+}
+
+TEST_F(QueueTest, UpdateBaseIndexSuccess) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  auto *curr = peer.currBlock();
+  ASSERT_NE(curr, nullptr);
+  ASSERT_NE(curr->blockHeader, nullptr);
+
+  EXPECT_EQ(peer.updateBaseIndex(curr, 0), pw::OkStatus());
+  EXPECT_EQ(curr->baseIndex, 0u);
+  EXPECT_EQ(::chre::AtomicUint32Ref(curr->blockHeader->baseIndex).load(), 0u);
+}
+
+TEST_F(QueueTest, UpdateBaseIndexDetectsCorruption) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  auto *curr = peer.currBlock();
+  ASSERT_NE(curr, nullptr);
+  ASSERT_NE(curr->blockHeader, nullptr);
+
+  ::chre::AtomicUint32Ref(curr->blockHeader->baseIndex).store(4);
+  EXPECT_EQ(peer.updateBaseIndex(curr, 0), pw::Status::Internal());
+}
+
+TEST_F(QueueTest, UpdateSkipIndexSuccess) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  auto *curr = peer.currBlock();
+  ASSERT_NE(curr, nullptr);
+  ASSERT_NE(curr->blockHeader, nullptr);
+
+  EXPECT_EQ(peer.updateSkipIndex(curr, kBlockCapacity), pw::OkStatus());
+  EXPECT_EQ(curr->skipIndex, kBlockCapacity);
+  EXPECT_EQ(::chre::AtomicUint32Ref(curr->blockHeader->skipIndex).load(),
+            kBlockCapacity);
+}
+
+TEST_F(QueueTest, UpdateSkipIndexDetectsCorruption) {
+  initLocalProducer(kEmptyLocalNotifyArgs);
+  ProducerPeer<int> peer(*mProducer);
+
+  auto *curr = peer.currBlock();
+  ASSERT_NE(curr, nullptr);
+  ASSERT_NE(curr->blockHeader, nullptr);
+
+  ::chre::AtomicUint32Ref(curr->blockHeader->skipIndex).store(0);
+  EXPECT_EQ(peer.updateSkipIndex(curr, kBlockCapacity),
+            pw::Status::Internal());
 }
 
 }  // namespace

@@ -503,6 +503,73 @@ TEST(LogBuffer, GetLogDataLengthTest) {
             LogBuffer::kNanoappTokenizedLogOffset + kLogPayloadSize);
 }
 
+TEST(LogBuffer, BtSnoopLogTooLarge) {
+  char buffer[kDefaultBufferSize];
+  constexpr size_t kOutBufferSize = 200;
+  char outBuffer[kOutBufferSize];
+  TestLogBufferCallback callback;
+  LogBuffer logBuffer(&callback, buffer, kDefaultBufferSize);
+
+  // CHRE does not support partial/truncated BT snoop log packets. Verify that
+  // BT logs exceeding kLogMaxSize fall back to logging an error message as
+  // LogType::STRING.
+  std::vector<uint8_t> testData(LogBuffer::kLogMaxSize, 0x77);
+  logBuffer.handleBtLog(BtSnoopDirection::INCOMING_FROM_BT_CONTROLLER, 0,
+                        testData.data(), testData.size());
+
+  size_t numLogsDropped;
+  size_t bytesCopied =
+      logBuffer.copyLogs(outBuffer, kOutBufferSize, &numLogsDropped);
+
+  const char *logStr = outBuffer + LogBuffer::kLogDataOffset;
+  size_t logStrLen = strlen(logStr);
+
+  EXPECT_GT(logStrLen, 0);
+  EXPECT_GT(bytesCopied, LogBuffer::kLogDataOffset);
+
+  // Log metadata upper nibble encodes the LogType.
+  EXPECT_EQ(static_cast<uint8_t>(outBuffer[0]) >> 4,
+            static_cast<uint8_t>(LogType::STRING));
+  EXPECT_EQ(
+      logBuffer.getLogDataLength(LogBuffer::kLogDataOffset, LogType::STRING),
+      logStrLen + LogBuffer::kStringLogOverhead);
+}
+
+void fillLogBuffer(LogBuffer &logBuffer, size_t numLogs, size_t logSize) {
+  size_t payloadSize =
+      logSize - LogBuffer::kLogDataOffset - LogBuffer::kStringLogOverhead;
+  std::string fillLogStr(payloadSize, 'a');
+  for (size_t i = 0; i < numLogs; i++) {
+    logBuffer.handleLog(LogBufferLogLevel::INFO, 0, fillLogStr.c_str());
+  }
+}
+
+TEST(LogBuffer, BtSnoopLogNearMaxLenDiscardExcessOldLogs) {
+  char buffer[kDefaultBufferSize];
+  TestLogBufferCallback callback;
+  LogBuffer logBuffer(&callback, buffer, kDefaultBufferSize);
+
+  constexpr size_t kStringLogSize = 100;
+  constexpr size_t kNumInitialLogs = 9;
+  constexpr size_t kBtLogPayloadSize = LogBuffer::kLogMaxSize - 1;
+  constexpr size_t kCurrentLogLen =
+      kBtLogPayloadSize + LogBuffer::kBtSnoopLogOffset;
+
+  static_assert(
+      kCurrentLogLen > UINT8_MAX,
+      "kCurrentLogLen (256 B) must exceed UINT8_MAX (255 B) for size_t overflow test");
+
+  fillLogBuffer(logBuffer, kNumInitialLogs, kStringLogSize);
+
+  std::vector<uint8_t> testBtData(kBtLogPayloadSize, 0xAB);
+  logBuffer.handleBtLog(BtSnoopDirection::INCOMING_FROM_BT_CONTROLLER, 0,
+                        testBtData.data(), testBtData.size());
+
+  // Verify older logs were discarded to fit the large BT log without overflow.
+  EXPECT_GT(logBuffer.getNumLogsDropped(), 0);
+  EXPECT_LE(logBuffer.getBufferSize(), kDefaultBufferSize);
+}
+
 // TODO(srok): Add multithreaded tests
 
 }  // namespace chre

@@ -953,11 +953,12 @@ class ProducerBase {
 
   std::optional<pw::allocator::AllocatorAsPool> mDefaultConsumerDescPool;
 
-  ProducerDesc *mDesc;
-  ShadowBlockNode *mTailBlock;  // The block containing the write index.
+  ProducerDesc *mDesc = nullptr;
+  // The block containing the write index.
+  ShadowBlockNode *mTailBlock = nullptr;
   // The block in which the producer is currently reserving. This may be the
   // same as mTailBlock.
-  ShadowBlockNode *mCurrBlock;
+  ShadowBlockNode *mCurrBlock = nullptr;
   // Set to a block after which other blocks were de-allocated and cleared after
   // returning to and then leaving the same block. Skipping from this block
   // could overwrite what was the new next block in such a way that a slow

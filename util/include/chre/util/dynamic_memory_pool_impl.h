@@ -25,14 +25,15 @@
 
 #include "chre/platform/assert.h"
 #include "chre/platform/log.h"
-#include "chre/platform/memory.h"
-#include "chre/platform/shared/memory.h"
+#include "pw_allocator/allocator.h"
+#include "pw_allocator/layout.h"
 
 namespace chre {
 
 template <typename ElementType>
-DynamicMemoryPool<ElementType>::DynamicMemoryPool(size_t size, bool useDram)
-    : mSize(size), mUseDram(useDram) {
+DynamicMemoryPool<ElementType>::DynamicMemoryPool(size_t size,
+                                                  pw::Allocator &allocator)
+    : mSize(size), mAllocator(allocator) {
   if (mSize == 0) {
     return;
   }
@@ -40,34 +41,20 @@ DynamicMemoryPool<ElementType>::DynamicMemoryPool(size_t size, bool useDram)
   mNumActiveTrackerBlocks =
       mSize / kBitSizeOfUInt32 + (mSize % kBitSizeOfUInt32 == 0 ? 0 : 1);
 
-  size_t blocksSize = sizeof(MemoryPoolBlock) * mSize;
-  if (mUseDram) {
-    mBlocks = static_cast<MemoryPoolBlock *>(chre::memoryAllocDram(blocksSize));
-  } else {
-    mBlocks = static_cast<MemoryPoolBlock *>(chre::memoryAlloc(blocksSize));
-  }
+  mBlocks = static_cast<MemoryPoolBlock *>(
+      mAllocator.Allocate(pw::allocator::Layout::Of<MemoryPoolBlock[]>(mSize)));
 
   if (mBlocks == nullptr) {
     LOG_OOM();
     return;
   }
 
-  size_t trackerSize = sizeof(uint32_t) * mNumActiveTrackerBlocks;
-  if (mUseDram) {
-    mActiveTrackerBlocks =
-        static_cast<uint32_t *>(chre::memoryAllocDram(trackerSize));
-  } else {
-    mActiveTrackerBlocks =
-        static_cast<uint32_t *>(chre::memoryAlloc(trackerSize));
-  }
+  mActiveTrackerBlocks = static_cast<uint32_t *>(mAllocator.Allocate(
+      pw::allocator::Layout::Of<uint32_t[]>(mNumActiveTrackerBlocks)));
 
   if (mActiveTrackerBlocks == nullptr) {
     LOG_OOM();
-    if (mUseDram) {
-      chre::memoryFreeDram(mBlocks);
-    } else {
-      chre::memoryFree(mBlocks);
-    }
+    mAllocator.Deallocate(mBlocks);
     mBlocks = nullptr;
     return;
   }
@@ -104,13 +91,8 @@ DynamicMemoryPool<ElementType>::~DynamicMemoryPool() {
     }
   }
 
-  if (mUseDram) {
-    chre::memoryFreeDram(mBlocks);
-    chre::memoryFreeDram(mActiveTrackerBlocks);
-  } else {
-    chre::memoryFree(mBlocks);
-    chre::memoryFree(mActiveTrackerBlocks);
-  }
+  mAllocator.Deallocate(mBlocks);
+  mAllocator.Deallocate(mActiveTrackerBlocks);
 }
 
 template <typename ElementType>

@@ -243,26 +243,26 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         struct chreHostEndpointInfo info = {};
         info.hostEndpointId = connectedMessage->host_endpoint();
         info.hostEndpointType = connectedMessage->type();
-        if (connectedMessage->package_name() != nullptr &&
-            connectedMessage->package_name()->size() > 0) {
+        const char *packageName =
+            getStringFromByteVector(connectedMessage->package_name());
+        if (packageName != nullptr && strlen(packageName) > 0) {
           info.isNameValid = true;
           size_t copyLen =
-              MIN(connectedMessage->package_name()->size(),
+              MIN(strlen(packageName),
                   static_cast<size_t>(CHRE_MAX_ENDPOINT_NAME_LEN - 1));
-          memcpy(&info.packageName[0], connectedMessage->package_name()->data(),
-                 copyLen);
+          memcpy(&info.packageName[0], packageName, copyLen);
           info.packageName[copyLen] = '\0';
         } else {
           info.isNameValid = false;
         }
-        if (connectedMessage->attribution_tag() != nullptr &&
-            connectedMessage->attribution_tag()->size() > 0) {
+        const char *attributionTag =
+            getStringFromByteVector(connectedMessage->attribution_tag());
+        if (attributionTag != nullptr && strlen(attributionTag) > 0) {
           info.isTagValid = true;
           size_t copyLen =
-              MIN(connectedMessage->attribution_tag()->size(),
+              MIN(strlen(attributionTag),
                   static_cast<size_t>(CHRE_MAX_ENDPOINT_TAG_LEN - 1));
-          memcpy(&info.attributionTag[0],
-                 connectedMessage->attribution_tag()->data(), copyLen);
+          memcpy(&info.attributionTag[0], attributionTag, copyLen);
           info.attributionTag[copyLen] = '\0';
         } else {
           info.isTagValid = false;

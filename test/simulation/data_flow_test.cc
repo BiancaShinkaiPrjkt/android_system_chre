@@ -732,6 +732,37 @@ class DataFlowTest : public SingleThreadTestBase {
     sendEventToNanoappAndWait(appId, TEST_SINK_GET_STATE_OK,
                               TEST_SINK_GET_STATE_OK);
   }
+
+  uint64_t loadAppAndCreateDataFlow(uint32_t &dataFlowId, const char *name,
+                                    uint64_t id, uint16_t createEvent,
+                                    uint64_t targetHubId = 0,
+                                    uint64_t targetEndpointId = 0) {
+    TestNanoappInfo info = {.name = name, .id = id};
+    auto app = MakeUnique<DataFlowTestApp>(dataFlowId, info);
+    if (targetHubId != 0 || targetEndpointId != 0) {
+      app->setTargetSink(targetHubId, targetEndpointId);
+    }
+    uint64_t appId = loadNanoapp(std::move(app));
+    EXPECT_NE(getNanoappByAppId(appId), nullptr);
+    sendEventToNanoappAndWait(appId, createEvent, CHRE_EVENT_DATA_FLOW_CREATED);
+    EXPECT_NE(dataFlowId, CHRE_DATA_FLOW_ID_INVALID);
+    return appId;
+  }
+
+  void setupMockMessageHub(const std::vector<EndpointInfo> &endpoints) {
+    mHubCallback =
+        pw::MakeRefCounted<testing::NiceMock<MockMessageHubCallbackV2>>();
+    for (const auto &endpoint : endpoints) {
+      EXPECT_CALL(*mHubCallback, getEndpointInfo(endpoint.id))
+          .WillRepeatedly(Return(endpoint));
+    }
+    mMessageHub = MessageRouterSingleton::get()->registerMessageHubV2(
+        {.id = kTestHubId,
+         .name = "HOST_HUB",
+         .sharedDataCapabilities = {.dataFlowsSupported = true}},
+        mHubCallback);
+    EXPECT_TRUE(mMessageHub.has_value());
+  }
 };
 
 TEST_F(DataFlowTest, CreateAndDestroyFixedSizeDataFlow) {
@@ -1676,6 +1707,100 @@ TEST_F(DataFlowTest, SinkMetadataRegionInvalidated) {
       .invalidateRegion(lastAllocatedRegionId);
 
   waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
+
+  // Clean up.
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(false);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(false);
+}
+
+TEST_F(DataFlowTest, MultipleDataFlowsSharedRegionInvalidated) {
+  uint32_t dataFlowId1 = CHRE_DATA_FLOW_ID_INVALID;
+  uint32_t dataFlowId2 = CHRE_DATA_FLOW_ID_INVALID;
+  uint32_t dataFlowId3 = CHRE_DATA_FLOW_ID_INVALID;
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(false);
+
+  loadAppAndCreateDataFlow(dataFlowId1, "DataFlowTest1", 0x1234,
+                           TEST_CREATE_FIXED_DATA_FLOW);
+  loadAppAndCreateDataFlow(dataFlowId2, "DataFlowTest2", 0x1235,
+                           TEST_CREATE_FIXED_DATA_FLOW_2);
+  loadAppAndCreateDataFlow(dataFlowId3, "DataFlowTest3", 0x1236,
+                           TEST_CREATE_DATA_FLOW_TO_HOST);
+
+  int32_t regionId = EventLoopManagerSingleton::get()
+                         ->getSharedDataRegionManager()
+                         .getLastAllocatedRegionId();
+
+  // Invalidate the shared region.
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .invalidateRegion(regionId);
+
+  // Wait for all three data flows to be invalidated.
+  waitForEvent(CHRE_EVENT_DATA_FLOW_INVALIDATED);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_INVALIDATED);
+  waitForEvent(CHRE_EVENT_DATA_FLOW_INVALIDATED);
+}
+
+TEST_F(DataFlowTest, MultipleDataFlowsSinkMetadataRegionInvalidated) {
+  uint32_t dataFlowId1 = CHRE_DATA_FLOW_ID_INVALID;
+  uint32_t dataFlowId2 = CHRE_DATA_FLOW_ID_INVALID;
+
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setUseNewRegionEachTime(true);
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .setSinkOnHubRequiresSeparateMetadataRegion(true);
+
+  uint64_t appId1 = loadAppAndCreateDataFlow(
+      dataFlowId1, "DataFlowTest1", 0x1234, TEST_CREATE_FIXED_DATA_FLOW,
+      kTestHubId, kTestEndpointId);
+  uint64_t appId2 = loadAppAndCreateDataFlow(
+      dataFlowId2, "DataFlowTest2", 0x1235, TEST_CREATE_FIXED_DATA_FLOW_2,
+      kTestHubId, kTestEndpointId + 1);
+
+  // Set up mock message hub for the sinks.
+  std::vector<EndpointInfo> endpoints = {
+      EndpointInfo(kTestEndpointId, "test_endpoint1", 1,
+                   EndpointType::HOST_NATIVE, 0),
+      EndpointInfo(kTestEndpointId + 1, "test_endpoint2", 1,
+                   EndpointType::HOST_NATIVE, 0)};
+  setupMockMessageHub(endpoints);
+
+  // Add sinks
+  sendEventToNanoappAndWait(appId1, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+  int32_t sink1RegionId = EventLoopManagerSingleton::get()
+                              ->getSharedDataRegionManager()
+                              .getLastAllocatedRegionId();
+
+  sendEventToNanoappAndWait(appId2, TEST_SOURCE_ADD_SINK_NO_MESSAGE,
+                            CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE);
+  int32_t sink2RegionId = EventLoopManagerSingleton::get()
+                              ->getSharedDataRegionManager()
+                              .getLastAllocatedRegionId();
+
+  EXPECT_NE(sink1RegionId, sink2RegionId);
+
+  // Invalidate the first sink's metadata region.
+  EventLoopManagerSingleton::get()
+      ->getSharedDataRegionManager()
+      .invalidateRegion(sink1RegionId);
+
+  // Wait for the first sink to be stopped.
+  waitForEvent(CHRE_EVENT_DATA_FLOW_SINK_STOPPED);
+
+  // The second sink should still be active. We can test this by checking its
+  // capacity.
+  sendEventToNanoappAndWait(appId2, TEST_SOURCE_GET_CAPACITY_EMPTY,
+                            TEST_SOURCE_GET_CAPACITY_EMPTY);
 
   // Clean up.
   EventLoopManagerSingleton::get()

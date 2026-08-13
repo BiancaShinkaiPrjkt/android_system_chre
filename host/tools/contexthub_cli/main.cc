@@ -27,6 +27,11 @@
 using namespace android::chre::contexthub_cli;
 
 void executeCommand(const std::vector<std::string> &cmdLine) {
+  if (cmdLine.empty()) {
+    std::cout << "A command is expected." << std::endl;
+    CommandHelper::printUsage<DirectCommandFunction>(kAllDirectCommands);
+    return;
+  }
   if (auto func = CommandHelper::parseCommand<DirectCommandFunction>(
           cmdLine, kAllDirectCommands)) {
     func(cmdLine);
