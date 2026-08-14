@@ -1230,8 +1230,8 @@ pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
     return pw::Status::ResourceExhausted();
   }
   // Attempt to allocate a ConsumerNode using mLocalAllocator.
-  auto *node =
-      mLocalAllocator->New<internal::ConsumerNode>(id, region, desc, policy);
+  auto *node = mLocalAllocator->New<internal::ConsumerNode>(id, region, this,
+                                                            desc, policy);
   if (!node) {
     region.pool->Deallocate(desc);
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerNode");
@@ -1267,29 +1267,27 @@ pw::Status ProducerBase::updateConsumerPolicy(const RemoteEndpointId &id,
                                               ConsumerPolicy newPolicy) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkPolicy(newPolicy));
-  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
-    if (!std::memcmp(&node->id, &id, sizeof(id))) {
+  for (auto it = mConsumerList.begin(); it != mConsumerList.end();) {
+    auto &node = static_cast<ConsumerNode &>(*it);
+    if (!std::memcmp(&node.id, &id, sizeof(id))) {
       // Only modify periodic notification configuration if the consumer is
       // initialized.
-      auto sourceFlags =
-          ::chre::AtomicUint32Ref(node->desc->sourceFlags).load();
-      auto sinkFlags = ::chre::AtomicUint32Ref(node->desc->sinkFlags).load();
+      auto sourceFlags = ::chre::AtomicUint32Ref(node.desc->sourceFlags).load();
+      auto sinkFlags = ::chre::AtomicUint32Ref(node.desc->sinkFlags).load();
+      bool wasOrIsPeriodic =
+          node.policy.notification == NotificationPolicy::kPeriodic ||
+          newPolicy.notification == NotificationPolicy::kPeriodic;
+      node.policy = newPolicy;
       if (internal::getAndCheckProducerFlags(sourceFlags, sinkFlags) !=
               ProducerFlags::kPendingInit &&
-          mDataNotifier->supportsPeriodic()) {
-        if (newPolicy.notification == NotificationPolicy::kPeriodic) {
-          mDataNotifier->updatePeriod(*this, *node, newPolicy.data);
-        } else if (node->policy.notification == NotificationPolicy::kPeriodic) {
-          // Switching from a periodic policy, disable it.
-          mDataNotifier->updatePeriod(*this, *node, /*periodMs=*/{});
-        }
+          mDataNotifier->supportsPeriodic() && wasOrIsPeriodic) {
+        mDataNotifier->updatePeriod(node);
       }
-      node->policy = newPolicy;
-      node->desc->isOverwritable =
+      node.desc->isOverwritable =
           newPolicy.overwrite == OverwritePolicy::kAllowed;
       return pw::OkStatus();
     }
-    ++node;
+    ++it;
   }
   PW_LOG_ERROR("ProducerBase::updateConsumerPolicy: Consumer not found");
   return pw::Status::NotFound();
@@ -1304,16 +1302,17 @@ pw::Result<size_t> ProducerBase::pruneConsumers(
 
   size_t prunedCount = 0;
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
-    if (match(node->id)) {
+  for (auto it = mConsumerList.begin(); it != mConsumerList.end();) {
+    auto &node = static_cast<ConsumerNode &>(*it);
+    if (match(node.id)) {
       // If the consumer is matched, mark it disconnected and remove it.
-      setConsumerFlag(*node,
-                      ::chre::AtomicUint32Ref(node->desc->sourceFlags).load(),
+      setConsumerFlag(node,
+                      ::chre::AtomicUint32Ref(node.desc->sourceFlags).load(),
                       ProducerFlags::kDisconnected);
-      eraseConsumerNode(node);
+      eraseConsumerNode(it);
       prunedCount++;
     } else {
-      ++node;
+      ++it;
     }
   }
   return prunedCount;
@@ -1351,7 +1350,7 @@ bool ProducerBase::isFlagInMask(ConsumerNode &node, uint32_t producerFlags,
           notifyConsumer(node);
         }
         if (mDataNotifier->supportsPeriodic()) {
-          mDataNotifier->updatePeriod(*this, node, node.policy.data);
+          mDataNotifier->updatePeriod(node);
         }
       }
       ::chre::AtomicUint32Ref(node.desc->sourceFlags)
@@ -1364,21 +1363,22 @@ bool ProducerBase::isFlagInMask(ConsumerNode &node, uint32_t producerFlags,
   return !!(static_cast<uint16_t>(producerFlags) & producerMask);
 }
 
-void ProducerBase::eraseConsumerNode(ConsumerList::iterator &node) {
+void ProducerBase::eraseConsumerNode(ConsumerList::iterator &it) {
   // Remove the node from all containers.
-  auto *nodePtr = &*node;
-  if (node->policy.notification == NotificationPolicy::kPeriodic &&
+  auto &node = static_cast<ConsumerNode &>(*it);
+  if (node.policy.notification == NotificationPolicy::kPeriodic &&
       mDataNotifier->supportsPeriodic()) {
     // Remove this consumer from any tracking in the DataNotifier
     // implementation.
-    mDataNotifier->updatePeriod(*this, *node, /*periodMs=*/{});
+    node.policy.notification = NotificationPolicy::kNever;
+    mDataNotifier->updatePeriod(node);
   }
-  node = mConsumerList.erase(node);
+  it = mConsumerList.erase(it);
   // TODO(b/449573761): Remove the consumer from any other containers it
   // may be present in.
   // Delete the descriptor and node.
-  nodePtr->region.pool->Delete(nodePtr->desc);
-  mLocalAllocator->Delete(nodePtr);
+  node.region.pool->Delete(node.desc);
+  mLocalAllocator->Delete(&node);
 }
 
 pw::Status ProducerBase::checkPolicy(ConsumerPolicy policy) {
@@ -2271,7 +2271,6 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
       [&](internal::ConsumerNode &node, uint32_t /*producerFlags*/,
           uint32_t tail) {
         ::chre::AtomicUint32Ref(node.writesSinceLastNotify).fetch_increment();
-        auto policyData = node.policy.data;
         switch (node.policy.notification) {
           case NotificationPolicy::kNever:
             break;
@@ -2279,11 +2278,11 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
             // Check that either the queue is local or the remote endpoint is
             // active. Then check that the low watermark has been reached.
             if ((!producer.mRemoteNotifyFn || isActive(node.id))) {
-              notifyIfAtWatermark(producer, tail, policyData, node);
+              notifyIfAtWatermark(tail, node);
             }
             break;
           case NotificationPolicy::kHighWaterMark:
-            notifyIfAtWatermark(producer, tail, policyData, node);
+            notifyIfAtWatermark(tail, node);
             break;
           case NotificationPolicy::kStreaming:
             producer.notifyConsumer(node);
@@ -2302,12 +2301,12 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
       tail);
 }
 
-void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
-                                       uint32_t writeIndex, uint32_t policyData,
+void DataNotifier::notifyIfAtWatermark(uint32_t writeIndex,
                                        internal::ConsumerNode &consumer) {
   // Calculate the threshold in bytes from the policy data and queue
   // configuration.
-  uint32_t threshold = policyData;
+  auto &producer = *consumer.producer;
+  uint32_t threshold = consumer.policy.data;
   if (producer.mQueue->elementConfig.getTag() ==
       internal::ElementConfig::Tag::fixedSize) {
     threshold *= producer.mQueue->elementConfig

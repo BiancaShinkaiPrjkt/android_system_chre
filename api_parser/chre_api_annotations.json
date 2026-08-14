@@ -47,8 +47,10 @@
             "annotation": "var_len_array",
             "length_field": "cellInfoCount",
             "is_optional": true,
-            "pass_discriminator_decode": "((const struct ChppWwanCellInfo *)&((const uint8_t *)in)[in->cells.offset])[i].cellInfoType",
-            "pass_discriminator_encode": "in->cells[i].cellInfoType"
+            "discriminator_source": {
+              "array": "cells",
+              "field": "cellInfoType"
+            }
           }
         ]
       },
@@ -132,6 +134,16 @@
                 "nr"
               ]
             ]
+          }
+        ]
+      },
+      {
+        "name": "chreWwanExtCellInfoPerRat",
+        "annotations": [
+          {
+            "field": "reserved",
+            "annotation": "fixed_value",
+            "value": "0"
           }
         ]
       },

@@ -44,6 +44,10 @@ class ProducerPeerBase {
  public:
   explicit ProducerPeerBase(ProducerType &producer) : mProducer(producer) {}
 
+  internal::ProducerBase *producerBase() const {
+    return static_cast<internal::ProducerBase *>(&mProducer);
+  }
+
   internal::ShadowBlockNode *currBlock() const {
     return mProducer.mCurrBlock;
   }
@@ -3596,12 +3600,13 @@ TEST_F(QueueTest, DebugAccessors) {
 
   auto it = consumers.begin();
   ASSERT_NE(it, consumers.end());
-  EXPECT_EQ(it->id.aidlId.hubId, getId(1).aidlId.hubId);
-  EXPECT_EQ(it->id.aidlId.endpointId, getId(1).aidlId.endpointId);
-  EXPECT_EQ(it->policy.notification, NotificationPolicy::kHighWaterMark);
-  EXPECT_EQ(it->policy.watermark, 5u);
-  EXPECT_EQ(it->policy.overwrite, OverwritePolicy::kDisallowed);
-  EXPECT_NE(it->desc, nullptr);
+  const auto &node = static_cast<const internal::ConsumerNode &>(*it);
+  EXPECT_EQ(node.id.aidlId.hubId, getId(1).aidlId.hubId);
+  EXPECT_EQ(node.id.aidlId.endpointId, getId(1).aidlId.endpointId);
+  EXPECT_EQ(node.policy.notification, NotificationPolicy::kHighWaterMark);
+  EXPECT_EQ(node.policy.watermark, 5u);
+  EXPECT_EQ(node.policy.overwrite, OverwritePolicy::kDisallowed);
+  EXPECT_NE(node.desc, nullptr);
 }
 
 /** Derived DataNotifier implementation for testing NotificationPolicy::kPeriodic. */
@@ -3613,21 +3618,22 @@ class TestPeriodicDataNotifier : public TestDataNotifier {
   }
 
   /** Configures or disables the periodic timer for a consumer node based on periodMs. */
-  void updatePeriod(internal::ProducerBase &producer,
-                    internal::ConsumerNode &consumer,
-                    std::optional<uint32_t> periodMs) override {
+  void updatePeriod(internal::ConsumerNode &consumer) override {
     std::lock_guard<std::mutex> lock(mMutex);
     auto it = mTimers.find(&consumer);
-    if (!periodMs.has_value() || *periodMs == 0) {
+    if (consumer.policy.notification != NotificationPolicy::kPeriodic ||
+        consumer.policy.periodMs == 0) {
       if (it != mTimers.end()) {
         it->second->stop();
         mTimers.erase(it);
       }
     } else {
+      uint32_t periodMs = consumer.policy.periodMs;
       if (it != mTimers.end()) {
-        it->second->setPeriod(*periodMs);
+        it->second->setPeriod(periodMs);
       } else {
-        auto timer = std::make_unique<ConsumerTimer>(producer, consumer, *periodMs, *this);
+        auto timer = std::make_unique<ConsumerTimer>(*consumer.producer,
+                                                     consumer, periodMs, *this);
         timer->start();
         mTimers[&consumer] = std::move(timer);
       }
@@ -3644,9 +3650,8 @@ class TestPeriodicDataNotifier : public TestDataNotifier {
   }
 
   /** Triggers a consumer notification out-of-band. */
-  void triggerNotification(internal::ProducerBase &producer,
-                           internal::ConsumerNode &consumer) {
-    notifyConsumer(producer, consumer);
+  void triggerNotification(internal::ConsumerNode &consumer) {
+    notifyConsumer(consumer);
   }
 
  private:
@@ -3683,7 +3688,7 @@ class TestPeriodicDataNotifier : public TestDataNotifier {
           }
           if (std::atomic_ref(mConsumer.writesSinceLastNotify).exchange(0) >
               0) {
-            mNotifier.triggerNotification(mProducer, mConsumer);
+            mNotifier.triggerNotification(mConsumer);
           }
         }
       });
@@ -4033,6 +4038,27 @@ TEST_F(QueueTest, UntypedConsumerCreateValidation) {
     EXPECT_EQ(remoteConsumer->getElementSize(), sizeof(int));
     EXPECT_EQ(remoteConsumer->getElementAlignment(), alignof(int));
   }
+}
+
+TEST(QueueInternalTest, NotifierListNodeEmbeddedMember) {
+  RemoteEndpointId id{};
+  PoolRegion region{};
+  internal::ConsumerPolicy policy{};
+  internal::ConsumerNode node(id, region, nullptr, nullptr, policy);
+
+  static_assert(
+      std::is_base_of_v<internal::ConsumerListNode, internal::ConsumerNode>);
+  static_assert(
+      std::is_base_of_v<internal::NotifierListNode, internal::ConsumerNode>);
+
+  internal::NotifierListNode &notifierNode = node;
+  pw::containers::future::IntrusiveList<internal::NotifierListNode> list;
+  EXPECT_TRUE(list.empty());
+  list.push_back(notifierNode);
+  EXPECT_FALSE(list.empty());
+  EXPECT_EQ(&list.front(), &notifierNode);
+  list.remove(notifierNode);
+  EXPECT_TRUE(list.empty());
 }
 
 TEST_F(QueueTest, UpdateBaseIndexNullNodeAsserts) {
