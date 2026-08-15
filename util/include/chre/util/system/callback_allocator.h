@@ -79,6 +79,11 @@ class CallbackAllocator : public pw::Allocator {
   void RemoveCallbackRecords(MatchFunc matchFunc);
 
  private:
+   bool DoResize([[maybe_unused]] void* ptr,
+                [[maybe_unused]] size_t new_size) override {
+    return false;
+  }
+
   //! The callback called on deallocation
   Callback mCallback;
 

@@ -497,6 +497,10 @@ class HostMessageHubManager : public NonCopyable {
    public:
     void *DoAllocate(Layout layout) override;
     void DoDeallocate(void *ptr) override;
+    bool DoResize([[maybe_unused]] void* ptr,
+                  [[maybe_unused]] size_t new_size) override {
+      return false;
+    }
   };
 
   // Consumes and deallocates all entries in the list. Caller must ensure

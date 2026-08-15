@@ -198,7 +198,7 @@ TEST_F(ChppWwanTest, BackwardsCompatibility_LegacyPayloadZeroCells) {
 TEST_F(ChppWwanTest, BackwardsCompatibility_InvalidLegacyPayloadWhenCapabilitySet) {
   setCapabilities(CHPP_WWAN_DEFAULT_CAPABILITIES | CHRE_WWAN_GET_NR_TIMING_ADVANCE);
 
-  // Try sending legacy payload
+  // Send legacy payload
   size_t legacyTotalSize = sizeof(ChppAppHeader) + kLegacyHeaderSize + kCellDataSize;
   std::vector<uint8_t> legacyBuf(legacyTotalSize, 0);
   fillAppHeader((ChppAppHeader *)legacyBuf.data(), CHPP_WWAN_GET_CELLINFO_ASYNC,
@@ -209,6 +209,12 @@ TEST_F(ChppWwanTest, BackwardsCompatibility_InvalidLegacyPayloadWhenCapabilitySe
   legacyRes->cellInfoCount = 1;
   legacyRes->cells.offset = (uint16_t)kLegacyHeaderSize;
   legacyRes->cells.length = (uint16_t)kCellDataSize;
+
+  // Fill some dummy data in cells (to avoid crash if logic is wrong)
+  ChppWwanCellInfo *cellData = (ChppWwanCellInfo *)(legacyBuf.data() + sizeof(ChppAppHeader) +
+                                                   kLegacyHeaderSize);
+  cellData->timeStamp = 1000000000000ULL; // Large enough
+  cellData->cellInfoType = CHRE_WWAN_CELL_INFO_TYPE_LTE;
 
   prepareCellInfoRequest();
 
@@ -278,14 +284,22 @@ TEST_F(ChppWwanTest, BackwardsCompatibility_NewPayloadWhenCapabilityNotSet) {
   newRes->cells.offset = (uint16_t)kNewHeaderSize;
   newRes->cells.length = (uint16_t)kCellDataSize;
 
+  // Fill some dummy data in cells
+  ChppWwanCellInfo *cellData =
+      (ChppWwanCellInfo *)(newBuf.data() + sizeof(ChppAppHeader) + kNewHeaderSize);
+  cellData->timeStamp = 1000000000000ULL; // Large enough
+  cellData->cellInfoType = CHRE_WWAN_CELL_INFO_TYPE_LTE;
+
   prepareCellInfoRequest();
 
   client->responseDispatchFunctionPtr(endpointState->context, newBuf.data(), newBuf.size());
 
   ASSERT_TRUE(TestCallbacks::callbackCalled);
   ASSERT_NE(TestCallbacks::lastResult, nullptr);
-  EXPECT_EQ(TestCallbacks::lastResult->errorCode, CHRE_ERROR); // Should fail validation
-  EXPECT_EQ(TestCallbacks::lastResult->cellInfoCount, 0);
+  EXPECT_EQ(TestCallbacks::lastResult->errorCode, CHRE_ERROR_NONE); // Should succeed
+  EXPECT_EQ(TestCallbacks::lastResult->cellInfoCount, 1);
+  ASSERT_NE(TestCallbacks::lastResult->cells, nullptr);
+  EXPECT_EQ(TestCallbacks::lastResult->cells[0].cellInfoType, CHRE_WWAN_CELL_INFO_TYPE_LTE);
 }
 
 TEST_F(ChppWwanTest, BackwardsCompatibility_ShortResponse) {

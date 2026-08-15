@@ -380,22 +380,11 @@ static void chppWwanGetCellInfoAsyncResult(
       size_t expectedLenNewWithExt =
           expectedLenNew + cellInfoCount * sizeof(struct ChppWwanExtCellInfo);
 
-      bool nrTimingAdvanceSupported =
-          (clientContext->capabilities & CHRE_WWAN_GET_NR_TIMING_ADVANCE) != 0;
-
-      if (nrTimingAdvanceSupported) {
-        if (len != expectedLenNew && len != expectedLenNewWithExt) {
-          CHPP_LOGE(
-              "Invalid len %" PRIuSIZE " for WWAN (expected %" PRIuSIZE " or %" PRIuSIZE ")",
-              len, expectedLenNew, expectedLenNewWithExt);
-        } else {
-          chre = chppWwanCellInfoResultToChre((const struct ChppWwanCellInfoResult *)buf, len);
-        }
-      } else {
-        // Capability not set, expect old format
-        if (len != expectedLenOld) {
-          CHPP_LOGE("Invalid len %" PRIuSIZE " for legacy WWAN (expected %" PRIuSIZE ")", len,
-                    expectedLenOld);
+      if (len == expectedLenNew || len == expectedLenNewWithExt) {
+        chre = chppWwanCellInfoResultToChre((const struct ChppWwanCellInfoResult *)buf, len);
+      } else if (len == expectedLenOld) {
+        if ((clientContext->capabilities & CHRE_WWAN_GET_NR_TIMING_ADVANCE) != 0) {
+          CHPP_LOGE("Legacy len %" PRIuSIZE " invalid when capability set", len);
         } else {
           const size_t kDataSize = len - kOldHeaderSize;
           const size_t kPaddedTotalSize = kNewHeaderSize + kDataSize;
@@ -427,6 +416,11 @@ static void chppWwanGetCellInfoAsyncResult(
             chppFree(paddedBuf);
           }
         }
+      } else {
+        CHPP_LOGE(
+            "Invalid len %" PRIuSIZE " for WWAN (expected %" PRIuSIZE ", %" PRIuSIZE
+            ", or %" PRIuSIZE ")",
+            len, expectedLenNew, expectedLenNewWithExt, expectedLenOld);
       }
 
       if (chre == NULL) {
