@@ -124,6 +124,18 @@ class HostProtocolHost : public ::chre::HostProtocolCommon {
   static void encodeHubInfoRequest(flatbuffers::FlatBufferBuilder &builder);
 
   /**
+   * Encodes a message to configure dynamically sized memory pools in CHRE
+   *
+   * @param builder A newly constructed FlatBufferBuilder that will be used to
+   *        construct the message
+   * @param sramPoolSize Number of SRAM preloaded nanoapps
+   * @param dramPoolSize Number of DRAM preloaded nanoapps
+   */
+  static void encodeConfigureMemoryPoolsRequest(
+      flatbuffers::FlatBufferBuilder &builder, uint32_t sramPoolSize,
+      uint32_t dramPoolSize);
+
+  /**
    * Encodes a message sending boot debug configuration to CHRE
    *
    * @param builder A newly constructed FlatBufferBuilder that will be used to

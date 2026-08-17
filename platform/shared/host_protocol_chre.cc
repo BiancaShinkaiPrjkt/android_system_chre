@@ -174,6 +174,15 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         break;
       }
 
+      case fbs::ChreMessage::ConfigureMemoryPoolsRequest: {
+        const auto *request =
+            static_cast<const fbs::ConfigureMemoryPoolsRequest *>(
+                container->message());
+        HostMessageHandlers::handleConfigureMemoryPoolsRequest(
+            request->sram_pool_size(), request->dram_pool_size());
+        break;
+      }
+
       case fbs::ChreMessage::HubInfoRequest:
         HostMessageHandlers::handleHubInfoRequest(hostClientId);
         break;
