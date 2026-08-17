@@ -41,14 +41,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import dev.chre.rpc.proto.ChreApiTest.Capabilities;
+import dev.chre.rpc.proto.ChreApiTest.ChreAsyncResult;
 import dev.chre.rpc.proto.ChreApiTest.ChreWifiRequestScanAsyncInput;
 import dev.chre.rpc.proto.ChreApiTest.ChreWifiScanEvent;
 import dev.chre.rpc.proto.ChreApiTest.ChreWifiScanResult;
@@ -169,9 +173,8 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
     private final AtomicLong mChreScanStartTime = new AtomicLong(0);
     private final AtomicLong mChreScanEndTime = new AtomicLong(0);
 
-    private final AtomicReference<CountDownLatch> mChreAsyncResultLatch = new AtomicReference<>();
-    private final AtomicBoolean mChreAsyncResultSuccess = new AtomicBoolean(false);
-    private final AtomicLong mChreAsyncResultErrorCode = new AtomicLong(0);
+    private final AtomicReference<CompletableFuture<ChreAsyncResult>> mChreAsyncResultFuture =
+            new AtomicReference<>();
 
     private static class ScanBatch {
         final List<ChreWifiScanResult> mResults = new ArrayList<>();
@@ -365,21 +368,25 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
             mChreScanBatch = Optional.empty();
         }
 
-        // TODO(b/523301667): Simplify this async operation by using a Future container
-        // (e.g., SettableFuture) instead of managing a CountDownLatch, success AtomicBoolean,
-        // and error code AtomicLong.
-        mChreAsyncResultLatch.set(new CountDownLatch(1));
-        mChreAsyncResultSuccess.set(false);
-        mChreAsyncResultErrorCode.set(0);
+        CompletableFuture<ChreAsyncResult> asyncResultFuture = new CompletableFuture<>();
+        mChreAsyncResultFuture.set(asyncResultFuture);
 
         triggerChreScan(powerMode, enableDfs);
 
         // Wait for async result first
-        if (!mChreAsyncResultLatch.get().await(CHRE_ASYNC_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS)) {
+        ChreAsyncResult asyncResult;
+        try {
+            asyncResult = asyncResultFuture.get(
+                    CHRE_ASYNC_RESULT_TIMEOUT_SEC, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
             throw new ChreTimeoutException("Timeout waiting for CHRE scan async result");
+        } catch (ExecutionException e) {
+            throw new RuntimeException("Error waiting for CHRE scan async result", e);
+        } finally {
+            mChreAsyncResultFuture.set(null);
         }
-        if (!mChreAsyncResultSuccess.get()) {
-            long errorCode = mChreAsyncResultErrorCode.get();
+        if (!asyncResult.getSuccess()) {
+            long errorCode = asyncResult.getErrorCode();
             if (errorCode == CHRE_ERROR_BUSY) {
                 throw new ChreBusyException("CHRE active scan request returned BUSY");
             } else {
@@ -527,12 +534,11 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
                 .that(mApWifiScanSuccess.get()).isTrue();
     }
 
-    private void handleAsyncResult(dev.chre.rpc.proto.ChreApiTest.ChreAsyncResult result) {
+    private void handleAsyncResult(ChreAsyncResult result) {
         if (result.getRequestType() == CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN) {
-            mChreAsyncResultSuccess.set(result.getSuccess());
-            mChreAsyncResultErrorCode.set(result.getErrorCode());
-            if (mChreAsyncResultLatch.get() != null) {
-                mChreAsyncResultLatch.get().countDown();
+            CompletableFuture<ChreAsyncResult> asyncResultFuture = mChreAsyncResultFuture.get();
+            if (asyncResultFuture != null) {
+                asyncResultFuture.complete(result);
             }
         }
     }
