@@ -115,13 +115,98 @@ class CodeGenerator:
 
         return self._get_chpp_type_from_chre(chre_type) + 'WithHeader'
 
+    def _find_member(self, struct_name_or_info, member_name):
+        """Finds a member dictionary by name, resolving the container if a name is provided."""
+        if isinstance(struct_name_or_info, str):
+            struct_info = self.api.structs_and_unions.get(struct_name_or_info)
+        elif isinstance(struct_name_or_info, dict):
+            struct_info = struct_name_or_info
+        else:
+            return None
+        if not struct_info:
+            return None
+        for member in struct_info.get('members', []):
+            if member['name'] == member_name:
+                return member
+        return None
+
+    def _find_annotation(self, member_info, annotation_name):
+        """Finds an annotation dictionary of a given type on a struct member."""
+        if not member_info:
+            return None
+        for ann in member_info.get('annotations', []):
+            if ann['annotation'] == annotation_name:
+                return ann
+        return None
+
+
+    def _resolve_discriminator_source_member(self, parent_struct_info, disc_src):
+        """Resolves the target member referenced by a discriminator_source dict.
+
+        :param parent_struct_info: Struct info dictionary containing the source array
+        :param disc_src: Dict with 'array' and 'field' keys
+        :return: (target_array_member, elem_field_member) if found, (target_array_member, None)
+            if only the array is found, or (None, None) if the array is not found
+        """
+        if not parent_struct_info or not disc_src:
+            return None, None
+        target_array_member = self._find_member(parent_struct_info, disc_src['array'])
+        if not target_array_member:
+            return None, None
+        elem_type = target_array_member.get('nested_type_name', target_array_member['type'])
+        elem_field_member = self._find_member(elem_type, disc_src['field'])
+        return target_array_member, elem_field_member
+
+    def _get_external_discriminator_type_from_source(self, s_info, vla_annotation):
+        """Gets discriminator type from a VLA member's discriminator_source annotation."""
+        disc_src = vla_annotation.get('discriminator_source')
+        if not disc_src:
+            return None
+        _, field_member = self._resolve_discriminator_source_member(s_info, disc_src)
+        if not field_member:
+            return None
+        return getattr(field_member['type'], 'type_spec', str(field_member['type']))
+
+    def _get_vla_encode_discriminator_expr(self, annotation):
+        discriminator_expr = annotation.get('pass_discriminator_encode')
+        if not discriminator_expr and 'discriminator_source' in annotation:
+            disc_src = annotation['discriminator_source']
+            discriminator_expr = 'in->{}[i].{}'.format(disc_src['array'], disc_src['field'])
+        return discriminator_expr
+
+    def _get_vla_decode_discriminator_expr(self, annotation, struct_info, parent_struct_type):
+        discriminator_expr = annotation.get('pass_discriminator_decode')
+        if discriminator_expr or 'discriminator_source' not in annotation:
+            return discriminator_expr
+
+        disc_src = annotation['discriminator_source']
+        target_array_member, _ = self._resolve_discriminator_source_member(struct_info, disc_src)
+        if not target_array_member:
+            raise RuntimeError("Discriminator source array '{}' not found in '{}'".format(
+                disc_src['array'], parent_struct_type))
+
+        target_chpp_type = self._get_chpp_type_from_chre(target_array_member['nested_type_name'])
+        return '((const {} *)&((const uint8_t *)in)[in->{}.offset])[i].{}'.format(
+            target_chpp_type, disc_src['array'], disc_src['field'])
+
+    def _find_fixed_array_for_len_field(self, chre_type, len_member_name):
+        """Finds a non-nested array member corresponding to a length field (e.g. foo for fooLen)."""
+        if not chre_type or chre_type not in self.api.structs_and_unions:
+            return None
+        for m in self.api.structs_and_unions[chre_type]['members']:
+            if self._is_array_type(m['type']) and not m['is_nested_type']:
+                if len_member_name in (m['name'] + 'Len', m['name'] + '_len'):
+                    return m
+        return None
+
     def _get_member_comment(self, member_info):
-        for annotation in member_info['annotations']:
-            if annotation['annotation'] == 'fixed_value':
-                return '  // Input ignored; always set to {}'.format(annotation['value'])
-            elif annotation['annotation'] == 'var_len_array':
-                return '  // References {} instances of {}'.format(
-                    annotation['length_field'], self._get_member_type(member_info))
+        fixed_ann = self._find_annotation(member_info, 'fixed_value')
+        if fixed_ann:
+            return '  // Input ignored; always set to {}'.format(fixed_ann['value'])
+        vla_ann = self._find_annotation(member_info, 'var_len_array')
+        if vla_ann:
+            return '  // References {} instances of {}'.format(
+                vla_ann['length_field'], self._get_member_type(member_info))
         return ''
 
     def _get_inline_anon_chpp_type(self, anon_type_name):
@@ -153,10 +238,12 @@ class CodeGenerator:
         #      underlying_vla_type is False)
         #   3) This is a struct/union type, so use the renamed (CHPP) type name
         #   4) Regular type, e.g. uint32_t, so just use the type spec as-is
-        for annotation in member_info['annotations']:
-            if annotation['annotation'] == 'rewrite_type':
-                return annotation['type_override']
-            elif not underlying_vla_type and annotation['annotation'] in ['var_len_array', 'string']:
+        rewrite_ann = self._find_annotation(member_info, 'rewrite_type')
+        if rewrite_ann:
+            return rewrite_ann['type_override']
+
+        if not underlying_vla_type:
+            if self._find_annotation(member_info, 'var_len_array') or self._find_annotation(member_info, 'string'):
                 return 'struct ChppOffset'
 
         if not underlying_vla_type and len(member_info['type'].declarators) > 0 and \
@@ -185,59 +272,23 @@ class CodeGenerator:
         struct_info = self.api.structs_and_unions.get(chre_type)
         if not struct_info:
             return False
-        for member in struct_info['members']:
-            for annotation in member['annotations']:
-                if annotation['annotation'] == 'union_variant' and annotation.get('external_discriminator'):
-                    return True
+        for member in struct_info.get('members', []):
+            ann = self._find_annotation(member, 'union_variant')
+            if ann and ann.get('external_discriminator'):
+                return True
         return False
-
-    def _resolve_discriminator_source_member(self, parent_struct_info, disc_src):
-        """Resolves the target member referenced by a discriminator_source dict.
-
-        :param parent_struct_info: Struct info dictionary containing the source array
-        :param disc_src: Dict with 'array' and 'field' keys
-        :return: (target_array_member, elem_field_member) or (None, None)
-        """
-        if not parent_struct_info or not disc_src:
-            return None, None
-        target_array_name = disc_src.get('array')
-        target_field_name = disc_src.get('field')
-        target_array_member = None
-        for member in parent_struct_info.get('members', []):
-            if member['name'] == target_array_name:
-                target_array_member = member
-                break
-        if not target_array_member:
-            return None, None
-        elem_type = target_array_member.get('nested_type_name', target_array_member['type'])
-        elem_info = self.api.structs_and_unions.get(elem_type)
-        if not elem_info:
-            return None, None
-        for member in elem_info.get('members', []):
-            if member['name'] == target_field_name:
-                return target_array_member, member
-        return target_array_member, None
-
-    def _get_external_discriminator_type_from_source(self, s_info, vla_annotation):
-        """Gets discriminator type from a VLA member's discriminator_source annotation."""
-        disc_src = vla_annotation.get('discriminator_source')
-        if not disc_src:
-            return None
-        _, field_member = self._resolve_discriminator_source_member(s_info, disc_src)
-        if not field_member:
-            return None
-        return getattr(field_member['type'], 'type_spec', str(field_member['type']))
 
     def _get_external_discriminator_type(self, chre_type):
         for s_info in self.api.structs_and_unions.values():
             for member in s_info['members']:
                 if member.get('nested_type_name') != chre_type and member.get('type') != chre_type:
                     continue
-                for annotation in member['annotations']:
-                    if annotation['annotation'] == 'var_len_array' and 'discriminator_source' in annotation:
-                        disc_type = self._get_external_discriminator_type_from_source(s_info, annotation)
-                        if disc_type:
-                            return disc_type
+                vla_ann = self._find_annotation(member, 'var_len_array')
+                if not vla_ann or 'discriminator_source' not in vla_ann:
+                    continue
+                disc_type = self._get_external_discriminator_type_from_source(s_info, vla_ann)
+                if disc_type:
+                    return disc_type
 
         raise RuntimeError(
             "External discriminator type for '{}' could not be resolved from "
@@ -401,32 +452,34 @@ class CodeGenerator:
 
         # Plus count * sizeof(type) for each var-len array included in this struct
         for member_info in self.api.structs_and_unions[chre_type]['members']:
-            for annotation in member_info['annotations']:
-                if annotation['annotation'] == 'var_len_array':
-                    # If the VLA field itself contains a VLA, then we'd need to generate a for
-                    # loop to calculate the size of each element individually - I don't think we
-                    # have any of these in the CHRE API today, so leaving this functionality out.
-                    # Also note that to support that case we'd also want to recursively call this
-                    # function to generate sizeof functions for nested fields.
-                    if member_info['is_nested_type'] and \
-                            self.api.structs_and_unions[member_info['nested_type_name']][
-                                'has_vla_member']:
-                        raise RuntimeError(
-                            'Nested variable-length arrays is not currently supported ({} '
-                            'in {})'.format(member_info['name'], chre_type))
+            vla_ann = self._find_annotation(member_info, 'var_len_array')
+            if vla_ann:
+                # If the VLA field itself contains a VLA, then we'd need to generate a for
+                # loop to calculate the size of each element individually - I don't think we
+                # have any of these in the CHRE API today, so leaving this functionality out.
+                # Also note that to support that case we'd also want to recursively call this
+                # function to generate sizeof functions for nested fields.
+                if member_info['is_nested_type'] and \
+                        self.api.structs_and_unions[member_info['nested_type_name']][
+                            'has_vla_member']:
+                    raise RuntimeError(
+                        'Nested variable-length arrays is not currently supported ({} '
+                        'in {})'.format(member_info['name'], chre_type))
 
-                    out.append('  if ({}->{} != NULL) {{\n'.format(
-                        parameter_name, member_info['name']))
-                    out.append('    encodedSize += {}->{} * sizeof({});\n'.format(
-                        parameter_name, annotation['length_field'],
-                        self._get_member_type(member_info, True)))
-                    out.append('  }\n')
-                elif annotation['annotation'] == 'string':
-                    out.append('  if ({}->{} != NULL) {{'.format(
-                        parameter_name, annotation['field']))
-                    out.append('    encodedSize += strlen({}->{}) + 1;\n'.format(
-                        parameter_name, annotation['field']))
-                    out.append('  }\n')
+                out.append('  if ({}->{} != NULL) {{\n'.format(
+                    parameter_name, member_info['name']))
+                out.append('    encodedSize += {}->{} * sizeof({});\n'.format(
+                    parameter_name, vla_ann['length_field'],
+                    self._get_member_type(member_info, True)))
+                out.append('  }\n')
+
+            str_ann = self._find_annotation(member_info, 'string')
+            if str_ann:
+                out.append('  if ({}->{} != NULL) {{'.format(
+                    parameter_name, str_ann['field']))
+                out.append('    encodedSize += strlen({}->{}) + 1;\n'.format(
+                    parameter_name, str_ann['field']))
+                out.append('  }\n')
 
         out.append('  return encodedSize;\n}\n\n')
         return out
@@ -532,10 +585,7 @@ class CodeGenerator:
         if member_info['is_nested_type']:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
                 annotation['length_field']))
-            discriminator_expr = annotation.get('pass_discriminator_encode')
-            if not discriminator_expr and 'discriminator_source' in annotation:
-                disc_src = annotation['discriminator_source']
-                discriminator_expr = 'in->{}[i].{}'.format(disc_src['array'], disc_src['field'])
+            discriminator_expr = self._get_vla_encode_discriminator_expr(annotation)
             out.append('      {}'.format(
                 self._get_assignment_statement_for_field(member_info, in_vla_loop=True, discriminator_expr=discriminator_expr)))
             out.append('    }\n')
@@ -592,13 +642,13 @@ class CodeGenerator:
                 member_info['name'], array_index)
             input_variable = '{}In{}'.format(member_info['name'], array_index)
 
-        for ann in member_info['annotations']:
-            if ann['annotation'] == 'fixed_value':
-                if self._is_array_type(member_info['type']):
-                    return 'memset(&{}, {}, sizeof({}));\n'.format(
-                        output_variable, ann['value'], output_variable)
-                else:
-                    return '{} = {};\n'.format(output_variable, ann['value'])
+        fixed_ann = self._find_annotation(member_info, 'fixed_value')
+        if fixed_ann:
+            if self._is_array_type(member_info['type']):
+                return 'memset(&{}, {}, sizeof({}));\n'.format(
+                    output_variable, fixed_ann['value'], output_variable)
+            else:
+                return '{} = {};\n'.format(output_variable, fixed_ann['value'])
 
         if member_info['is_nested_type']:
             chre_type = member_info['nested_type_name']
@@ -606,19 +656,18 @@ class CodeGenerator:
                 raise RuntimeError("Unannotated union '{}' found. Unions must be annotated with 'union_variant'.".format(chre_type))
             if chre_type.startswith('anon'):
                 nested_info = self.api.structs_and_unions[chre_type]
-                out = ''
                 if nested_info['is_union']:
                     return self._get_assignment_statement_for_field(
                         nested_info['members'][0], in_vla_loop=in_vla_loop,
                         containing_field_name=containing_field_name,
                         decode_mode=decode_mode, chre_type=chre_type)
                 else:
-                    for m in nested_info['members']:
-                        out += self._get_assignment_statement_for_field(
+                    return ''.join(
+                        self._get_assignment_statement_for_field(
                             m, in_vla_loop=in_vla_loop,
                             containing_field_name=containing_field_name,
                             decode_mode=decode_mode, chre_type=chre_type)
-                return out
+                        for m in nested_info['members'])
             has_vla_member = self.api.structs_and_unions[chre_type]['has_vla_member']
             if decode_mode:
                 # Use decoding function
@@ -653,18 +702,16 @@ class CodeGenerator:
             return 'memcpy({}, {}, sizeof({}));\n'.format(output_variable, input_variable,
                                                           output_variable)
         else:
-            if chre_type is not None and chre_type in self.api.structs_and_unions:
-                for m in self.api.structs_and_unions[chre_type]['members']:
-                    if self._is_array_type(m['type']) and not m['is_nested_type']:
-                        if member_info['name'] == m['name'] + 'Len' or member_info['name'] == m['name'] + '_len':
-                            array_var = '{}{}{}'.format(output_accessor, containing_field, m['name'])
-                            if decode_mode:
-                                return 'if ({} > sizeof({})) {{\n    return false;\n  }}\n  {} = {};\n'.format(
-                                    input_variable, array_var, output_variable, input_variable)
-                            else:
-                                type_cast = self._get_member_type(member_info)
-                                return '{} = MIN({}, ({})sizeof({}));\n'.format(
-                                    output_variable, input_variable, type_cast, array_var)
+            array_member = self._find_fixed_array_for_len_field(chre_type, member_info['name'])
+            if array_member:
+                array_var = '{}{}{}'.format(output_accessor, containing_field, array_member['name'])
+                if decode_mode:
+                    return 'if ({} > sizeof({})) {{\n    return false;\n  }}\n  {} = {};\n'.format(
+                        input_variable, array_var, output_variable, input_variable)
+                else:
+                    type_cast = self._get_member_type(member_info)
+                    return '{} = MIN({}, ({})sizeof({}));\n'.format(
+                        output_variable, input_variable, type_cast, array_var)
             # Regular assignment
             return '{} = {};\n'.format(output_variable, input_variable)
 
@@ -699,22 +746,16 @@ class CodeGenerator:
                 '  switch (in->{}) {{\n'.format(annotation['discriminator']))
         for value, field_name in annotation['mapping']:
             out.append('    case {}:\n'.format(value))
-
-            found = False
-            for nested_member_info in struct_info['members']:
-                if nested_member_info['name'] == field_name:
-                    out.append('      {}'.format(
-                        self._get_assignment_statement_for_field(
-                            nested_member_info,
-                            containing_field_name=member_info['name'],
-                            decode_mode=decode_mode)))
-                    found = True
-                    break
-
-            if not found:
+            nested_member_info = self._find_member(struct_info, field_name)
+            if not nested_member_info:
                 raise RuntimeError("Invalid mapping - couldn't find target field {} in struct {}"
                                    .format(field_name, chre_type))
 
+            out.append('      {}'.format(
+                self._get_assignment_statement_for_field(
+                    nested_member_info,
+                    containing_field_name=member_info['name'],
+                    decode_mode=decode_mode)))
             out.append('      break;\n')
 
         out.append('    default:\n'
@@ -724,12 +765,10 @@ class CodeGenerator:
         return out
 
     def _has_union_variant_annotation(self, chre_type):
-        for struct_name, struct_data in self.api.structs_and_unions.items():
+        for struct_data in self.api.structs_and_unions.values():
             for m in struct_data['members']:
-                if m.get('nested_type_name') == chre_type:
-                    for a in m['annotations']:
-                        if a['annotation'] == 'union_variant':
-                            return True
+                if m.get('nested_type_name') == chre_type and self._find_annotation(m, 'union_variant'):
+                    return True
         return False
 
     def _gen_assignments_for_type(self, chre_type, decode_mode):
@@ -817,9 +856,9 @@ class CodeGenerator:
             if has_fails:
                 out.append('\nfail:\n')
                 for member_info in self.api.structs_and_unions[chre_type]['members']:
-                    for annotation in member_info['annotations']:
-                        if annotation['annotation'] in ['string', 'var_len_array']:
-                            out.append('  CHPP_FREE_AND_NULLIFY_CONST(out->{});\n'.format(member_info['name']))
+                    if (self._find_annotation(member_info, 'string') or
+                            self._find_annotation(member_info, 'var_len_array')):
+                        out.append('  CHPP_FREE_AND_NULLIFY_CONST(out->{});\n'.format(member_info['name']))
                 out.append('  return false;\n')
 
         out.append('}\n\n')
@@ -1004,11 +1043,11 @@ class CodeGenerator:
             chre_type = chpp_type
 
         struct_info = self.api.structs_and_unions[parent_struct_type]
-        vla_count = 0
-        for member in struct_info['members']:
-            for ann in member['annotations']:
-                if ann['annotation'] == 'var_len_array' and ann['length_field'] == annotation['length_field']:
-                    vla_count += 1
+        vla_count = sum(
+            1 for member in struct_info['members']
+            for ann in member['annotations']
+            if ann['annotation'] == 'var_len_array' and ann['length_field'] == annotation['length_field']
+        )
 
         is_optional = annotation.get('is_optional', False)
 
@@ -1051,22 +1090,8 @@ class CodeGenerator:
         if member_info['is_nested_type']:
             out.append('    for (size_t i = 0; i < in->{}; i++) {{\n'.format(
                 annotation['length_field'], variable_name))
-            discriminator_expr = annotation.get('pass_discriminator_decode')
-            if not discriminator_expr and 'discriminator_source' in annotation:
-                disc_src = annotation['discriminator_source']
-                target_array_name = disc_src['array']
-                target_field_name = disc_src['field']
-                target_member = None
-                for m in struct_info['members']:
-                    if m['name'] == target_array_name:
-                        target_member = m
-                        break
-                if not target_member:
-                    raise RuntimeError("Discriminator source array '{}' not found in '{}'".format(
-                        target_array_name, parent_struct_type))
-                target_chpp_type = self._get_chpp_type_from_chre(target_member['nested_type_name'])
-                discriminator_expr = '((const {} *)&((const uint8_t *)in)[in->{}.offset])[i].{}'.format(
-                    target_chpp_type, target_array_name, target_field_name)
+            discriminator_expr = self._get_vla_decode_discriminator_expr(
+                annotation, struct_info, parent_struct_type)
             out.append('      {}'.format(self._get_assignment_statement_for_field(
                 member_info, in_vla_loop=True, decode_mode=True, discriminator_expr=discriminator_expr)))
             out.append('    }\n')
