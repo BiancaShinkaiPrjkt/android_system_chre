@@ -265,6 +265,11 @@ class ChreApiTestService final
       const chreHostEndpointNotification *data);
 
   /**
+   * Cleans up all pending writers and timers as part of nanoappEnd.
+   */
+  void end();
+
+  /**
    * Handles BLE socket connection event from CHRE.
    *
    * @param data                the data from the event.

@@ -1011,10 +1011,12 @@ void ChreApiTestService::handleTimerEvent(const void *cookie) {
       TLOGD("Socket closed sync function: status = false (timeout)");
     }
     mSyncTimerHandle = CHRE_TIMER_INVALID;
-  } else if (mEventWriter.has_value() && cookie == &mEventTimerHandle) {
-    finishAndCloseWriter(mEventWriter);
+  } else if (cookie == &mEventTimerHandle) {
+    if (mEventWriter.has_value()) {
+      finishAndCloseWriter(mEventWriter);
+      TLOGD("Timeout for event collection");
+    }
     mEventTimerHandle = CHRE_TIMER_INVALID;
-    TLOGD("Timeout for event collection");
   }
 }
 
@@ -1138,7 +1140,52 @@ bool ChreApiTestManager::start() {
   return true;
 }
 
+void ChreApiTestService::end() {
+  if (mEventTimerHandle != CHRE_TIMER_INVALID) {
+    chreTimerCancel(mEventTimerHandle);
+    mEventTimerHandle = CHRE_TIMER_INVALID;
+  }
+
+  if (mSyncTimerHandle != CHRE_TIMER_INVALID) {
+    chreTimerCancel(mSyncTimerHandle);
+    mSyncTimerHandle = CHRE_TIMER_INVALID;
+  }
+
+  if (mEventWriter.has_value()) {
+    finishAndCloseWriter(mEventWriter);
+  }
+
+  if (mWriter.has_value()) {
+    finishAndCloseWriter(mWriter);
+  }
+
+  if (mRssiWriter.has_value()) {
+    finishAndCloseWriter(mRssiWriter);
+  }
+
+  if (mSocketOpenedWriter.has_value()) {
+    finishAndCloseWriter(mSocketOpenedWriter);
+  }
+
+  if (mSocketReceiveWriter.has_value()) {
+    finishAndCloseWriter(mSocketReceiveWriter);
+  }
+
+  if (mSocketClosedWriter.has_value()) {
+    finishAndCloseWriter(mSocketClosedWriter);
+  }
+
+  mSocketTracker.reset();
+  mSocketSendPacket.reset();
+  mSocketReceivePacket.reset();
+  mReceivedSocketDisconnect = false;
+  mEventTypeCount = 0;
+  mEventExpectedCount = 0;
+  mEventSentCount = 0;
+}
+
 void ChreApiTestManager::end() {
+  mChreApiTestService.end();
   mServer.close();
 }
 
