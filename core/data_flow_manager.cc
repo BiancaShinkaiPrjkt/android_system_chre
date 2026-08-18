@@ -1516,7 +1516,7 @@ pw::Status DataFlowManager::createProducer(NanoappDataFlow &dataFlow) {
             allocatorRegion, dataFlow.properties.blockConfig.blockCapacity,
             dataFlow.properties.blockConfig.maxBlockCount,
             dataFlow.properties.blockConfig.minBlockCount, mDataNotifier,
-            std::move(notifyArgs), dataFlow.memoryAccess);
+            std::move(notifyArgs), dataFlow.memoryAccess, &mAllocator);
     if (!producer.ok()) {
       LOGE("Failed to create variable producer: %s", producer.status().str());
       return producer.status();
@@ -1528,7 +1528,7 @@ pw::Status DataFlowManager::createProducer(NanoappDataFlow &dataFlow) {
         dataFlow.properties.elementSize, dataFlow.properties.alignment,
         dataFlow.properties.blockConfig.maxBlockCount,
         dataFlow.properties.blockConfig.minBlockCount, mDataNotifier,
-        std::move(notifyArgs), dataFlow.memoryAccess);
+        std::move(notifyArgs), dataFlow.memoryAccess, &mAllocator);
     if (!producer.ok()) {
       LOGE("Failed to create untyped producer: %s", producer.status().str());
       return producer.status();
