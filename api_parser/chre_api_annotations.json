@@ -107,7 +107,6 @@
             "field": "extCellInfo",
             "annotation": "union_variant",
             "external_discriminator": true,
-            "discriminator_type": "uint8_t",
             "mapping": [
               [
                 "CHRE_WWAN_CELL_INFO_TYPE_GSM",
