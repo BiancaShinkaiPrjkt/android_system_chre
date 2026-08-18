@@ -28,9 +28,10 @@
 #include <android-base/thread_annotations.h>
 
 #include "android/binder_auto_utils.h"
+#include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue_defs.h"
 #include "pw_allocator/allocator_as_pool.h"
-#include "pw_allocator/dl_allocator.h"
+#include "pw_allocator/libc_allocator.h"
 #include "pw_allocator/synchronized_allocator.h"
 #include "pw_result/result.h"
 #include "pw_status/status.h"
@@ -222,8 +223,11 @@ class RegionManager {
 
  private:
   /** Represents a host producer region. */
+  // TODO(b/544766638): For a sink metadata region, use a
+  // TypedInlineNonIntrusivePool. Will need SynchronizedPool in Pigweed or our
+  // allocators.
   struct HostAllocatorRegion : public Region {
-    pw::allocator::DlAllocator<> allocator;
+    DataFlowAllocator allocator;
     pw::allocator::SynchronizedAllocator<std::mutex> syncAllocator;
     std::optional<pw::allocator::AllocatorAsPool> poolAdapter;
     std::unordered_set<int> dataFlows;
@@ -234,7 +238,8 @@ class RegionManager {
 
     HostAllocatorRegion(int id, uintptr_t base, uint32_t size, bool isConsumer)
         : Region(base, size),
-          allocator(pw::ByteSpan(reinterpret_cast<std::byte *>(base), size)),
+          allocator(pw::ByteSpan(reinterpret_cast<std::byte *>(base), size),
+                    &pw::allocator::GetLibCAllocator()),
           syncAllocator(allocator),
           id(id) {
       if (isConsumer) {
