@@ -281,6 +281,23 @@ void setWriteIndexOnSkip(BlockHeader &block, uint32_t value);
 uint32_t getWriteIndexOnSkip(const BlockHeader &block);
 
 /**
+ * Sets the value of the prevBlockOffsetBytes field in BlockHeader reserved
+ * storage.
+ *
+ * @param block The block header.
+ * @param value The value to set for the prevBlockOffsetBytes field.
+ */
+void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value);
+
+/**
+ * @return The value of the prevBlockOffsetBytes field in BlockHeader reserved
+ * storage.
+ *
+ * @param block The block header.
+ */
+uint32_t getPrevBlockOffsetBytes(const BlockHeader &block);
+
+/**
  * Sets the value of the epoch field in ProducerDesc reserved storage.
  *
  * This epoch field protects the combined writeIndex and indexCorrection fields
@@ -1148,6 +1165,7 @@ class ConsumerBase {
   struct BlockHeaderData {
     BlockHeader *header;
     uint32_t nextBlockOffset;
+    uint32_t prevBlockOffset;
     // NOTE: This write index is only relevant when determining whether or not
     // to skip based off of the skip index.
     uint32_t writeIndexOnSkip;
@@ -1187,6 +1205,7 @@ class ConsumerBase {
     uint32_t blockIndex;
     uint32_t advanceOverReadIndex = 0;
 
+    SimulatedState() = default;
     explicit SimulatedState(ConsumerBase &consumer)
         : headBlock(consumer.mHeadBlock),
           readIndex(consumer.mDesc->readIndex),
@@ -1349,10 +1368,23 @@ class ConsumerBase {
    * @return pw::OkStatus() on success. See {@link
    * #ConsumerBase::handleOverwrite()} for error conditions.
    */
-  virtual pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
+  pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
+
+  /** Legacy implementation of overwriteFastForward. */
+  virtual pw::Status overwriteFastForwardLegacy(SimulatedState &state,
+                                                size_t offset);
+
+  /** Legacy implementation of handleOverwrite. */
+  pw::Status handleOverwriteLegacy();
 
   /** Syncs to the producer. */
   virtual pw::Status syncToProducer();
+
+  /** Returns a SimulatedState derived from a producer snapshot. */
+  pw::Result<SimulatedState> getProducerSnapshot();
+
+  /** Commits a SimulatedState to instance state and shared memory. */
+  void commitSimulatedState(const SimulatedState &state);
 
   /**
    * Attempts to sync to the producer, then returns pw::Status::DataLoss(). For

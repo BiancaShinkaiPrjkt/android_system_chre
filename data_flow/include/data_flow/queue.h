@@ -1089,8 +1089,8 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * past it.
    * @return The number of bytes advanced, or an error status.
    */
-  pw::Status overwriteFastForward(SimulatedState &state,
-                                  size_t offset) override;
+  pw::Status overwriteFastForwardLegacy(SimulatedState &state,
+                                        size_t offset) override;
 
   /**
    * Fast-forward to the nearest valid element boundary during overwrite.

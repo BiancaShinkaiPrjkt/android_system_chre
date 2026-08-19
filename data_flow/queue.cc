@@ -136,6 +136,8 @@ std::tuple<ShadowBlockNode *, ShadowBlockNode *, size_t> allocateBlockChain(
         prev->next = shadowNode;
         prev->blockHeader->nextBlockOffsetBytes =
             toOffset(region.base, shadowNode->blockHeader);
+        setPrevBlockOffsetBytes(*shadowNode->blockHeader,
+                                toOffset(region.base, prev->blockHeader));
       }
       prev = shadowNode;
     } else {
@@ -176,6 +178,8 @@ pw::Result<ShadowBlockNode *> allocateBlockRing(const AllocatorRegion &region,
   tail->next = head;
   tail->blockHeader->nextBlockOffsetBytes =
       internal::toOffset(region.base, head->blockHeader);
+  setPrevBlockOffsetBytes(*head->blockHeader,
+                          internal::toOffset(region.base, tail->blockHeader));
   return head;
 }
 
@@ -858,6 +862,8 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
     ::chre::AtomicUint32Ref(tail->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, nextBlock->blockHeader));
     tail->next = nextBlock;
+    setPrevBlockOffsetBytes(*nextBlock->blockHeader,
+                            toOffset(mRegion.base, tail->blockHeader));
     if (!blockBoundary) {
       // We are skipping from the middle of a block to the new block, so set
       // the skip index appropriately.
@@ -874,6 +880,8 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
     ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head->blockHeader));
     mCurrBlock->next = head;
+    setPrevBlockOffsetBytes(*head->blockHeader,
+                            toOffset(mRegion.base, mCurrBlock->blockHeader));
   }
   if (!blockBoundary) {
     // Free availability for expansion due to adding new blocks, starting with
@@ -1019,9 +1027,13 @@ pw::Status ProducerBase::updateBlockListAtBoundary(ShadowBlockNode *currBlock) {
     ::chre::AtomicUint32Ref(tail->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, nextBlock->blockHeader));
     tail->next = nextBlock;
+    setPrevBlockOffsetBytes(*nextBlock->blockHeader,
+                            toOffset(mRegion.base, tail->blockHeader));
     ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
         .store(toOffset(mRegion.base, head->blockHeader));
     currBlock->next = head;
+    setPrevBlockOffsetBytes(*head->blockHeader,
+                            toOffset(mRegion.base, currBlock->blockHeader));
   } else if ((mBlockCount > mMaxBlockCountTarget &&
               mRawAvailable >= kBlockCapacity) ||
              (mBlockCount > mMinBlockCountTarget &&
@@ -1076,6 +1088,8 @@ pw::Status ProducerBase::unlinkAndDeallocateBlocks(ShadowBlockNode *currBlock,
   ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
       .store(toOffset(mRegion.base, newNext->blockHeader));
   currBlock->next = newNext;  // Update the shadow block list.
+  setPrevBlockOffsetBytes(*newNext->blockHeader,
+                          toOffset(mRegion.base, currBlock->blockHeader));
   mBlockCount -= count;
   incrementEpoch(/*start=*/false);
   mAvailable -= count * kBlockCapacity;
@@ -1900,6 +1914,13 @@ pw::Result<size_t> ConsumerBase::advanceReadIndex(
 
 pw::Status ConsumerBase::handleOverwrite() {
   ScopedFlag scopedOverwrite(mInHandleOverwrite);
+  if (mQueue->version < kVersionDoublyLinkedRecovery) {
+    return handleOverwriteLegacy();
+  }
+  return syncAndReportDataLoss();
+}
+
+pw::Status ConsumerBase::handleOverwriteLegacy() {
   // Only attempt to fast-forward if the producer supports tracking pending
   // writes in shared memory, otherwise we can't guarantee a valid state. Also
   // check that the epoch hasn't changed. Also ensure that the block list epoch
@@ -1930,7 +1951,7 @@ pw::Status ConsumerBase::handleOverwrite() {
   }
   mPeeked.reset();
   SimulatedState state(*this);
-  if (auto status = overwriteFastForward(state, offset); !status.ok()) {
+  if (auto status = overwriteFastForwardLegacy(state, offset); !status.ok()) {
     if (status.IsDataLoss()) {
       return syncAndReportDataLoss();
     }
@@ -1972,6 +1993,14 @@ pw::Status ConsumerBase::updateAvailable(bool log) {
 
 pw::Status ConsumerBase::overwriteFastForward(SimulatedState &state,
                                               size_t offset) {
+  if (mQueue->version < kVersionDoublyLinkedRecovery) {
+    return overwriteFastForwardLegacy(state, offset);
+  }
+  return syncAndReportDataLoss();
+}
+
+pw::Status ConsumerBase::overwriteFastForwardLegacy(SimulatedState &state,
+                                                    size_t offset) {
   // Determine how much data we can afford to preserve, targeting offset and
   // limited by mAvailable and the amount of data pending write.
   offset = std::min({mAvailable, capacity() - *mPendingWrite, offset});
@@ -1989,17 +2018,17 @@ pw::Status ConsumerBase::overwriteFastForward(SimulatedState &state,
   return pw::OkStatus();
 }
 
-pw::Status ConsumerBase::syncToProducer() {
-  BlockHeaderData headBlock;
-  uint32_t readIndex, correction, epoch;
+pw::Result<ConsumerBase::SimulatedState> ConsumerBase::getProducerSnapshot() {
+  SimulatedState state;
   PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
-  epoch = getProducerDescEpoch(*producerDesc);
+  uint32_t epoch = getProducerDescEpoch(*producerDesc);
   while (true) {
-    PW_TRY_ASSIGN(auto *tailBlock,
-                  blockFromOffset("ConsumerBase::syncToProducer", "tailBlock",
-                                  producerDesc->tailBlockOffsetBytes));
     PW_TRY_ASSIGN(
-        headBlock,
+        auto *tailBlock,
+        blockFromOffset("ConsumerBase::getProducerSnapshot", "tailBlock",
+                        producerDesc->tailBlockOffsetBytes));
+    PW_TRY_ASSIGN(
+        state.headBlock,
         loadBlockHeader(*tailBlock).or_else([this](pw::Status status) {
           if (status.IsDataLoss()) {
             disableAndNotify();
@@ -2007,8 +2036,9 @@ pw::Status ConsumerBase::syncToProducer() {
           }
           return status;
         }));
-    readIndex = ::chre::AtomicUint32Ref(producerDesc->writeIndex).load();
-    correction = ::chre::AtomicUint32Ref(producerDesc->indexCorrection).load();
+    state.readIndex = ::chre::AtomicUint32Ref(producerDesc->writeIndex).load();
+    state.correction =
+        ::chre::AtomicUint32Ref(producerDesc->indexCorrection).load();
     PW_TRY_ASSIGN(auto *tmpProducerDesc, getProducerDesc());
     auto tmpEpoch = getProducerDescEpoch(*tmpProducerDesc);
     if (tmpProducerDesc == producerDesc &&
@@ -2019,22 +2049,30 @@ pw::Status ConsumerBase::syncToProducer() {
     producerDesc = tmpProducerDesc;
     epoch = tmpEpoch;
   }
-  mHeadBlock = headBlock;
-  ::chre::AtomicUint32Ref(mDesc->readIndex).store(readIndex);
-  mDesc->indexCorrection = correction;
-  auto blockIndex =
-      (mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity;
-  if (blockIndex != mHeadBlock.baseIndex) {
+  state.blockIndex = (state.readIndex + state.correction) % kBlockCapacity;
+  if (state.blockIndex != state.headBlock.baseIndex) {
     // If the block index is not the same as the base index, then we need to
     // calculate how far into the block we have synced to.
-    mHeadBlock.readInBlock =
-        ringDiff(blockIndex, mHeadBlock.baseIndex, kBlockCapacity);
+    state.headBlock.readInBlock =
+        ringDiff(state.blockIndex, state.headBlock.baseIndex, kBlockCapacity);
   }
+  return state;
+}
+
+void ConsumerBase::commitSimulatedState(const SimulatedState &state) {
+  mHeadBlock = state.headBlock;
+  ::chre::AtomicUint32Ref(mDesc->readIndex).store(state.readIndex);
+  mDesc->indexCorrection = static_cast<int32_t>(state.correction);
   mPeeked.reset();
   mAvailable = 0;  // Force updateAvailable() on the next peek()/pop().
   if (mQueue->version >= kVersionPendingWrite) {
     mPendingWrite = 0;
   }
+}
+
+pw::Status ConsumerBase::syncToProducer() {
+  PW_TRY_ASSIGN(auto state, getProducerSnapshot());
+  commitSimulatedState(state);
   PW_LOG_DEBUG("ConsumerBase::syncToProducer: Synced to %u", mDesc->readIndex);
   return pw::OkStatus();
 }
@@ -2133,6 +2171,7 @@ pw::Result<ConsumerBase::BlockHeaderData> ConsumerBase::loadBlockHeader(
     data = {.header = &header,
             .nextBlockOffset =
                 ::chre::AtomicUint32Ref(header.nextBlockOffsetBytes).load(),
+            .prevBlockOffset = getPrevBlockOffsetBytes(header),
             .writeIndexOnSkip = getWriteIndexOnSkip(header),
             .baseIndex = ::chre::AtomicUint32Ref(header.baseIndex).load(),
             .skipIndex = ::chre::AtomicUint32Ref(header.skipIndex).load(),
@@ -2239,6 +2278,22 @@ uint32_t getWriteIndexOnSkip(const BlockHeader &block) {
   static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
   return ::chre::AtomicUint32Ref(
              *reinterpret_cast<const uint32_t *>(block.reserved.data()))
+      .load();
+}
+
+void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value) {
+  static_assert(sizeof(BlockHeader::reserved) >= 8);
+  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
+  ::chre::AtomicUint32Ref(
+      *reinterpret_cast<uint32_t *>(block.reserved.data() + 4))
+      .store(value);
+}
+
+uint32_t getPrevBlockOffsetBytes(const BlockHeader &block) {
+  static_assert(sizeof(BlockHeader::reserved) >= 8);
+  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
+  return ::chre::AtomicUint32Ref(
+             *reinterpret_cast<const uint32_t *>(block.reserved.data() + 4))
       .load();
 }
 
@@ -2753,8 +2808,8 @@ pw::Status VariableDataConsumer::skipElementData(
   return pw::OkStatus();
 }
 
-pw::Status VariableDataConsumer::overwriteFastForward(SimulatedState &state,
-                                                      size_t offset) {
+pw::Status VariableDataConsumer::overwriteFastForwardLegacy(
+    SimulatedState &state, size_t offset) {
   mCurrentHdr.reset();
   // Fast-forward through blocks until we reach an identifiable element boundary
   // past where the producer has overwritten.
