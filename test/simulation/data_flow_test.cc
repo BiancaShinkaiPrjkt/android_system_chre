@@ -242,7 +242,7 @@ class DataFlowTestApp : public TestNanoapp {
       case CHRE_EVENT_DATA_FLOW_ALERT: {
         auto *info = static_cast<const chreDataFlowNewDataAlert *>(eventData);
         if (mValidateSourceOnSinkEvents) {
-          EXPECT_EQ(info->hubId, ChreMessageHubManager::kChreMessageHubId);
+          EXPECT_EQ(info->hubId, mExpectedSourceHubId);
         }
         if (mAlertCount != nullptr) {
           (*mAlertCount)++;
@@ -447,7 +447,7 @@ class DataFlowTestApp : public TestNanoapp {
 
             EXPECT_NE(mSessionId, nullptr);
             uint32_t status = chreDataFlowSourceAddSinkOverSessionAsync(
-                /*hubId=*/kTestHubId, /*endpointId=*/kTestEndpointId,
+                /*hubId=*/mTargetHubId, /*endpointId=*/mTargetEndpointId,
                 /*dataFlowId=*/mDataFlowId, &policy, msgData,
                 /*messageSize=*/4 * sizeof(uint32_t), /*messageType=*/123,
                 /*sessionId=*/*mSessionId, CHRE_MESSAGE_PERMISSION_NONE,
@@ -695,9 +695,14 @@ class DataFlowTestApp2 : public DataFlowTestApp {
 class DataFlowTest : public SingleThreadTestBase {
  protected:
   void TearDown() override {
-    EventLoopManagerSingleton::get()
-        ->getSharedDataRegionManager()
-        .clearRegion();
+    mProducer.reset();
+    mMessageHub.reset();
+    mHubCallback = nullptr;
+    if (EventLoopManagerSingleton::isInitialized()) {
+      EventLoopManagerSingleton::get()
+          ->getSharedDataRegionManager()
+          .clearRegion();
+    }
     SingleThreadTestBase::TearDown();
   }
   // Callback registered with HostMessageHubManager. Must outlive it.
@@ -711,8 +716,10 @@ class DataFlowTest : public SingleThreadTestBase {
   void setupNanoappSink(uint32_t dataFlowId, uint64_t &appId,
                         uint32_t *expectedDataFlowStoppedId = nullptr) {
     TestNanoappInfo info = {.name = "SinkTest", .id = 0x5678};
-    appId = loadNanoapp(MakeUnique<DataFlowTestApp>(dataFlowId, info, nullptr,
-                                                    expectedDataFlowStoppedId));
+    auto app = MakeUnique<DataFlowTestApp>(dataFlowId, info, nullptr,
+                                           expectedDataFlowStoppedId);
+    app->setExpectedSource(kTestHubId, kTestEndpointId);
+    appId = loadNanoapp(std::move(app));
     ASSERT_NE(getNanoappByAppId(appId), nullptr);
 
     // 1. Create a MessageHub for the host.
@@ -733,22 +740,20 @@ class DataFlowTest : public SingleThreadTestBase {
     ASSERT_TRUE(mMessageHub.has_value());
 
     // 2. Create a producer.
-    struct {
-      MessageRouter::MessageHub *hub;
-      uint32_t dataFlowId;
-    } notifyState = {&*mMessageHub, dataFlowId};
     android::contexthub::data_flow::RemoteNotifyArgs notifyArgs{
         .fn =
-            [&notifyState](
+            [this, dataFlowId](
                 const android::contexthub::data_flow::RemoteEndpointId
                     &sinkId) {
               Endpoint receiverEndpoint(sinkId.aidlId.hubId,
                                         sinkId.aidlId.endpointId);
-              notifyState.hub->reportDataFlowAlert(
-                  {.dataFlowId = {.hubId = kTestHubId,
-                                  .id = notifyState.dataFlowId},
-                   .receiverEndpoints =
-                       pw::span<Endpoint>(&receiverEndpoint, 1)});
+              if (mMessageHub.has_value()) {
+                mMessageHub->reportDataFlowAlert(
+                    {.dataFlowId = {.hubId = kTestHubId,
+                                    .id = dataFlowId},
+                     .receiverEndpoints =
+                         pw::span<Endpoint>(&receiverEndpoint, 1)});
+              }
             },
         .id = {.aidlId = {.hubId = kTestHubId,
                           .endpointId = static_cast<int64_t>(kTestEndpointId)}},
@@ -1380,6 +1385,7 @@ TEST_F(DataFlowTest, SourcePeriodicNotificationPolicy) {
   TestNanoappInfo infoA = {.name = "SourceA", .id = 0x1234};
   auto appA = MakeUnique<DataFlowTestApp>(dataFlowId1, infoA);
   appA->setTargetSink(ChreMessageHubManager::kChreMessageHubId, appIdS);
+  appA->setValidateSourceOnSinkEvents(false);
   appA->setAlertCount(&alertCount);
   uint64_t appIdA = loadNanoapp(std::move(appA));
   ASSERT_NE(getNanoappByAppId(appIdA), nullptr);

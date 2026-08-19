@@ -32,6 +32,8 @@ COMMON_SRCS += $(CHRE_PREFIX)/util/system/event_callbacks.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/debug_dump.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/message_hub.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/message_router.cc
+COMMON_SRCS += $(CHRE_PREFIX)/util/message_proxy.cc
+COMMON_SRCS += $(CHRE_PREFIX)/util/message_proxy_transport.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/service_helpers.cc
 
 # GoogleTest Source Files ######################################################
@@ -59,6 +61,7 @@ GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/intrusive_list_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/lock_guard_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/memory_pool_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/memory_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/message_proxy_transport_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/optional_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/priority_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/pw_allocator_provider_test.cc

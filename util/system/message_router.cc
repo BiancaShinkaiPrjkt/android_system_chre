@@ -685,8 +685,8 @@ bool MessageRouter::checkIfEndpointExists(
 SessionId MessageRouter::getNextSessionIdLocked() {
   constexpr size_t kMaxIterations = 10;
 
-  if (mNextSessionId >= kReservedSessionId) {
-    mNextSessionId = 0;
+  if (mNextSessionId == SESSION_ID_INVALID || mNextSessionId >= kReservedSessionId) {
+    mNextSessionId = 1;
   }
 
   bool foundSessionIdConflict;
@@ -696,8 +696,8 @@ SessionId MessageRouter::getNextSessionIdLocked() {
     for (const Session &session : mSessions) {
       if (session.sessionId == mNextSessionId) {
         ++mNextSessionId;
-        if (mNextSessionId >= kReservedSessionId) {
-          mNextSessionId = 0;
+        if (mNextSessionId == SESSION_ID_INVALID || mNextSessionId >= kReservedSessionId) {
+          mNextSessionId = 1;
         }
         foundSessionIdConflict = true;
         break;
