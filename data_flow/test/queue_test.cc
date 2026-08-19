@@ -2837,6 +2837,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     bool isNoNotify = false;
     bool isOverwritable = false;
     std::optional<Consumer<int>> consumer;
+    size_t bytesRead = 0;
     int lastPopped = -1;
     int overwriteCount = 0;
     int lastRestored = -1;
@@ -2943,6 +2944,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
         }
         state.lastPopped++;
       }
+      state.bytesRead += sizeof(int);
     }
   };
 
@@ -2954,9 +2956,9 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
           auto readIndex = ConsumerPeer<int>(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d, read index: %u, producer near: "
-              "%d, last overwritten: %d, last restored: %d",
-              index, state.lastPopped, state.overwriteCount,
+              "bytes read %zu, overwrite count %d, state: %d, read index: %u, "
+              "producer near: %d, last overwritten: %d, last restored: %d",
+              index, state.lastPopped, state.bytesRead, state.overwriteCount,
               state.consumer->checkState().code(), readIndex,
               producerState.data.load(), state.lastOverwritten,
               state.lastRestored);
@@ -2977,18 +2979,20 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
           auto readIndex = ConsumerPeer<int>(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d, read index: %u, producer near: "
-              "%d, last overwritten: %d, last restored: %d",
-              index, state.lastPopped, state.overwriteCount, readIndex,
-              state.consumer->checkState().code(), producerState.data.load(),
-              state.lastOverwritten, state.lastRestored);
+              "bytes read %zu, overwrite count %d, state: %d, read index: %u, "
+              "producer near: %d, last overwritten: %d, last restored: %d",
+              index, state.lastPopped, state.bytesRead, state.overwriteCount,
+              state.consumer->checkState().code(), readIndex,
+              producerState.data.load(), state.lastOverwritten,
+              state.lastRestored);
           return;
         }
       }
     }
     PW_LOG_INFO(
-        "Consumer thread %d exiting, last popped %d, overwrite count %d", index,
-        state.lastPopped, state.overwriteCount);
+        "Consumer thread %d exiting, last popped %d, bytes read %zu, "
+        "overwrite count %d",
+        index, state.lastPopped, state.bytesRead, state.overwriteCount);
   };
 
   std::vector<std::thread> threads;

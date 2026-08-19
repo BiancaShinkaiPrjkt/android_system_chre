@@ -1172,6 +1172,7 @@ class ConsumerBase {
     uint32_t baseIndex;
     uint32_t skipIndex;
     uint32_t readInBlock = 0;
+    uint32_t firstElementIndex;  // Only used for VariableDataConsumer.
     uint16_t blockCount;
     bool rejectUpdate = false;
   };
@@ -1360,31 +1361,40 @@ class ConsumerBase {
   pw::Status updateAvailable(bool log = false);
 
   /**
-   * Fast-forwards the read index during overwrite recovery.
+   * Rewinds from the producer's position to recover data.
    *
-   * @param state [in, out] The state to simulate advancing from. The output
-   * should only be used on success.
-   * @param offset The number of recent bytes to attempt to preserve.
-   * @return pw::OkStatus() on success. See {@link
+   * @param syncState The producer state to rewind from.
+   * @param offset The number of recent bytes to attempt to recover.
+   * @return The state to commit on success. See {@link
    * #ConsumerBase::handleOverwrite()} for error conditions.
    */
-  pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
+  pw::Result<SimulatedState> overwriteRewindFromSync(
+      const SimulatedState &syncState, size_t offset);
 
-  /** Legacy implementation of overwriteFastForward. */
-  virtual pw::Status overwriteFastForwardLegacy(SimulatedState &state,
-                                                size_t offset);
+  /**
+   * Possibly updates the snapshot of state during overwrite recovery.
+   *
+   * The snapshot being updated is the state that will be recovered to on
+   * success. This is virtual to allow VariableDataConsumer to handle it
+   * differently.
+   */
+  virtual pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
+                                            const SimulatedState &current);
+
+  /** Fast forwards to an offset behind the producer from the current state. */
+  virtual pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
 
   /** Legacy implementation of handleOverwrite. */
   pw::Status handleOverwriteLegacy();
 
   /** Syncs to the producer. */
-  virtual pw::Status syncToProducer();
+  pw::Status syncToProducer();
 
-  /** Returns a SimulatedState derived from a producer snapshot. */
+  /** Returns a snapshot of the producer state. */
   pw::Result<SimulatedState> getProducerSnapshot();
 
   /** Commits a SimulatedState to instance state and shared memory. */
-  void commitSimulatedState(const SimulatedState &state);
+  virtual void commitSimulatedState(const SimulatedState &state);
 
   /**
    * Attempts to sync to the producer, then returns pw::Status::DataLoss(). For
@@ -1419,6 +1429,10 @@ class ConsumerBase {
    * this instance and notifies the producer.
    */
   pw::Result<BlockHeaderData> loadBlockHeader(BlockHeader &header);
+
+  /** Populates a BlockHeaderData given a BlockHeader. */
+  virtual BlockHeaderData makeBlockHeaderData(BlockHeader &header,
+                                              uint32_t epoch);
 
   /**
    * @return On success, the current producer descriptor, otherwise:
