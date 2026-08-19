@@ -1588,6 +1588,7 @@ cc_library_static {
         "platform/shared/dram_vote_client.cc",
         "platform/shared/host_link.cc",
         "platform/shared/host_protocol_chre.cc",
+        "platform/shared/host_protocol_chre_decoder.cc",
         "platform/shared/host_protocol_common.cc",
         "platform/shared/log_buffer.cc",
         "platform/shared/log_buffer_manager.cc",
