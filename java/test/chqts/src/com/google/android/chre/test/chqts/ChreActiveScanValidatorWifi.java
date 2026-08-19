@@ -224,6 +224,9 @@ public class ChreActiveScanValidatorWifi extends ContextHubChreApiTestExecutor {
         mInitialWifiScanningAlwaysEnabled = mSettingsUtil.isWifiScanningAlwaysEnabled();
         mInitialLocationEnabled = mSettingsUtil.isLocationEnabled();
 
+        checkNanoappVersion();
+        checkWifiCapabilities();
+
         if (!mInitialWifiEnabled) {
             mSettingsUtil.setWifi(true);
         }
