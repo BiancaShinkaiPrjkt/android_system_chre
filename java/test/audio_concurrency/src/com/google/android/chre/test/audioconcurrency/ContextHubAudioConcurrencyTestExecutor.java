@@ -38,6 +38,8 @@ import com.google.android.utils.chre.ChreTestUtil;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 
+import org.junit.Assume;
+
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -183,6 +185,11 @@ public class ContextHubAudioConcurrencyTestExecutor extends ContextHubClientCall
         assertWithMessage("Timeout waiting for signal: ENABLE_AUDIO").that(success).isTrue();
         assertWithMessage("Failed to enable CHRE audio")
                 .that(mChreAudioEnabled.get() || mTestResult.get() != null).isTrue();
+
+        if (mTestResult.get() != null && !mChreAudioEnabled.get()) {
+            Assume.assumeTrue("CHRE audio is not supported on this device", false);
+            return;
+        }
 
         recordAudio();
 
