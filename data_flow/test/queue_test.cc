@@ -2837,6 +2837,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     bool isNoNotify = false;
     bool isOverwritable = false;
     std::optional<Consumer<int>> consumer;
+    size_t bytesRead = 0;
     int lastPopped = -1;
     int overwriteCount = 0;
     int lastRestored = -1;
@@ -2872,9 +2873,6 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     if (i % 2 == 0) {
       policy.setOverwritable();
       consumerStates[i].isOverwritable = true;
-      // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-      // applied.
-      continue;
     } else {
       policy.setNonOverwritable();
     }
@@ -2946,6 +2944,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
         }
         state.lastPopped++;
       }
+      state.bytesRead += sizeof(int);
     }
   };
 
@@ -2957,9 +2956,9 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
           auto readIndex = ConsumerPeer<int>(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d, read index: %u, producer near: "
-              "%d, last overwritten: %d, last restored: %d",
-              index, state.lastPopped, state.overwriteCount,
+              "bytes read %zu, overwrite count %d, state: %d, read index: %u, "
+              "producer near: %d, last overwritten: %d, last restored: %d",
+              index, state.lastPopped, state.bytesRead, state.overwriteCount,
               state.consumer->checkState().code(), readIndex,
               producerState.data.load(), state.lastOverwritten,
               state.lastRestored);
@@ -2980,26 +2979,25 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
           auto readIndex = ConsumerPeer<int>(*state.consumer).readIndex();
           PW_LOG_ERROR(
               "Consumer thread %d exiting due to error, last popped %d, "
-              "overwrite count %d, state: %d, read index: %u, producer near: "
-              "%d, last overwritten: %d, last restored: %d",
-              index, state.lastPopped, state.overwriteCount, readIndex,
-              state.consumer->checkState().code(), producerState.data.load(),
-              state.lastOverwritten, state.lastRestored);
+              "bytes read %zu, overwrite count %d, state: %d, read index: %u, "
+              "producer near: %d, last overwritten: %d, last restored: %d",
+              index, state.lastPopped, state.bytesRead, state.overwriteCount,
+              state.consumer->checkState().code(), readIndex,
+              producerState.data.load(), state.lastOverwritten,
+              state.lastRestored);
           return;
         }
       }
     }
     PW_LOG_INFO(
-        "Consumer thread %d exiting, last popped %d, overwrite count %d", index,
-        state.lastPopped, state.overwriteCount);
+        "Consumer thread %d exiting, last popped %d, bytes read %zu, "
+        "overwrite count %d",
+        index, state.lastPopped, state.bytesRead, state.overwriteCount);
   };
 
   std::vector<std::thread> threads;
   threads.emplace_back(producerThreadFunc);
   for (int i = 0; i < 6; ++i) {
-    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-    // applied.
-    if (i % 2 == 0) continue;
     threads.emplace_back(consumerThreadFunc, i);
   }
 
@@ -3013,9 +3011,6 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
     producerState.cv.notify_all();
   }
   for (int i = 0; i < 6; ++i) {
-    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-    // applied.
-    if (i % 2 == 0) continue;
     std::lock_guard lock(consumerStates[i].lock);
     consumerStates[i].notified = true;
     consumerStates[i].cv.notify_all();
@@ -3078,9 +3073,6 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
     if (i % 2 == 0) {
       policy.setOverwritable();
       consumerStates[i].isOverwritable = true;
-      // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-      // applied.
-      continue;
     } else {
       policy.setNonOverwritable();
     }
@@ -3261,9 +3253,6 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
   std::vector<std::thread> threads;
   threads.emplace_back(producerThreadFunc);
   for (int i = 0; i < 6; ++i) {
-    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-    // applied.
-    if (i % 2 == 0) continue;
     threads.emplace_back(consumerThreadFunc, i);
   }
 
@@ -3277,9 +3266,6 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
     producerState.cv.notify_all();
   }
   for (int i = 0; i < 6; ++i) {
-    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-    // applied.
-    if (i % 2 == 0) continue;
     std::lock_guard lock(consumerStates[i].lock);
     consumerStates[i].notified = true;
     consumerStates[i].cv.notify_all();
@@ -3342,9 +3328,6 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
     if (i % 2 == 0) {
       policy.setOverwritable();
       consumerStates[i].isOverwritable = true;
-      // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-      // applied.
-      if (i % 2 == 0) continue;
     } else {
       policy.setNonOverwritable();
     }
@@ -3538,9 +3521,6 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   std::vector<std::thread> threads;
   threads.emplace_back(producerThreadFunc);
   for (int i = 0; i < 6; ++i) {
-    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-    // applied.
-    if (i % 2 == 0) continue;
     threads.emplace_back(consumerThreadFunc, i);
   }
 
@@ -3554,9 +3534,6 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
     producerState.cv.notify_all();
   }
   for (int i = 0; i < 6; ++i) {
-    // TODO(b/513060335): Remove this once the overwrite recovery fixes are
-    // applied.
-    if (i % 2 == 0) continue;
     std::lock_guard lock(consumerStates[i].lock);
     consumerStates[i].notified = true;
     consumerStates[i].cv.notify_all();

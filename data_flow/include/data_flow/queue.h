@@ -1079,6 +1079,10 @@ class VariableDataConsumer : protected internal::ConsumerBase {
                              uint32_t &blockIndex, uint32_t &absIndex,
                              uint32_t &correction, size_t &count);
 
+  /** Specialized update recovery snapshot for variable-data queues. */
+  pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
+                                    const SimulatedState &current) override;
+
   /**
    * Specialized overwrite fast-forwarding for variable-data queues.
    *
@@ -1117,10 +1121,14 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   pw::Status resyncInFastForward(SimulatedState &state, size_t minAdvance,
                                  size_t maxAdvance);
 
-  /** syncToProducer() override that resets state specific to this type. */
-  pw::Status syncToProducer() override {
+  /** Adds VariableDataConsumer fields to the BlockHeaderData. */
+  BlockHeaderData makeBlockHeaderData(internal::BlockHeader &header,
+                                      uint32_t epoch) override;
+
+  /** commitSimulatedState() that resets state specific to this type. */
+  void commitSimulatedState(const SimulatedState &state) override {
     mCurrentHdr.reset();
-    return Base::syncToProducer();
+    Base::commitSimulatedState(state);
   }
 
   std::optional<internal::VariableElementHeader> mCurrentHdr = std::nullopt;

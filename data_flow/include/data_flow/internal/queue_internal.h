@@ -281,6 +281,23 @@ void setWriteIndexOnSkip(BlockHeader &block, uint32_t value);
 uint32_t getWriteIndexOnSkip(const BlockHeader &block);
 
 /**
+ * Sets the value of the prevBlockOffsetBytes field in BlockHeader reserved
+ * storage.
+ *
+ * @param block The block header.
+ * @param value The value to set for the prevBlockOffsetBytes field.
+ */
+void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value);
+
+/**
+ * @return The value of the prevBlockOffsetBytes field in BlockHeader reserved
+ * storage.
+ *
+ * @param block The block header.
+ */
+uint32_t getPrevBlockOffsetBytes(const BlockHeader &block);
+
+/**
  * Sets the value of the epoch field in ProducerDesc reserved storage.
  *
  * This epoch field protects the combined writeIndex and indexCorrection fields
@@ -1148,12 +1165,14 @@ class ConsumerBase {
   struct BlockHeaderData {
     BlockHeader *header;
     uint32_t nextBlockOffset;
+    uint32_t prevBlockOffset;
     // NOTE: This write index is only relevant when determining whether or not
     // to skip based off of the skip index.
     uint32_t writeIndexOnSkip;
     uint32_t baseIndex;
     uint32_t skipIndex;
     uint32_t readInBlock = 0;
+    uint32_t firstElementIndex;  // Only used for VariableDataConsumer.
     uint16_t blockCount;
     bool rejectUpdate = false;
   };
@@ -1187,6 +1206,7 @@ class ConsumerBase {
     uint32_t blockIndex;
     uint32_t advanceOverReadIndex = 0;
 
+    SimulatedState() = default;
     explicit SimulatedState(ConsumerBase &consumer)
         : headBlock(consumer.mHeadBlock),
           readIndex(consumer.mDesc->readIndex),
@@ -1341,18 +1361,40 @@ class ConsumerBase {
   pw::Status updateAvailable(bool log = false);
 
   /**
-   * Fast-forwards the read index during overwrite recovery.
+   * Rewinds from the producer's position to recover data.
    *
-   * @param state [in, out] The state to simulate advancing from. The output
-   * should only be used on success.
-   * @param offset The number of recent bytes to attempt to preserve.
-   * @return pw::OkStatus() on success. See {@link
+   * @param syncState The producer state to rewind from.
+   * @param offset The number of recent bytes to attempt to recover.
+   * @return The state to commit on success. See {@link
    * #ConsumerBase::handleOverwrite()} for error conditions.
    */
+  pw::Result<SimulatedState> overwriteRewindFromSync(
+      const SimulatedState &syncState, size_t offset);
+
+  /**
+   * Possibly updates the snapshot of state during overwrite recovery.
+   *
+   * The snapshot being updated is the state that will be recovered to on
+   * success. This is virtual to allow VariableDataConsumer to handle it
+   * differently.
+   */
+  virtual pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
+                                            const SimulatedState &current);
+
+  /** Fast forwards to an offset behind the producer from the current state. */
   virtual pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
 
+  /** Legacy implementation of handleOverwrite. */
+  pw::Status handleOverwriteLegacy();
+
   /** Syncs to the producer. */
-  virtual pw::Status syncToProducer();
+  pw::Status syncToProducer();
+
+  /** Returns a snapshot of the producer state. */
+  pw::Result<SimulatedState> getProducerSnapshot();
+
+  /** Commits a SimulatedState to instance state and shared memory. */
+  virtual void commitSimulatedState(const SimulatedState &state);
 
   /**
    * Attempts to sync to the producer, then returns pw::Status::DataLoss(). For
@@ -1387,6 +1429,10 @@ class ConsumerBase {
    * this instance and notifies the producer.
    */
   pw::Result<BlockHeaderData> loadBlockHeader(BlockHeader &header);
+
+  /** Populates a BlockHeaderData given a BlockHeader. */
+  virtual BlockHeaderData makeBlockHeaderData(BlockHeader &header,
+                                              uint32_t epoch);
 
   /**
    * @return On success, the current producer descriptor, otherwise:

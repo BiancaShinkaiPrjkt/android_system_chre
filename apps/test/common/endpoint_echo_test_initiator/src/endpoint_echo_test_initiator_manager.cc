@@ -16,7 +16,11 @@
 
 #include "endpoint_echo_test_initiator_manager.h"
 
-#include "chre/util/nanoapp/log.h"
+#ifndef LOG_TAG
+#define LOG_TAG "[EndpointEchoTestInitiator]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre_api/chre.h"
 
 #include "pb.h"
@@ -42,7 +46,7 @@ bool EndpointEchoTestInitiatorManager::start() {
         .id = 0xb157d6b46418c40c,
         .version = 0x01000000};
     if (!mServer.registerServices(1, &service)) {
-      LOGE("Error while registering the service");
+      TLOGE("Error while registering the service");
       return false;
     }
   }
@@ -75,12 +79,12 @@ void EndpointEchoTestInitiatorManager::startTest(
     EndpointEchoTestInitiatorService::ServerWriter<
         chre_rpc_InitiatorReturnStatus> &&writer) {
   if (mTestInProgress) {
-    LOGE("Test already in progress");
+    TLOGE("Test already in progress");
     sendTestStatus(writer, /* success= */ false, "Test already in progress");
     return;
   }
 
-  LOGD("Started nanoapp-to-nanoapp message echo test");
+  TLOGD("Started nanoapp-to-nanoapp message echo test");
 
   mTestInProgress = true;
   mWriter = std::move(writer);
@@ -111,7 +115,7 @@ bool EndpointEchoTestInitiatorManager::handleEventNanoappToNanoappTest(
       auto *endpointInfo =
           static_cast<const chreMsgEndpointReadyEvent *>(eventData);
       if (endpointInfo->endpointId == kTestEchoNanoappId) {
-        LOGD("Discovered test echo endpoint");
+        TLOGD("Discovered test echo endpoint");
         mTargetHubId = endpointInfo->hubId;
         mTargetEndpointId = endpointInfo->endpointId;
         mTargetEndpointReady = true;
@@ -128,7 +132,7 @@ bool EndpointEchoTestInitiatorManager::handleEventNanoappToNanoappTest(
           static_cast<const chreMsgServiceReadyEvent *>(eventData);
       if (std::strcmp(serviceInfo->serviceDescriptor,
                       kTestEchoServiceDescriptor) == 0) {
-        LOGD("Discovered test echo service");
+        TLOGD("Discovered test echo service");
         mTargetHubId = serviceInfo->hubId;
         mTargetEndpointId = serviceInfo->endpointId;
         mTargetServiceReady = true;
@@ -214,7 +218,7 @@ bool EndpointEchoTestInitiatorManager::handleEventNanoappToNanoappTest(
         return false;
       }
       if (mTimerHandle == CHRE_TIMER_INVALID) {
-        LOGE("Received timer event when no timer is set");
+        TLOGE("Received timer event when no timer is set");
       } else {
         mTimerHandle = CHRE_TIMER_INVALID;
         failTest("Test timed out");
@@ -293,7 +297,7 @@ void EndpointEchoTestInitiatorManager::sendTestStatus(
 
   mServer.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   if (writer.Write(status) != pw::OkStatus()) {
-    LOGE("Failed to send test status");
+    TLOGE("Failed to send test status");
   } else {
     mServer.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
@@ -303,7 +307,7 @@ void EndpointEchoTestInitiatorManager::sendTestStatus(
 void EndpointEchoTestInitiatorManager::sendTestStatus(
     bool success, const char *errorMessage) {
   if (!mWriter.has_value()) {
-    LOGE("No writer available to send test status");
+    TLOGE("No writer available to send test status");
     return;
   }
 
@@ -324,7 +328,7 @@ void EndpointEchoTestInitiatorManager::sendTestStatus(
   mTargetEndpointReady = false;
   mTargetServiceReady = false;
 
-  LOGD("Finished nanoapp-to-nanoapp message test");
+  TLOGD("Finished nanoapp-to-nanoapp message test");
 }
 
 void EndpointEchoTestInitiatorManager::passTest() {

@@ -18,12 +18,14 @@
 
 #include <pb_decode.h>
 
-#include "chre/util/nanoapp/log.h"
+#ifndef LOG_TAG
+#define LOG_TAG "[PingTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre_api/chre.h"
 #include "ping_test.nanopb.h"
 #include "send_message.h"
-
-#define LOG_TAG "[PingTest]"
 
 #ifdef CHRE_NANOAPP_INTERNAL
 namespace chre {
@@ -40,9 +42,9 @@ void handleMessageFromHost(uint32_t senderInstanceId,
   bool success = false;
   uint32_t messageType = hostData->messageType;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
   } else if (messageType != ping_test_MessageType_PING_COMMAND) {
-    LOGE("Invalid message type %" PRIu32, messageType);
+    TLOGE("Invalid message type %" PRIu32, messageType);
   } else {
     pb_istream_t istream = pb_istream_from_buffer(
         static_cast<const pb_byte_t *>(hostData->message),
@@ -50,10 +52,10 @@ void handleMessageFromHost(uint32_t senderInstanceId,
     ping_test_PingCommand command = ping_test_PingCommand_init_default;
 
     if (!pb_decode(&istream, ping_test_PingCommand_fields, &command)) {
-      LOGE("Failed to decode ping command error %s", PB_GET_ERROR(&istream));
+      TLOGE("Failed to decode ping command error %s", PB_GET_ERROR(&istream));
     } else {
       uint32_t permissions = command.permissions;
-      LOGI("Got ping command message with permission 0x%" PRIx32, permissions);
+      TLOGI("Got ping command message with permission 0x%" PRIx32, permissions);
       success = chreSendMessageWithPermissions(
           const_cast<char *>(kPingResponseMsg), strlen(kPingResponseMsg) + 1,
           ping_test_MessageType_PING_RESPONSE, hostData->hostEndpoint,
@@ -80,9 +82,9 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
         senderInstanceId,
         static_cast<const chreMessageFromHostData *>(eventData));
   } else {
-    LOGW("Got unknown event type from senderInstanceId %" PRIu32
-         " and with eventType %" PRIu16,
-         senderInstanceId, eventType);
+    TLOGW("Got unknown event type from senderInstanceId %" PRIu32
+          " and with eventType %" PRIu16,
+          senderInstanceId, eventType);
   }
 }
 

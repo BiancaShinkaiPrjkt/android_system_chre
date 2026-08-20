@@ -23,12 +23,15 @@
 #include "chre/util/macros.h"
 #include "chre/util/nanoapp/ble.h"
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreSettingsTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/time.h"
 #include "chre_settings_test.nanopb.h"
 #include "send_message.h"
-
-#define LOG_TAG "[ChreSettingsTest]"
 
 using chre::createBleScanFilterForKnownBeacons;
 using chre::ble_constants::kNumScanFilters;
@@ -92,7 +95,7 @@ bool getFeature(const chre_settings_test_TestCommand &command,
       *feature = Manager::Feature::BLE_SCANNING;
       break;
     default:
-      LOGE("Unknown feature %d", command.feature);
+      TLOGE("Unknown feature %d", command.feature);
       success = false;
   }
 
@@ -110,7 +113,7 @@ bool getFeatureState(const chre_settings_test_TestCommand &command,
       *state = Manager::FeatureState::DISABLED;
       break;
     default:
-      LOGE("Unknown feature state %d", command.state);
+      TLOGE("Unknown feature state %d", command.state);
       success = false;
   }
 
@@ -128,7 +131,7 @@ bool getTestStep(const chre_settings_test_TestCommand &command,
       *step = Manager::TestStep::START;
       break;
     default:
-      LOGE("Unknown test step %d", command.step);
+      TLOGE("Unknown test step %d", command.step);
       success = false;
   }
 
@@ -151,9 +154,9 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
   } else if (senderInstanceId == CHRE_INSTANCE_ID) {
     handleDataFromChre(eventType, eventData);
   } else {
-    LOGW("Got unknown event type from senderInstanceId %" PRIu32
-         " and with eventType %" PRIu16,
-         senderInstanceId, eventType);
+    TLOGW("Got unknown event type from senderInstanceId %" PRIu32
+          " and with eventType %" PRIu16,
+          senderInstanceId, eventType);
   }
 }
 
@@ -204,7 +207,7 @@ bool Manager::isFeatureSupported(Feature feature) {
       break;
     }
     default:
-      LOGE("Unknown feature %" PRIu8, static_cast<uint8_t>(feature));
+      TLOGE("Unknown feature %" PRIu8, static_cast<uint8_t>(feature));
   }
 
   return supported;
@@ -240,9 +243,9 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
       } else if (!getTestStep(testCommand, &step)) {
         errorMessage << "Unknown test step " << testCommand.step;
       } else {
-        LOGD("starting test: feature: %u, state %u, step %u",
-             static_cast<uint8_t>(feature), static_cast<uint8_t>(state),
-             static_cast<uint8_t>(step));
+        TLOGD("starting test: feature: %u, state %u, step %u",
+              static_cast<uint8_t>(feature), static_cast<uint8_t>(state),
+              static_cast<uint8_t>(step));
         handleStartTestMessage(hostData->hostEndpoint, feature, state, step);
       }
     }
@@ -257,8 +260,8 @@ void Manager::handleStartTestMessage(uint16_t hostEndpointId, Feature feature,
                                      FeatureState state, TestStep step) {
   // If the test/feature is not supported, treat as success and skip the test.
   if (!isTestSupported() || !isFeatureSupported(feature)) {
-    LOGW("Skipping test - TestSupported: %u, FeatureSupported: %u",
-         isTestSupported(), isFeatureSupported(feature));
+    TLOGW("Skipping test - TestSupported: %u, FeatureSupported: %u",
+          isTestSupported(), isFeatureSupported(feature));
     sendTestResult(hostEndpointId);
   } else {
     FixedStringBuilder<64> errorMessage;
@@ -323,14 +326,14 @@ void Manager::handleDataFromChre(uint16_t eventType, const void *eventData) {
         break;
 
       default:
-        LOGE("Unknown event type %" PRIu16, eventType);
+        TLOGE("Unknown event type %" PRIu16, eventType);
     }
   }
 }
 
 bool Manager::requestRangingForFeatureWifiRtt() {
   if (!mCachedRangingTarget.has_value()) {
-    LOGE("No cached WiFi RTT ranging target");
+    TLOGE("No cached WiFi RTT ranging target");
     return false;
   }
   struct chreWifiRangingParams params = {
@@ -387,15 +390,15 @@ bool Manager::startTestForFeature(Feature feature) {
     }
 
     default:
-      LOGE("Unknown feature %" PRIu8, static_cast<uint8_t>(feature));
+      TLOGE("Unknown feature %" PRIu8, static_cast<uint8_t>(feature));
       return false;
   }
 
   if (!success) {
-    LOGE("Failed to make request for test feature %" PRIu8,
-         static_cast<uint8_t>(feature));
+    TLOGE("Failed to make request for test feature %" PRIu8,
+          static_cast<uint8_t>(feature));
   } else {
-    LOGI("Starting test for feature %" PRIu8, static_cast<uint8_t>(feature));
+    TLOGI("Starting test for feature %" PRIu8, static_cast<uint8_t>(feature));
   }
 
   return success;
@@ -446,7 +449,7 @@ void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
                                        : &kRangingRequestRetryTimerCookie;
           gRangingRequestRetryTimerHandle =
               chreTimerSet(delay, cookie, /*oneShot=*/true);
-          LOGW(
+          TLOGW(
               "Request failed during %s step. Retrying "
               "after delay=%" PRIu64 "ns, num_retries=%" PRIu8 "/%" PRIu8,
               mTestSession->step == TestStep::SETUP ? "SETUP" : "START", delay,
@@ -558,12 +561,12 @@ bool Manager::retryWwanCellInfoRequest(uint64_t delayNs) {
   gWwanRequestRetryTimerHandle =
       chreTimerSet(delayNs, &kWwanRequestRetryTimerCookie, /*oneShot=*/true);
   if (gWwanRequestRetryTimerHandle != CHRE_TIMER_INVALID) {
-    LOGW("Retrying WWAN cell info request after delay=%" PRIu64
-         "ns, num_retries=%" PRIu8 "/%" PRIu8,
-         delayNs, mWwanRequestRetries, kMaxWwanRequestRetries);
+    TLOGW("Retrying WWAN cell info request after delay=%" PRIu64
+          "ns, num_retries=%" PRIu8 "/%" PRIu8,
+          delayNs, mWwanRequestRetries, kMaxWwanRequestRetries);
     return true;
   }
-  LOGE("Failed to set WWAN cell info retry timer");
+  TLOGE("Failed to set WWAN cell info retry timer");
   return false;
 }
 
@@ -582,7 +585,7 @@ void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
     } else if (mWwanRequestRetries >= kMaxWwanRequestRetries) {
       errorMessage << "Reached max WWAN retries. error: " << result->errorCode;
     } else {
-      LOGW("WWAN cell info request failed with %" PRIu8, result->errorCode);
+      TLOGW("WWAN cell info request failed with %" PRIu8, result->errorCode);
       if (retryWwanCellInfoRequest(kOneSecondInNanoseconds * 2)) {
         return;
       }
@@ -596,8 +599,9 @@ void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
       errorMessage << "WWAN info should be empty when disabled, count "
                    << result->cellInfoCount;
     } else {
-      LOGW("WWAN cell info result should be empty when disabled: count %" PRIu8,
-           result->cellInfoCount);
+      TLOGW(
+          "WWAN cell info result should be empty when disabled: count %" PRIu8,
+          result->cellInfoCount);
       if (retryWwanCellInfoRequest(kOneSecondInNanoseconds * 1)) {
         return;
       }
@@ -631,7 +635,7 @@ void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *result) {
 
 void Manager::handleAudioSourceStatusEvent(
     const struct chreAudioSourceStatusEvent *event) {
-  LOGI("Received sampling status event suspended %d", event->status.suspended);
+  TLOGI("Received sampling status event suspended %d", event->status.suspended);
   mAudioSamplingEnabled = !event->status.suspended;
   if (!mTestSession.has_value()) {
     return;
@@ -666,7 +670,7 @@ void Manager::handleAudioSourceStatusEvent(
       // allow CHRE to send the source status change event to account for
       // this, and fail the test if the timer expires without getting said
       // event.
-      LOGW("Source wasn't suspended when Mic Access disabled, waiting 2 sec");
+      TLOGW("Source wasn't suspended when Mic Access disabled, waiting 2 sec");
       gAudioStatusTimerHandle =
           chreTimerSet(2 * kOneSecondInNanoseconds, &kAudioStatusTimerCookie,
                        /*oneShot=*/true);

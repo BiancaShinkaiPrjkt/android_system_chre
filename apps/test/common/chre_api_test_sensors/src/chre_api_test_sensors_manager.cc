@@ -21,7 +21,12 @@
 #include <cstdint>
 
 #include "chre.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreApiTestSensors]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/time.h"
 
 namespace {
@@ -38,7 +43,7 @@ void ChreApiTestSensorsService::startRpcSyncTimer(
       kSyncFunctionTimeout, &mSensorConfigureTimerHandle /* cookie */,
       true /* oneShot */);
   if (mSensorConfigureTimerHandle == CHRE_TIMER_INVALID) {
-    LOGE("Cannot set the sync timer for RPC request");
+    TLOGE("Cannot set the sync timer for RPC request");
     sendFailureAndFinishResponder(responder);
   }
 }
@@ -82,8 +87,8 @@ pw::Status ChreApiTestSensorsService::ChreSensorFindDefault(
   response.foundSensor =
       chreSensorFindDefault(sensorType, &response.sensorHandle);
 
-  LOGD("ChreSensorFindDefault: foundSensor: %s, sensorHandle: %" PRIu32,
-       response.foundSensor ? "true" : "false", response.sensorHandle);
+  TLOGD("ChreSensorFindDefault: foundSensor: %s, sensorHandle: %" PRIu32,
+        response.foundSensor ? "true" : "false", response.sensorHandle);
   return pw::OkStatus();
 }
 
@@ -94,7 +99,7 @@ void ChreApiTestSensorsService::ChreSensorConfigureSync(
   if (mSensorConfigureResponder.has_value()) {
     mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     responder.Finish({}, pw::Status::FailedPrecondition());
-    LOGE("ChreSensorConfigureSync: a sync message already exists");
+    TLOGE("ChreSensorConfigureSync: a sync message already exists");
     return;
   }
 
@@ -104,13 +109,13 @@ void ChreApiTestSensorsService::ChreSensorConfigureSync(
   bool status = chreSensorConfigureAsync(
       request.sensorHandle, mode, request.interval, request.latency, nullptr);
 
-  LOGD("ChreSensorConfigureSync: mode: %" PRIu32 ", interval: %" PRIu64
-       ", latency: %" PRIu64 ", status: %s",
-       request.mode, request.interval, request.latency,
-       status ? "true" : "false");
+  TLOGD("ChreSensorConfigureSync: mode: %" PRIu32 ", interval: %" PRIu64
+        ", latency: %" PRIu64 ", status: %s",
+        request.mode, request.interval, request.latency,
+        status ? "true" : "false");
 
   if (!status) {
-    LOGE("ChreSensorConfigureSync: status: false (error)");
+    TLOGE("ChreSensorConfigureSync: status: false (error)");
     sendFailureAndFinishResponder(mSensorConfigureResponder);
     return;
   }
@@ -121,7 +126,7 @@ void ChreApiTestSensorsService::ChreSensorConfigureSync(
 void ChreApiTestSensorsService::handleTimerEvent(const void *cookie) {
   if (mSensorConfigureResponder.has_value() &&
       cookie == &mSensorConfigureTimerHandle) {
-    LOGE("ChreSensorConfigureSync: Timeout waiting for event");
+    TLOGE("ChreSensorConfigureSync: Timeout waiting for event");
     sendFailureAndFinishResponder(mSensorConfigureResponder);
     mSensorConfigureTimerHandle = CHRE_TIMER_INVALID;
   }
@@ -141,8 +146,8 @@ void ChreApiTestSensorsService::handleSensorConfigureCompleteEvent(
   response.errorCode = eventData->errorCode;
 
   sendFinishResponder(mSensorConfigureResponder, response);
-  LOGD("Sensor configure complete: handle: %" PRIu32 ", error: %" PRIu8,
-       response.sensorHandle, eventData->errorCode);
+  TLOGD("Sensor configure complete: handle: %" PRIu32 ", error: %" PRIu8,
+        response.sensorHandle, eventData->errorCode);
 }
 
 bool ChreApiTestSensorsManager::start() {
@@ -150,7 +155,7 @@ bool ChreApiTestSensorsManager::start() {
                                       .id = 0x6e403759a8d83ed4,
                                       .version = 0x01000000};
   if (!mServer.registerServices(1, &service)) {
-    LOGE("Error while registering the service");
+    TLOGE("Error while registering the service");
     return false;
   }
 
@@ -165,7 +170,7 @@ void ChreApiTestSensorsManager::handleEvent(uint32_t senderInstanceId,
                                             uint16_t eventType,
                                             const void *eventData) {
   if (!mServer.handleEvent(senderInstanceId, eventType, eventData)) {
-    LOGE("An RPC error occurred");
+    TLOGE("An RPC error occurred");
   }
 
   if (eventType == CHRE_EVENT_TIMER) {

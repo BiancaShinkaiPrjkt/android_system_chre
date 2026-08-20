@@ -26,9 +26,9 @@ import android.hardware.location.NanoAppBinary;
 import android.hardware.location.NanoAppState;
 import android.util.Log;
 
-import com.google.android.utils.chre.ChreApiTestUtil;
+import com.google.android.utils.chre.ChreApiRpcClient;
+import com.google.android.utils.chre.ChreApiSensorsRpcClient;
 import com.google.android.utils.chre.ChreTestUtil;
-import com.google.android.utils.chre.pigweed.ChreRpcClient;
 
 import org.junit.Assume;
 
@@ -37,7 +37,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import dev.chre.rpc.proto.ChreApiTest;
 import dev.chre.rpc.proto.ChreApiTestSensors;
-import dev.pigweed.pw_rpc.Service;
 
 public class ChreSensorConfigureAsyncValidator extends ContextHubClientCallback {
     private static final String TAG = "ChreSensorConfigureAsyncValidator";
@@ -106,10 +105,8 @@ public class ChreSensorConfigureAsyncValidator extends ContextHubClientCallback 
         long sensorsTestId = mIsStatic
                 ? ContextHubChreApiTestExecutor.CHRE_API_TEST_SENSORS_NANOAPP_ID
                 : mChreApiTestSensorsBinary.getNanoAppId();
-        Service chreApiSensorsService = ChreApiTestUtil.getChreApiSensorsService();
-        ChreRpcClient sensorsRpcClient = new ChreRpcClient(
-                mContextHubManager, mContextHub, sensorsTestId,
-                List.of(chreApiSensorsService), this);
+        ChreApiSensorsRpcClient sensorsRpcClient = new ChreApiSensorsRpcClient(
+                mContextHubManager, mContextHub, sensorsTestId, this);
 
         try {
             runAsyncConfigureTest(sensorsRpcClient, CHRE_SENSOR_TYPE_ACCELEROMETER);
@@ -144,20 +141,12 @@ public class ChreSensorConfigureAsyncValidator extends ContextHubClientCallback 
         long apiTestId = mIsStatic
                 ? ContextHubChreApiTestExecutor.CHRE_API_TEST_NANOAPP_ID
                 : mChreApiTestBinary.getNanoAppId();
-        Service chreApiService = ChreApiTestUtil.getChreApiService();
-        ChreRpcClient apiRpcClient = new ChreRpcClient(
-                mContextHubManager, mContextHub, apiTestId,
-                List.of(chreApiService), this);
+        ChreApiRpcClient apiRpcClient = new ChreApiRpcClient(
+                mContextHubManager, mContextHub, apiTestId, this);
 
         long capFlags = 0;
         try {
-            // TODO(b/528391111): Consider extending ChreRpcClient for each RPC nanoapp (e.g.
-            // ChreApiRpcClient) to avoid raw API invocations in every RPC call and
-            // make the test code less verbose.
-            ChreApiTest.Capabilities capabilities =
-                    ChreApiTestUtil.callUnaryRpcMethodSync(
-                            apiRpcClient,
-                            "chre.rpc.ChreApiTestService.ChreSensorGetCapabilities");
+            ChreApiTest.Capabilities capabilities = apiRpcClient.getSensorCapabilities();
             assertWithMessage("Failed to get sensor capabilities").that(capabilities).isNotNull();
             capFlags = capabilities.getCapabilities();
             Log.i(TAG, "CHRE sensor capabilities: " + capFlags);
@@ -184,12 +173,13 @@ public class ChreSensorConfigureAsyncValidator extends ContextHubClientCallback 
         return false;
     }
 
-    private void runAsyncConfigureTest(ChreRpcClient rpcClient, int sensorType) throws Exception {
+    private void runAsyncConfigureTest(
+            ChreApiSensorsRpcClient rpcClient, int sensorType) throws Exception {
         Log.i(TAG, "Starting async configure validation for sensor type " + sensorType);
 
         // Find default sensor
         ChreApiTestSensors.ChreSensorFindDefaultSensorOutput findOutput =
-                ChreApiTestUtil.chreSensorFindDefault(rpcClient, sensorType);
+                rpcClient.chreSensorFindDefault(sensorType);
 
         assertWithMessage("Failed to call ChreSensorFindDefault").that(findOutput).isNotNull();
         Assume.assumeTrue("Default sensor (type " + sensorType + ") not found",
@@ -220,14 +210,13 @@ public class ChreSensorConfigureAsyncValidator extends ContextHubClientCallback 
     }
 
     private void configureSensorSyncAssertSuccess(
-            ChreRpcClient rpcClient,
+            ChreApiSensorsRpcClient rpcClient,
             int sensorHandle,
             int mode,
             long intervalNs,
             long latencyNs) throws Exception {
         ChreApiTestSensors.ChreSensorConfigureCompleteEvent event =
-                ChreApiTestUtil.chreSensorConfigureSync(
-                        rpcClient,
+                rpcClient.chreSensorConfigureSync(
                         sensorHandle,
                         mode,
                         intervalNs,

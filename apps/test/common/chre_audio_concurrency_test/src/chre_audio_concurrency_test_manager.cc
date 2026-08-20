@@ -21,12 +21,15 @@
 #include "chre/util/fixed_string_builder.h"
 
 #include "audio_validation.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreAudioConcurrencyTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/time.h"
 #include "chre_audio_concurrency_test.nanopb.h"
 #include "send_message.h"
-
-#define LOG_TAG "[ChreAudioConcurrencyTest]"
 
 namespace chre {
 
@@ -71,7 +74,7 @@ bool getTestStep(const chre_audio_concurrency_test_TestCommand &command,
       break;
     }
     default: {
-      LOGE("Unknown test step %d", command.step);
+      TLOGE("Unknown test step %d", command.step);
       success = false;
     }
   }
@@ -107,7 +110,7 @@ FixedStringBuilder<64> Manager::handleTestCommandMessage(
       if (!chreAudioConfigureSource(kAudioHandle, true /* enable */,
                                     mAudioSource.minBufferDuration,
                                     mAudioSource.minBufferDuration)) {
-        LOGE("Failed to configure audio source");
+        TLOGE("Failed to configure audio source");
         errorMessage << "Failed to configure audio source";
       } else {
         mAudioEnabled = true;
@@ -118,7 +121,7 @@ FixedStringBuilder<64> Manager::handleTestCommandMessage(
       break;
     }
     default: {
-      LOGE("Unknown test step %" PRIu8, static_cast<uint8_t>(step));
+      TLOGE("Unknown test step %" PRIu8, static_cast<uint8_t>(step));
       errorMessage << "Unknown test step " << step;
       break;
     }
@@ -131,8 +134,8 @@ FixedStringBuilder<64> Manager::handleTestCommandMessage(
       errorMessage << "Failed to set timeout timer";
     } else {
       mTestSession = TestSession(hostEndpointId, step);
-      LOGI("Starting test step %" PRIu8,
-           static_cast<uint8_t>(mTestSession->step));
+      TLOGI("Starting test step %" PRIu8,
+            static_cast<uint8_t>(mTestSession->step));
     }
   }
 
@@ -144,11 +147,11 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
   FixedStringBuilder<64> errorMessage;
   uint32_t messageType = hostData->messageType;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
     errorMessage << "Incorrect sender instance id " << senderInstanceId;
   } else if (messageType !=
              chre_audio_concurrency_test_MessageType_TEST_COMMAND) {
-    LOGE("Invalid message type %" PRIu32, messageType);
+    TLOGE("Invalid message type %" PRIu32, messageType);
     errorMessage << "Invalid message type " << messageType;
   } else {
     pb_istream_t istream = pb_istream_from_buffer(
@@ -160,7 +163,7 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
     TestStep step;
     if (!pb_decode(&istream, chre_audio_concurrency_test_TestCommand_fields,
                    &testCommand)) {
-      LOGE("Failed to decode start command error %s", PB_GET_ERROR(&istream));
+      TLOGE("Failed to decode start command error %s", PB_GET_ERROR(&istream));
       errorMessage << "Failed to decode start command "
                    << PB_GET_ERROR(&istream);
     } else if (getTestStep(testCommand, &step)) {
@@ -196,14 +199,14 @@ void Manager::handleDataFromChre(uint16_t eventType, const void *eventData) {
       break;
 
     default:
-      LOGE("Unexpected event type %" PRIu16, eventType);
+      TLOGE("Unexpected event type %" PRIu16, eventType);
   }
 }
 
 void Manager::handleTimer() {
   if (mTimerHandle != CHRE_TIMER_INVALID && mTestSession.has_value()) {
-    LOGE("Timed out during test: step %" PRIu8,
-         static_cast<uint8_t>(mTestSession->step));
+    TLOGE("Timed out during test: step %" PRIu8,
+          static_cast<uint8_t>(mTestSession->step));
     FixedStringBuilder<64> errorMessage;
     errorMessage << "Audio data timeout step "
                  << static_cast<uint8_t>(mTestSession->step);
@@ -218,7 +221,7 @@ bool Manager::setTimeoutTimer(uint32_t durationSeconds) {
   mTimerHandle = chreTimerSet(durationSeconds * kOneSecondInNanoseconds,
                               nullptr /* cookie */, true /* oneShot */);
   if (mTimerHandle == CHRE_TIMER_INVALID) {
-    LOGE("Failed to set timeout timer");
+    TLOGE("Failed to set timeout timer");
   }
 
   return mTimerHandle != CHRE_TIMER_INVALID;
@@ -234,35 +237,35 @@ void Manager::cancelTimeoutTimer() {
 FixedStringBuilder<64> Manager::validateAudioDataEvent(
     const chreAudioDataEvent *data) {
   if (data == nullptr) {
-    LOGE("Audio data is nullptr");
+    TLOGE("Audio data is nullptr");
     return FixedStringBuilder<64>("Audio data is nullptr");
   }
   if (data->format == CHRE_AUDIO_DATA_FORMAT_8_BIT_U_LAW) {
     if (data->samplesULaw8 == nullptr) {
-      LOGE("samplesULaw8 is nullptr");
+      TLOGE("samplesULaw8 is nullptr");
       return FixedStringBuilder<64>("samplesULaw8 is nullptr");
     }
   } else if (data->format != CHRE_AUDIO_DATA_FORMAT_16_BIT_SIGNED_PCM) {
-    LOGE("Invalid format %" PRIu8, data->format);
+    TLOGE("Invalid format %" PRIu8, data->format);
     return FixedStringBuilder<64>("Invalid audio format ") << data->format;
   } else if (data->samplesS16 == nullptr) {
-    LOGE("samplesS16 is nullptr");
+    TLOGE("samplesS16 is nullptr");
     return FixedStringBuilder<64>("samplesS16 is nullptr");
   } else if (data->sampleCount == 0) {
-    LOGE("Audio sample count is 0");
+    TLOGE("Audio sample count is 0");
     return FixedStringBuilder<64>("Audio sample count is 0");
   } else if (data->sampleCount <
              static_cast<uint64_t>(
                  static_cast<double>(mAudioSource.minBufferDuration) *
                  static_cast<double>(data->sampleRate) /
                  kOneSecondInNanoseconds)) {
-    LOGE("Audio sample count is less than minimum");
+    TLOGE("Audio sample count is less than minimum");
     return FixedStringBuilder<64>("Audio sample count is less than minimum");
   } else if (!checkAudioSamplesAllZeros(data->samplesS16, data->sampleCount)) {
-    LOGE("Audio samples are all zero");
+    TLOGE("Audio samples are all zero");
     return FixedStringBuilder<64>("Audio samples are all zero");
   } else if (!checkAudioSamplesAllSame(data->samplesS16, data->sampleCount)) {
-    LOGE("Audio samples are all the same");
+    TLOGE("Audio samples are all the same");
     return FixedStringBuilder<64>("Audio samples are all the same");
   }
 
@@ -283,10 +286,10 @@ FixedStringBuilder<64> Manager::validateAudioDataEvent(
     uint64_t gapNs = data->timestamp - *mLastAudioBufferEndTimestampNs;
     if (static_cast<double>(gapNs) > kMaxMissedSamples * sampleTimeInNs &&
         !mSawSuspendAudioEvent) {
-      LOGE(
+      TLOGE(
           "Audio data gap detected without receiving a "
           "CHRE_EVENT_AUDIO_SAMPLING_CHANGE event.");
-      LOGE("gap = %" PRIu64 " ns", gapNs);
+      TLOGE("gap = %" PRIu64 " ns", gapNs);
       gapValidationValid = false;
     }
   }
@@ -342,8 +345,8 @@ void Manager::handleAudioDataEvent(const chreAudioDataEvent *data) {
     }
 
     default:
-      LOGE("Unexpected test step %" PRIu8,
-           static_cast<uint8_t>(mTestSession->step));
+      TLOGE("Unexpected test step %" PRIu8,
+            static_cast<uint8_t>(mTestSession->step));
       break;
   }
 }
@@ -351,10 +354,10 @@ void Manager::handleAudioDataEvent(const chreAudioDataEvent *data) {
 void Manager::handleAudioSourceStatusEvent(
     const chreAudioSourceStatusEvent *data) {
   if (data != nullptr) {
-    LOGI("Audio source status event received");
-    LOGI("Event: handle: %" PRIu32 ", enabled: %s, suspended: %s", data->handle,
-         data->status.enabled ? "true" : "false",
-         data->status.suspended ? "true" : "false");
+    TLOGI("Audio source status event received");
+    TLOGI("Event: handle: %" PRIu32 ", enabled: %s, suspended: %s",
+          data->handle, data->status.enabled ? "true" : "false",
+          data->status.suspended ? "true" : "false");
 
     if (mTestSession.has_value() &&
         (mTestSession->step == TestStep::ENABLE_AUDIO ||
@@ -364,7 +367,7 @@ void Manager::handleAudioSourceStatusEvent(
       mSawSuspendAudioEvent = true;
     }
   } else if (mTestSession.has_value()) {
-    LOGE("Invalid data (data == nullptr)");
+    TLOGE("Invalid data (data == nullptr)");
     sendTestResultWithMsgToHost(mTestSession->hostEndpointId,
                                 kTestResultMessageType, false /* success */,
                                 "Audio source status data is nullptr");
@@ -381,9 +384,9 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
   } else if (senderInstanceId == CHRE_INSTANCE_ID) {
     handleDataFromChre(eventType, eventData);
   } else {
-    LOGW("Got unknown event type from senderInstanceId %" PRIu32
-         " and with eventType %" PRIu16,
-         senderInstanceId, eventType);
+    TLOGW("Got unknown event type from senderInstanceId %" PRIu32
+          " and with eventType %" PRIu16,
+          senderInstanceId, eventType);
   }
 }
 
