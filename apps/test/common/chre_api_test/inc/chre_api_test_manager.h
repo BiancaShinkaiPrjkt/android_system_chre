@@ -497,7 +497,7 @@ class ChreApiTestService final
   constexpr static uint32_t kMaxNumEventTypes =
       10;  // declared in chre_api_test.options
 
-  constexpr static size_t kMaxSocketDataLength = 2048;
+  constexpr static size_t kMaxSocketDataLength = 256;
 
   struct SocketTracker {
     chre_rpc_ChreBleSocketConnectionEvent socketInfo;

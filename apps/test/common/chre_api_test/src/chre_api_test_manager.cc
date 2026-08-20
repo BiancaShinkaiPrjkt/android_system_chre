@@ -1084,7 +1084,13 @@ void ChreApiTestService::handleBleSocketPacketEvent(
       .packet = chre_rpc_ChreBleSocketPacket{},
   };
   mSocketReceivePacket->packet.socketId = event->socketId;
-  mSocketReceivePacket->packet.data.size = MIN(event->length, 2048);
+  if (event->length > kMaxSocketDataLength) {
+    LOGW("Received BLE socket packet length (%" PRIu16
+         ") exceeds max buffer (%zu), truncating data",
+         event->length, kMaxSocketDataLength);
+  }
+  mSocketReceivePacket->packet.data.size =
+      MIN(event->length, kMaxSocketDataLength);
   std::memcpy(mSocketReceivePacket->packet.data.bytes, event->data,
               mSocketReceivePacket->packet.data.size);
 
