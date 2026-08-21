@@ -705,11 +705,15 @@ void HostMessageHubManager::clearHubsLocked() {
   // to unregister it from MessageRouter as both MessageRouter and the
   // HostMessageHubManager have a pw::IntrusivePtr to the Hub, which will not
   // deallocate the Hub until both references are gone.
-  for (auto &hub : mHubs) {
+  decltype(mHubs) hubsToClear;
+  {
+    LockGuard<Mutex> lock(mHubsLock);
+    hubsToClear = std::move(mHubs);
+  }
+
+  for (auto &hub : hubsToClear) {
     hub->clear();
   }
-  LockGuard<Mutex> lock(mHubsLock);
-  mHubs.clear();
 }
 
 bool HostMessageHubManager::hubsAreFull() {

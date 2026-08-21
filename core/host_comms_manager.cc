@@ -125,7 +125,7 @@ void HostCommsManager::removeAllTransactionsFromNanoapp(
     [[maybe_unused]] const Nanoapp &nanoapp) {
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
   struct FindContext {
-    decltype(mTransactionManager) &transactionManager;
+    HostCommsManager &manager;
     const Nanoapp &nanoapp;
   };
 
@@ -135,16 +135,21 @@ void HostCommsManager::removeAllTransactionsFromNanoapp(
     FindContext *ctx = static_cast<FindContext *>(data);
 
     if (msg->isReliable && !msg->fromHost &&
-        msg->appId == ctx->nanoapp.getAppId() &&
-        !ctx->transactionManager.remove(msg->messageSequenceNumber)) {
-      LOGE("Couldn't find transaction %" PRIu32 " at flush",
-           msg->messageSequenceNumber);
+        msg->appId == ctx->nanoapp.getAppId()) {
+#if CHRE_MULTI_THREADING_ENABLED
+      LockGuard<Mutex> lock(ctx->manager.mTransactionManagerMutex);
+#endif  // CHRE_MULTI_THREADING_ENABLED
+      if (!ctx->manager.mTransactionManager.remove(
+              msg->messageSequenceNumber)) {
+        LOGE("Couldn't find transaction %" PRIu32 " at flush",
+             msg->messageSequenceNumber);
+      }
     }
 
     return false;
   };
 
-  FindContext context{mTransactionManager, nanoapp};
+  FindContext context{*this, nanoapp};
   mMessagePool.find(transactionRemover, &context);
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
 }
