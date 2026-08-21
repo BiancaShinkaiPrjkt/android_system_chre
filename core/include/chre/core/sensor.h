@@ -244,7 +244,8 @@ class Sensor : public PlatformSensor {
    * @param status A non-null pointer to chreSensorSamplingStatus to populate
    * @return true if the sampling status has been successfully obtained.
    */
-  bool getSamplingStatus(struct chreSensorSamplingStatus *status) const;
+  bool getSamplingStatus(struct chreSensorSamplingStatus *status) const
+      CHRE_EXCLUDES(mSamplingStatusMutex);
 
   /**
    * Sets the current status of this sensor in the CHRE API format.
@@ -253,7 +254,8 @@ class Sensor : public PlatformSensor {
    *
    * @param status The current sampling status.
    */
-  void setSamplingStatus(const struct chreSensorSamplingStatus &status);
+  void setSamplingStatus(const struct chreSensorSamplingStatus &status)
+      CHRE_EXCLUDES(mSamplingStatusMutex);
 
   const char *getSensorTypeName() const {
     return SensorTypeHelpers::getSensorTypeName(getSensorType());
@@ -376,7 +378,8 @@ class Sensor : public PlatformSensor {
   static Mutex mSamplingStatusMutex;
 
   //! The latest sampling status provided by the sensor.
-  struct chreSensorSamplingStatus mSamplingStatus = {};
+  struct chreSensorSamplingStatus mSamplingStatus
+      CHRE_GUARDED_BY(mSamplingStatusMutex) = {};
 
   //! Set to true only when this sensor is currently active and we have a copy
   //! of the most recent event in lastEvent.

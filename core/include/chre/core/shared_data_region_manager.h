@@ -85,7 +85,8 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    *
    * @param regionId The ID of the region to increase the reference count for.
    */
-  void incrementAllocatedRegionRefCount(int32_t regionId);
+  void incrementAllocatedRegionRefCount(int32_t regionId)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Decreases the reference count of a region allocated with
@@ -95,7 +96,8 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    * @param regionId The ID of the region to decrease the reference count for.
    * @return true if the region was deallocated.
    */
-  bool decrementAllocatedRegionRefCount(int32_t regionId);
+  bool decrementAllocatedRegionRefCount(int32_t regionId)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Sets the allocator for the region.
@@ -103,7 +105,8 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    * @param regionId The ID of the region.
    * @param allocator The allocator to set.
    */
-  void setAllocator(int32_t regionId, UniquePtr<pw::Allocator> allocator);
+  void setAllocator(int32_t regionId, UniquePtr<pw::Allocator> allocator)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Gets the allocator for the region.
@@ -111,7 +114,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    * @param regionId The ID of the region.
    * @return The allocator, or nullptr if not set or if it is a pool.
    */
-  pw::Allocator *getAllocator(int32_t regionId);
+  pw::Allocator *getAllocator(int32_t regionId) CHRE_EXCLUDES(mMutex);
 
   /**
    * Sets the pool for the region.
@@ -119,7 +122,8 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    * @param regionId The ID of the region.
    * @param pool The pool to set.
    */
-  void setPool(int32_t regionId, UniquePtr<pw::allocator::Pool> pool);
+  void setPool(int32_t regionId, UniquePtr<pw::allocator::Pool> pool)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Gets the pool for the region.
@@ -127,7 +131,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
    * @param regionId The ID of the region.
    * @return The pool, or nullptr if not set or if it is an allocator.
    */
-  pw::allocator::Pool *getPool(int32_t regionId);
+  pw::allocator::Pool *getPool(int32_t regionId) CHRE_EXCLUDES(mMutex);
 
   /**
    * Delivers the result of the allocation of a shared data region on behalf of
@@ -145,7 +149,8 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   void handleAllocateDataFlowRegionAsyncResult(
       uintptr_t cookie, pw::Status status, int32_t regionId,
       const android::contexthub::data_flow::Region &region,
-      android::contexthub::data_flow::MemoryAccess *memoryAccess);
+      android::contexthub::data_flow::MemoryAccess *memoryAccess)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Delivers an event indicating that a region has been invalidated.
@@ -183,7 +188,7 @@ class SharedDataRegionManager : public PlatformSharedDataRegionManager {
   Mutex mMutex;
 
   //! Regions created through this manager
-  pw::Vector<RegionRefCounter, kMaxNumRegions> mRegions;
+  pw::Vector<RegionRefCounter, kMaxNumRegions> mRegions CHRE_GUARDED_BY(mMutex);
 };
 
 }  // namespace chre

@@ -125,7 +125,8 @@ class ChreMessageHubManager : public NonCopyable {
   //! @return true if the service was published successfully, false otherwise
   bool publishServices(message::EndpointId fromEndpointId,
                        const chreMsgServiceInfo *serviceInfos,
-                       size_t numServices);
+                       size_t numServices)
+      CHRE_EXCLUDES(mNanoappPublishedServicesMutex);
 
   //! Unregisters the given endpoint (nanoapp) from the MessageHub
   //! This will clean up all pending resources then unregister the endpoint
@@ -134,7 +135,8 @@ class ChreMessageHubManager : public NonCopyable {
 
   //! Cleans up all pending resources for the given endpoint (nanoapp).
   //! This should only be called from the event loop thread.
-  void cleanupEndpointResources(message::EndpointId endpointId);
+  void cleanupEndpointResources(message::EndpointId endpointId)
+      CHRE_EXCLUDES(mNanoappPublishedServicesMutex);
 
   //! Converts a message::EndpointType to a CHRE endpoint type
   //! @return the CHRE endpoint type
@@ -295,7 +297,8 @@ class ChreMessageHubManager : public NonCopyable {
   //! otherwise. Caller must hold mNanoappPublishedServicesMutex.
   bool validateServicesLocked(uint64_t nanoappId,
                               const chreMsgServiceInfo *serviceInfos,
-                              size_t numServices);
+                              size_t numServices)
+      CHRE_REQUIRES(mNanoappPublishedServicesMutex);
 
   //! Removes the ready event request for the given endpoint or service.
   void disableReadyEvents(message::EndpointId fromEndpointId,
@@ -327,7 +330,8 @@ class ChreMessageHubManager : public NonCopyable {
   Mutex mNanoappPublishedServicesMutex;
 
   //! The vector of services published by nanoapps
-  DynamicVector<NanoappServiceData> mNanoappPublishedServices;
+  DynamicVector<NanoappServiceData> mNanoappPublishedServices
+      CHRE_GUARDED_BY(mNanoappPublishedServicesMutex);
 
   //! The vector of ready event requests
   //! This should only be accessed from the event loop thread
