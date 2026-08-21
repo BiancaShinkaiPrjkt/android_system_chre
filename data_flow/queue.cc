@@ -190,9 +190,10 @@ pw::Result<ShadowBlockNode *> allocateBlockRing(const AllocatorRegion &region,
  * @param remoteNotifyFn Function for notifying Consumers out-of-band only for
  * remote queues.
  */
-void notify(IdOrNotifyFn &idOrNotifyFn, const RemoteNotifyFn &remoteNotifyFn) {
+void notify(IdOrNotifyFn &idOrNotifyFn, const RemoteNotifyFn &remoteNotifyFn,
+            bool waking) {
   if (remoteNotifyFn) {
-    remoteNotifyFn(idOrNotifyFn.remoteId);
+    remoteNotifyFn(idOrNotifyFn.remoteId, waking);
   } else {
     idOrNotifyFn.localNotify.fn(idOrNotifyFn.localNotify.ctx);
   }
@@ -1235,9 +1236,10 @@ void ProducerBase::setConsumerFlag(ConsumerNode &node, uint32_t current,
   }
 }
 
-void ProducerBase::notifyConsumer(ConsumerNode &node) {
+void ProducerBase::notifyConsumer(ConsumerNode &node, bool waking) {
   ::chre::AtomicUint32Ref(node.writesSinceLastNotify).store(0);
-  notify(*reinterpret_cast<IdOrNotifyFn *>(&node.desc->id), mRemoteNotifyFn);
+  notify(*reinterpret_cast<IdOrNotifyFn *>(&node.desc->id), mRemoteNotifyFn,
+         waking);
 }
 
 pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
@@ -2331,8 +2333,9 @@ void ConsumerBase::disableAndNotify() {
   notifyProducer();
 }
 
-void ConsumerBase::notifyProducer() {
-  notify(*reinterpret_cast<IdOrNotifyFn *>(&mQueue->sourceId), mRemoteNotifyFn);
+void ConsumerBase::notifyProducer(bool waking) {
+  notify(*reinterpret_cast<IdOrNotifyFn *>(&mQueue->sourceId), mRemoteNotifyFn,
+         waking);
 }
 
 void ConsumerBase::clearFlags() {
@@ -2433,14 +2436,10 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
           case NotificationPolicy::kNever:
             break;
           case NotificationPolicy::kOpportunistic:
-            // Check that either the queue is local or the remote endpoint is
-            // active. Then check that the low watermark has been reached.
-            if ((!producer.mRemoteNotifyFn || isActive(node.id))) {
-              notifyIfAtWatermark(tail, node);
-            }
+            notifyIfAtWatermark(tail, node, /*waking=*/false);
             break;
           case NotificationPolicy::kHighWaterMark:
-            notifyIfAtWatermark(tail, node);
+            notifyIfAtWatermark(tail, node, /*waking=*/true);
             break;
           case NotificationPolicy::kStreaming:
             producer.notifyConsumer(node);
@@ -2460,7 +2459,8 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
 }
 
 void DataNotifier::notifyIfAtWatermark(uint32_t writeIndex,
-                                       internal::ConsumerNode &consumer) {
+                                       internal::ConsumerNode &consumer,
+                                       bool waking) {
   // Calculate the threshold in bytes from the policy data and queue
   // configuration.
   auto &producer = *consumer.producer;
@@ -2475,7 +2475,7 @@ void DataNotifier::notifyIfAtWatermark(uint32_t writeIndex,
           writeIndex,
           ::chre::AtomicUint32Ref(consumer.desc->readIndex).load()) >=
       threshold) {
-    producer.notifyConsumer(consumer);
+    producer.notifyConsumer(consumer, waking);
   }
 }
 

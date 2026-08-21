@@ -79,7 +79,7 @@ union RemoteEndpointId {
 static_assert(sizeof(RemoteEndpointId) == sizeof(AidlEndpointId));
 
 /** Sends an out-of-band notification to an endpoint described by id. */
-using RemoteNotifyFn = pw::Function<void(const RemoteEndpointId &id)>;
+using RemoteNotifyFn = pw::Function<void(const RemoteEndpointId &id, bool waking)>;
 
 /** Arguments passed to endpoints on a queue using out-of-band notifications. */
 struct RemoteNotifyArgs {

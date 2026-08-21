@@ -197,10 +197,11 @@ namespace {
   } while (0)
 
 constexpr LocalNotifyArgs kEmptyLocalNotifyArgs = {
-    .fn = [](void * /*context*/) { return; }, .ctx = nullptr};
+    .fn = [](void * /*context*/) { return; },
+    .ctx = nullptr};
 
 RemoteNotifyFn getEmptyRemoteNotifyFn() {
-  return [](const RemoteEndpointId & /*id*/) { return; };
+  return [](const RemoteEndpointId & /*id*/, bool /*waking*/) { return; };
 }
 
 RemoteEndpointId getId(long endpointId) {
@@ -1962,7 +1963,8 @@ TEST_F(QueueTest, UntypedProducerAndUntypedConsumer) {
 
 TEST_F(QueueTest, RemoteNotificationNever) {
   int notificationCount = 0;
-  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &) {
+  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &,
+                                                 bool /*waking*/) {
     notificationCount++;
   };
   std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
@@ -1975,10 +1977,16 @@ TEST_F(QueueTest, RemoteNotificationNever) {
   EXPECT_EQ(notificationCount, 0);
 }
 
-TEST_F(QueueTest, RemoteNotificationStreaming) {
+struct TestNotifyResult {
   int notificationCount = 0;
-  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &) {
-    notificationCount++;
+  bool lastWaking = false;
+};
+
+TEST_F(QueueTest, RemoteNotificationStreaming) {
+  TestNotifyResult result;
+  RemoteNotifyFn notifyFn = [&result](const RemoteEndpointId &, bool waking) {
+    result.notificationCount++;
+    result.lastWaking = waking;
   };
   std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
   consumerArgs.emplace_back(
@@ -1987,15 +1995,18 @@ TEST_F(QueueTest, RemoteNotificationStreaming) {
   initRemoteEndpoints(std::move(notifyFn), consumerArgs);
 
   EXPECT_EQ(mProducer->push(1), pw::OkStatus());
-  EXPECT_EQ(notificationCount, 1);
+  EXPECT_EQ(result.notificationCount, 1);
+  EXPECT_TRUE(result.lastWaking);
   EXPECT_EQ(mProducer->push(2), pw::OkStatus());
-  EXPECT_EQ(notificationCount, 2);
+  EXPECT_EQ(result.notificationCount, 2);
+  EXPECT_TRUE(result.lastWaking);
 }
 
 TEST_F(QueueTest, RemoteNotificationHighWaterMark) {
-  int notificationCount = 0;
-  RemoteNotifyFn notifyFn = [&notificationCount](const RemoteEndpointId &) {
-    notificationCount++;
+  TestNotifyResult result;
+  RemoteNotifyFn notifyFn = [&result](const RemoteEndpointId &, bool waking) {
+    result.notificationCount++;
+    result.lastWaking = waking;
   };
   constexpr size_t kHighWatermark = 4;
   std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
@@ -2007,28 +2018,57 @@ TEST_F(QueueTest, RemoteNotificationHighWaterMark) {
 
   for (size_t i = 0; i < kHighWatermark - 1; ++i) {
     EXPECT_EQ(mProducer->push(0), pw::OkStatus());
-    EXPECT_EQ(notificationCount, 0);
+    EXPECT_EQ(result.notificationCount, 0);
   }
 
-  // Crossing the watermark should trigger a notification.
+  // Crossing the watermark should trigger a notification with waking = true.
   EXPECT_EQ(mProducer->push(0), pw::OkStatus());
-  EXPECT_EQ(notificationCount, 1);
+  EXPECT_EQ(result.notificationCount, 1);
+  EXPECT_TRUE(result.lastWaking);
 
-  // Every subsequent push should also trigger a notification.
+  // Every subsequent push should also trigger a notification with waking = true.
   EXPECT_EQ(mProducer->push(0), pw::OkStatus());
-  EXPECT_EQ(notificationCount, 2);
+  EXPECT_EQ(result.notificationCount, 2);
+  EXPECT_TRUE(result.lastWaking);
 
   // Pop three elements so that a subsequent push will not cross the watermark.
   for (int i = 0; i < 3; ++i) {
     EXPECT_EQ(mConsumers[0].pop().status(), pw::OkStatus());
   }
   EXPECT_EQ(mProducer->push(0), pw::OkStatus());
-  EXPECT_EQ(notificationCount, 2);
+  EXPECT_EQ(result.notificationCount, 2);
 
-  // Push another element, which should trigger a notification.
+  // Push another element, which should trigger a notification with waking = true.
   EXPECT_EQ(mProducer->push(0), pw::OkStatus());
-  EXPECT_EQ(notificationCount, 3);
+  EXPECT_EQ(result.notificationCount, 3);
+  EXPECT_TRUE(result.lastWaking);
 }
+
+TEST_F(QueueTest, RemoteNotificationOpportunisticActive) {
+  TestNotifyResult result;
+  result.lastWaking = true;
+  RemoteNotifyFn notifyFn = [&result](const RemoteEndpointId &, bool waking) {
+    result.notificationCount++;
+    result.lastWaking = waking;
+  };
+  constexpr size_t kLowWatermark = 2;
+  std::vector<std::pair<RemoteNotifyFn, ConsumerPolicyBuilder>> consumerArgs;
+  consumerArgs.emplace_back(
+      getEmptyRemoteNotifyFn(),
+      ConsumerPolicyBuilder().setNonOverwritable().setOpportunistic(
+          kLowWatermark));
+  initRemoteEndpoints(std::move(notifyFn), consumerArgs);
+
+  // Default TestDataNotifier::isActive returns true.
+  EXPECT_EQ(mProducer->push(0), pw::OkStatus());
+  EXPECT_EQ(result.notificationCount, 0);
+
+  // Reaching low watermark triggers notification with waking = false.
+  EXPECT_EQ(mProducer->push(0), pw::OkStatus());
+  EXPECT_EQ(result.notificationCount, 1);
+  EXPECT_FALSE(result.lastWaking);
+}
+
 
 TEST_F(QueueTest, CreateRemoteConsumerForFixedSizeQueue) {
   RemoteNotifyArgs producerArgs = {.fn = getEmptyRemoteNotifyFn(),
@@ -2846,7 +2886,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   ConsumerState consumerStates[6];
 
   RemoteNotifyFn producerNotifyFn =
-      [&consumerStates](const RemoteEndpointId &id) {
+      [&consumerStates](const RemoteEndpointId &id, bool /*waking*/) {
         int index = id.aidlId.endpointId - 1;
         if (index >= 0 && index < 6) {
           std::lock_guard lock(consumerStates[index].lock);
@@ -2861,7 +2901,7 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   mProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 1);
 
   auto getConsumerNotifyFn = [&producerState]() -> RemoteNotifyFn {
-    return [&producerState](const RemoteEndpointId & /*id*/) {
+    return [&producerState](const RemoteEndpointId & /*id*/, bool /*waking*/) {
       std::lock_guard<std::mutex> lock(producerState.lock);
       producerState.notified = true;
       producerState.cv.notify_one();
@@ -3046,7 +3086,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
   ConsumerState consumerStates[6];
 
   RemoteNotifyFn producerNotifyFn =
-      [&consumerStates](const RemoteEndpointId &id) {
+      [&consumerStates](const RemoteEndpointId &id, bool /*waking*/) {
         int index = id.aidlId.endpointId - 1;
         if (index >= 0 && index < 6) {
           std::lock_guard lock(consumerStates[index].lock);
@@ -3061,7 +3101,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
   mVarDataProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 3);
 
   auto getConsumerNotifyFn = [&producerState]() -> RemoteNotifyFn {
-    return [&producerState](const RemoteEndpointId & /*id*/) {
+    return [&producerState](const RemoteEndpointId & /*id*/, bool /*waking*/) {
       std::lock_guard<std::mutex> lock(producerState.lock);
       producerState.notified = true;
       producerState.cv.notify_one();
@@ -3301,7 +3341,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   ConsumerState consumerStates[6];
 
   RemoteNotifyFn producerNotifyFn =
-      [&consumerStates](const RemoteEndpointId &id) {
+      [&consumerStates](const RemoteEndpointId &id, bool /*waking*/) {
         int index = id.aidlId.endpointId - 1;
         if (index >= 0 && index < 6) {
           std::lock_guard lock(consumerStates[index].lock);
@@ -3316,7 +3356,7 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   mVarDataProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 3);
 
   auto getConsumerNotifyFn = [&producerState]() -> RemoteNotifyFn {
-    return [&producerState](const RemoteEndpointId & /*id*/) {
+    return [&producerState](const RemoteEndpointId & /*id*/, bool /*waking*/) {
       std::lock_guard<std::mutex> lock(producerState.lock);
       producerState.notified = true;
       producerState.cv.notify_one();
