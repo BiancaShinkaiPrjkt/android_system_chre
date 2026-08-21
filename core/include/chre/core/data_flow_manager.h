@@ -764,18 +764,22 @@ class DataFlowManager : public NonCopyable {
   //! @param dataFlowId The ID of the data flow.
   //! @param sourceHubId The hub ID of the source.
   //! @param sourceEndpointId The endpoint ID of the source.
+  //! @param waking Whether the alert should wake the host AP.
   static void sendDataFlowAlertToRemoteSource(uint32_t dataFlowId,
                                               uint64_t sourceHubId,
-                                              uint64_t sourceEndpointId);
+                                              uint64_t sourceEndpointId,
+                                              bool waking);
 
   //! Sends a data flow alert to a remote sink.
   //!
   //! @param dataFlowId The ID of the data flow.
   //! @param sinkHubId The hub ID of the sink.
   //! @param sinkEndpointId The endpoint ID of the sink.
+  //! @param waking Whether the alert should wake the host AP.
   static void sendDataFlowAlertToRemoteSink(uint32_t dataFlowId,
                                             uint64_t sinkHubId,
-                                            uint64_t sinkEndpointId);
+                                            uint64_t sinkEndpointId,
+                                            bool waking);
 
   //! Asserts that this function is called on a CHRE event loop thread.
   void validateContext() const;

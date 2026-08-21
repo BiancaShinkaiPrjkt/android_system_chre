@@ -1427,7 +1427,8 @@ Nanoapp *DataFlowManager::getNanoapp(uint64_t hubId, uint64_t endpointId,
 }
 
 void DataFlowManager::sendDataFlowAlertToRemoteSource(
-    uint32_t dataFlowId, uint64_t sourceHubId, uint64_t sourceEndpointId) {
+    uint32_t dataFlowId, uint64_t sourceHubId, uint64_t sourceEndpointId,
+    bool waking) {
   Endpoint receiverEndpoint(sourceHubId, sourceEndpointId);
   DataFlowAlert alert = {
       .dataFlowId =
@@ -1436,7 +1437,7 @@ void DataFlowManager::sendDataFlowAlertToRemoteSource(
               .id = dataFlowId,
           },
       .receiverEndpoints = pw::span<Endpoint>(&receiverEndpoint, 1),
-      .waking = true,
+      .waking = waking,
   };
   EventLoopManagerSingleton::get()
       ->getChreMessageHubManager()
@@ -1446,7 +1447,8 @@ void DataFlowManager::sendDataFlowAlertToRemoteSource(
 
 void DataFlowManager::sendDataFlowAlertToRemoteSink(uint32_t dataFlowId,
                                                     uint64_t sinkHubId,
-                                                    uint64_t sinkEndpointId) {
+                                                    uint64_t sinkEndpointId,
+                                                    bool waking) {
   Endpoint receiverEndpoint(sinkHubId, sinkEndpointId);
   DataFlowAlert alert = {
       .dataFlowId =
@@ -1455,7 +1457,7 @@ void DataFlowManager::sendDataFlowAlertToRemoteSink(uint32_t dataFlowId,
               .id = dataFlowId,
           },
       .receiverEndpoints = pw::span<Endpoint>(&receiverEndpoint, 1),
-      .waking = true,
+      .waking = waking,
   };
   EventLoopManagerSingleton::get()
       ->getChreMessageHubManager()
@@ -1489,12 +1491,12 @@ pw::Status DataFlowManager::createProducer(NanoappDataFlow &dataFlow) {
   uint32_t dataFlowId = dataFlow.properties.dataFlowId;
   RemoteNotifyArgs notifyArgs = {
       .fn =
-          [dataFlowId](const RemoteEndpointId &id) {
+          [dataFlowId](const RemoteEndpointId &id, bool waking) {
             EventLoopManagerSingleton::get()
                 ->getDataFlowManager()
                 .sendDataFlowAlertToRemoteSink(
                     dataFlowId, static_cast<uint64_t>(id.aidlId.hubId),
-                    static_cast<uint64_t>(id.aidlId.endpointId));
+                    static_cast<uint64_t>(id.aidlId.endpointId), waking);
           },
       .id =
           {
@@ -1547,12 +1549,13 @@ DataFlowManager::createConsumer(NanoappDataFlowSink &sink,
   uint32_t dataFlowId = sink.dataFlowId;
   RemoteNotifyArgs notifyArgsOptions = {
       .fn =
-          [dataFlowId](const RemoteEndpointId &remoteId) {
+          [dataFlowId](const RemoteEndpointId &remoteId, bool waking) {
             EventLoopManagerSingleton::get()
                 ->getDataFlowManager()
                 .sendDataFlowAlertToRemoteSource(dataFlowId,
                                                  remoteId.aidlId.hubId,
-                                                 remoteId.aidlId.endpointId);
+                                                 remoteId.aidlId.endpointId,
+                                                 waking);
           },
       .id =
           {
