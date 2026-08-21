@@ -909,6 +909,68 @@ TEST_F(DataFlowManagerTest, AlertHostEndpointsHostSourceWaking) {
             pw::OkStatus());
 }
 
+TEST_F(DataFlowManagerTest,
+       AlertHostEndpointsWakingSendAlertFailsDecrementsWakeCount) {
+  EndpointId hostSource{.id = 1, .hubId = kHubId};
+  allocateRegion(kRegionId);
+  int pipeFds[2];
+  ASSERT_EQ(pipe(pipeFds), 0);
+  close(pipeFds[1]);  // Close unused write end to prevent fd leak
+  DataFlowAlertFds fds;
+  fds.waking = ndk::ScopedFileDescriptor(pipeFds[0]);
+  fds.nonWaking = ndk::ScopedFileDescriptor(eventfd(0, EFD_NONBLOCK));
+  fds.halAck = ndk::ScopedFileDescriptor(eventfd(0, EFD_NONBLOCK));
+
+  DataFlowInfo info{.region = {.id = kRegionId}, .alertFds = std::move(fds)};
+
+  EXPECT_CALL(*mEpollWaiter, addTriggers(_, _, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_RESULT_OK_AND_ASSIGN(
+      DataFlowId hostFlowId,
+      mDataFlowManager->addHostSourceDataFlow(hostSource, info));
+
+  EXPECT_CALL(*mWakelockManager,
+              increaseWakeCount(WakelockManager::Usage::kDataFlow, 1))
+      .WillOnce(Return(pw::OkStatus()));
+  EXPECT_CALL(*mWakelockManager,
+              decreaseWakeCount(WakelockManager::Usage::kDataFlow, 1))
+      .WillOnce(Return(pw::OkStatus()));
+
+  EXPECT_EQ(mDataFlowManager->alertHostEndpoints(hostFlowId, {hostSource},
+                                                 /*isWaking=*/true),
+            pw::OkStatus());
+}
+
+TEST_F(DataFlowManagerTest,
+       AlertHostEndpointsNonWakingSendAlertFailsDoesNotTouchWakeCount) {
+  EndpointId hostSource{.id = 1, .hubId = kHubId};
+  allocateRegion(kRegionId);
+  int pipeFds[2];
+  ASSERT_EQ(pipe(pipeFds), 0);
+  close(pipeFds[1]);  // Close unused write end to prevent fd leak
+  DataFlowAlertFds fds;
+  fds.waking = ndk::ScopedFileDescriptor(eventfd(0, EFD_NONBLOCK));
+  fds.nonWaking = ndk::ScopedFileDescriptor(pipeFds[0]);
+  fds.halAck = ndk::ScopedFileDescriptor(eventfd(0, EFD_NONBLOCK));
+
+  DataFlowInfo info{.region = {.id = kRegionId}, .alertFds = std::move(fds)};
+
+  EXPECT_CALL(*mEpollWaiter, addTriggers(_, _, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_RESULT_OK_AND_ASSIGN(
+      DataFlowId hostFlowId,
+      mDataFlowManager->addHostSourceDataFlow(hostSource, info));
+
+  EXPECT_CALL(*mWakelockManager, increaseWakeCount(_, _)).Times(0);
+  EXPECT_CALL(*mWakelockManager, decreaseWakeCount(_, _)).Times(0);
+
+  EXPECT_EQ(mDataFlowManager->alertHostEndpoints(hostFlowId, {hostSource},
+                                                 /*isWaking=*/false),
+            pw::OkStatus());
+}
+
 TEST_F(DataFlowManagerTest, AlertHostEndpointsInvalidArgument) {
   EndpointId hostSource{.id = 1, .hubId = kHubId};
   ASSERT_RESULT_OK_AND_ASSIGN(DataFlowId hostFlowId,
