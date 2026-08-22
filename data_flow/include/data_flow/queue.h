@@ -89,17 +89,6 @@ class DataNotifier {
    */
   virtual void onWrite(internal::ProducerBase &producer);
 
-  /**
-   * Checks if the given endpoint should receive opportunistic notifications.
-   *
-   * @param id The endpoint id.
-   * @return true iff the endpoint is active, e.g. core is on and endpoint
-   * available.
-   */
-  virtual bool isActive(const RemoteEndpointId & /*id*/) {
-    return true;
-  }
-
   /** Returns true if this notifier supports periodic notifications. */
   virtual bool supportsPeriodic() const {
     return false;
@@ -117,17 +106,20 @@ class DataNotifier {
    *
    * @param writeIndex The current write index.
    * @param consumer The consumer node.
+   * @param waking Whether the notification should wake the consumer.
    */
   virtual void notifyIfAtWatermark(uint32_t writeIndex,
-                                   internal::ConsumerNode &consumer);
+                                   internal::ConsumerNode &consumer,
+                                   bool waking);
 
   /**
    * Notifies the consumer out-of-band.
    *
    * @param consumer The consumer node.
+   * @param waking Whether the notification should wake the consumer.
    */
-  void notifyConsumer(internal::ConsumerNode &consumer) {
-    consumer.producer->notifyConsumer(consumer);
+  void notifyConsumer(internal::ConsumerNode &consumer, bool waking = true) {
+    consumer.producer->notifyConsumer(consumer, waking);
   }
 };
 

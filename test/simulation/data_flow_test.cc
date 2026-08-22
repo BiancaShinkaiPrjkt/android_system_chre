@@ -744,7 +744,8 @@ class DataFlowTest : public SingleThreadTestBase {
         .fn =
             [this, dataFlowId](
                 const android::contexthub::data_flow::RemoteEndpointId
-                    &sinkId) {
+                    &sinkId,
+                bool waking) {
               Endpoint receiverEndpoint(sinkId.aidlId.hubId,
                                         sinkId.aidlId.endpointId);
               if (mMessageHub.has_value()) {
@@ -752,7 +753,8 @@ class DataFlowTest : public SingleThreadTestBase {
                     {.dataFlowId = {.hubId = kTestHubId,
                                     .id = dataFlowId},
                      .receiverEndpoints =
-                         pw::span<Endpoint>(&receiverEndpoint, 1)});
+                         pw::span<Endpoint>(&receiverEndpoint, 1),
+                     .waking = waking});
               }
             },
         .id = {.aidlId = {.hubId = kTestHubId,
@@ -1474,7 +1476,8 @@ TEST_F(DataFlowTest, SourceReserveAndCommit) {
         ASSERT_TRUE(maybeRegion.ok());
         android::contexthub::data_flow::RemoteNotifyArgs notifyArgs{
             .fn =
-                [](const android::contexthub::data_flow::RemoteEndpointId &) {},
+                [](const android::contexthub::data_flow::RemoteEndpointId &,
+                   bool /*waking*/) {},
             .id = {},
         };
         LOGE("Creating consumer: %" PRIuPTR ": %" PRIu32,
@@ -1549,7 +1552,8 @@ TEST_F(DataFlowTest, SourcePush) {
         ASSERT_TRUE(maybeRegion.ok());
         android::contexthub::data_flow::RemoteNotifyArgs notifyArgs{
             .fn =
-                [](const android::contexthub::data_flow::RemoteEndpointId &) {},
+                [](const android::contexthub::data_flow::RemoteEndpointId &,
+                   bool /*waking*/) {},
             .id = {},
         };
         auto maybeConsumer =

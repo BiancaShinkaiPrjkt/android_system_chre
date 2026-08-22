@@ -849,8 +849,9 @@ class ProducerBase {
    * Notifies a consumer.
    *
    * @param node The consumer node.
+   * @param waking Whether the notification should wake the consumer.
    */
-  void notifyConsumer(ConsumerNode &node);
+  void notifyConsumer(ConsumerNode &node, bool waking = true);
 
   /**
    * Allocates a new consumer and links it to the list in shared memory.
@@ -1450,7 +1451,7 @@ class ConsumerBase {
   void disableAndNotify();
 
   /** Notifies the Producer. */
-  void notifyProducer();
+  void notifyProducer(bool waking = true);
 
   /** Clears the producer flags. */
   void clearFlags();

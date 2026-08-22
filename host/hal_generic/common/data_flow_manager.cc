@@ -328,7 +328,7 @@ pw::Status DataFlowManager::alertHostEndpointLocked(EndpointId endpointId,
       getAlertFdsAndWakeCountMapLocked(endpointId, endpoint, dataFlowId);
   bool decrementWakeCountOnFailure =
       isWaking &&
-      !incrementWakeCountLocked(endpointId, dataFlowId, outstandingWakeCount);
+      incrementWakeCountLocked(endpointId, dataFlowId, outstandingWakeCount);
   if (auto status = sendAlert(alertFds, isWaking); !status.ok()) {
     LOGE("Failed to send alert for data flow (0x%" PRIx64 ", %" PRId32
          ") to endpoint (0x%" PRIx64 ", 0x%" PRIx64 ") with %d",
