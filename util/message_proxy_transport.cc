@@ -38,7 +38,7 @@ pw::UniquePtr<std::byte[]> MessageProxyTransport::serializeDataMessage(
   header->opcode = static_cast<uint8_t>(Opcode::Data);
   header->reserved = 0;
   header->sessionId = sessionId;
-  header->payloadLen = size;
+  header->payloadLen = static_cast<uint32_t>(size);
   header->srcHub = sourceHubId;
   header->dstHub = destHubId;
 

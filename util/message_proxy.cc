@@ -475,7 +475,11 @@ pw::Status MessageProxy::registerHub(message::MessageHubId hubId, const char *na
   }
 
   pw::IntrusivePtr<Hub> hub(hubPtr.Release());
-  message::MessageHubInfo info = {.id = hubId, .name = hub->getName()};
+  message::MessageHubInfo info = {
+      .id = hubId,
+      .name = hub->getName(),
+      .sharedDataCapabilities = {},
+  };
   return registerHub(std::move(hub), info);
 }
 
