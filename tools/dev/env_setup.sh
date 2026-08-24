@@ -276,13 +276,13 @@ chre_make() {
   # Making the target
   make OPT_LEVEL=s -j$(nproc) $CHRE_BUILD_TARGET || return 1
 
-  if [[ $CHRE_TARGET_TYPE == "libchre" ]]; then
+  if [[ $CHRE_TARGET_TYPE != "nanoapp" ]]; then
     return 0
   fi
 
   # Getting the .so file
   local so_files=(./out/$CHRE_BUILD_TARGET/*.so)
-  if [[ ${#so_files[@]} -eq 0 ]]; then
+  if [[ ! -f "${so_files[0]}" ]]; then
     echo "Error: No .so file found in ./out/$CHRE_BUILD_TARGET/" >&2
     return 1
   elif [[ ${#so_files[@]} -gt 1 ]]; then
