@@ -781,10 +781,10 @@ void SensorRequestManager::handleSensorDataEvent(uint32_t sensorHandle,
           kBroadcastInstanceId, sensor.getTargetGroupMask());
     } else if (sensor.isOneShot()) {
       auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
-        uint32_t sensorHandle = NestedDataPtr<uint32_t>(data);
+        uint32_t cbSensorHandle = NestedDataPtr<uint32_t>(data);
         EventLoopManagerSingleton::get()
             ->getSensorRequestManager()
-            .handleOneShotSensorEventSync(sensorHandle, extraData);
+            .handleOneShotSensorEventSync(cbSensorHandle, extraData);
       };
 
       if (!EventLoopManagerSingleton::get()->deferCallback(

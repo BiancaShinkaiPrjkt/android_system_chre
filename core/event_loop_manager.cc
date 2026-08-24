@@ -290,10 +290,10 @@ bool EventLoopManager::doesNanoappHaveLegacyService(uint64_t nanoappId,
   for (auto &loop : mEventLoops) {
     loop.forEachNanoapp(
         [](const Nanoapp *nanoapp, void *data) {
-          auto *context = static_cast<SearchContext *>(data);
-          if (nanoapp->getAppId() == context->nanoappId) {
-            context->nanoappFound = true;
-            context->hasService = nanoapp->hasRpcService(context->serviceId);
+          auto *ctx = static_cast<SearchContext *>(data);
+          if (nanoapp->getAppId() == ctx->nanoappId) {
+            ctx->nanoappFound = true;
+            ctx->hasService = nanoapp->hasRpcService(ctx->serviceId);
           }
         },
         &context);

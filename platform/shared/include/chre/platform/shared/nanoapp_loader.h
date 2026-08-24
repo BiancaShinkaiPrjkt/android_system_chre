@@ -100,8 +100,8 @@ class NanoappLoader {
      */
     ElfWord permission;
 
-    LoadableSegment(ElfAddr pAddr, ElfWord size, ElfWord permission)
-        : pAddr(pAddr), memSize(size), permission(permission) {}
+    LoadableSegment(ElfAddr addr, ElfWord size, ElfWord perms)
+        : pAddr(addr), memSize(size), permission(perms) {}
   };
 
   /** The maximum number of loadable segments. */

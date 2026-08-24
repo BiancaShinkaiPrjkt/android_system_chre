@@ -272,11 +272,11 @@ void HostCommsManager::sendMessageToNanoappFromHost(
   if (error == CHRE_ERROR_NONE) {
     auto callback = [](uint16_t /*type*/, void *data, void * /* extraData */)
                         CHRE_REQUIRES(getMultiThreadingApiMutex()) {
-                          MessageFromHost *craftedMessage =
+                          MessageFromHost *msg =
                               static_cast<MessageFromHost *>(data);
                           EventLoopManagerSingleton::get()
                               ->getHostCommsManager()
-                              .deliverNanoappMessageFromHost(craftedMessage);
+                              .deliverNanoappMessageFromHost(msg);
                         };
     EventLoop *eventLoop =
         EventLoopManagerSingleton::get()->getEventLoopByAppId(appId);
