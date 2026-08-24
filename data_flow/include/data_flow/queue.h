@@ -1075,44 +1075,6 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
                                     const SimulatedState &current) override;
 
-  /**
-   * Specialized overwrite fast-forwarding for variable-data queues.
-   *
-   * @param state [in, out] The state to simulate advancing from. The updated
-   * state should only be used on success.
-   * @param offset The number of recent bytes to attempt to preserve. If not an
-   * element boundary, the read index will be advanced to the nearest element
-   * past it.
-   * @return The number of bytes advanced, or an error status.
-   */
-  pw::Status overwriteFastForward(SimulatedState &state,
-                                  size_t offset) override;
-
-  /**
-   * Fast-forward to the nearest valid element boundary during overwrite.
-   *
-   * @return pw::OkStatus() on success, pw::Status::DataLoss() if the
-   * fast-forward was abandoned and we synced to producer, and
-   * pw::Status::Aborted()/Internal() for other errors.
-   */
-  pw::Status fastForwardToValidElement(SimulatedState &state);
-
-  /**
-   * Skip through elements during overwrite handling until a threshold.
-   *
-   * The advance is limited by a maximum. The operation fails if either state
-   * cannot be validated before the actual update to the read index or if at any
-   * point the amount of data to be read exceeds the maximum limit.
-   *
-   * @param minAdvance The minimum threshold to pass while skipping elements.
-   * @param maxAdvance The limit beyond which we cannot advance.
-   * @return pw::OkStatus() on success, pw::Status::DataLoss() if the
-   * fast-forward was abandoned and we synced to producer, and
-   * pw::Status::Aborted()/Internal() for other errors.
-   */
-  pw::Status resyncInFastForward(SimulatedState &state, size_t minAdvance,
-                                 size_t maxAdvance);
-
   /** Adds VariableDataConsumer fields to the BlockHeaderData. */
   BlockHeaderData makeBlockHeaderData(internal::BlockHeader &header,
                                       uint32_t epoch) override;

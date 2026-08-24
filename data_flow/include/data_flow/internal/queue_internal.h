@@ -1382,12 +1382,6 @@ class ConsumerBase {
   virtual pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
                                             const SimulatedState &current);
 
-  /** Fast forwards to an offset behind the producer from the current state. */
-  virtual pw::Status overwriteFastForward(SimulatedState &state, size_t offset);
-
-  /** Legacy implementation of handleOverwrite. */
-  pw::Status handleOverwriteLegacy();
-
   /** Syncs to the producer. */
   pw::Status syncToProducer();
 
