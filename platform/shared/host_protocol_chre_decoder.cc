@@ -20,9 +20,6 @@
 #include <string.h>
 #include <cstdint>
 
-#include "chre/core/event_loop_manager.h"
-#include "chre/core/host_endpoint_manager.h"
-#include "chre/core/host_message_hub_manager.h"
 #include "chre/platform/log.h"
 #include "chre/platform/shared/fbs/host_messages_generated.h"
 #include "chre/util/dynamic_vector.h"
@@ -113,11 +110,6 @@ void populateRfcommChannelInfo(const fbs::BtSocketOpen *btSocketOpen) {
       name, 0 /* psm */);
 }
 
-#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
-HostMessageHubManager &getHostHubManager() {
-  return EventLoopManagerSingleton::get()->getHostMessageHubManager();
-}
-#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }  // namespace
 
 // This is similar to getStringFromByteVector in host_protocol_host.h. Ensure
@@ -276,9 +268,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           info.isTagValid = false;
         }
 
-        EventLoopManagerSingleton::get()
-            ->getHostEndpointManager()
-            .postHostEndpointConnected(info);
+        HostMessageHandlers::handleHostEndpointConnected(info);
         break;
       }
 
@@ -286,9 +276,8 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         const auto *disconnectedMessage =
             static_cast<const fbs::HostEndpointDisconnected *>(
                 container->message());
-        EventLoopManagerSingleton::get()
-            ->getHostEndpointManager()
-            .postHostEndpointDisconnected(disconnectedMessage->host_endpoint());
+        HostMessageHandlers::handleHostEndpointDisconnected(
+            disconnectedMessage->host_endpoint());
         break;
       }
 
@@ -355,7 +344,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
       case fbs::ChreMessage::GetMessageHubsAndEndpointsRequest:
-        getHostHubManager().reset();
+        HostMessageHandlers::handleGetMessageHubsAndEndpointsRequest();
         break;
 
       case fbs::ChreMessage::RegisterMessageHub: {
@@ -387,14 +376,14 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
               .dataFlowsSupported =
                   msg->hub()->sharedDataCapabilities()->dataFlowsSupported()};
         }
-        getHostHubManager().registerHub(hub);
+        HostMessageHandlers::handleRegisterMessageHub(hub);
         break;
       }
 
       case fbs::ChreMessage::UnregisterMessageHub: {
         const auto *msg = static_cast<const fbs::UnregisterMessageHub *>(
             container->message());
-        getHostHubManager().unregisterHub(msg->id());
+        HostMessageHandlers::handleUnregisterMessageHub(msg->id());
         break;
       }
 
@@ -458,8 +447,8 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
             }
           }
         }
-        getHostHubManager().registerEndpoint(fbsEndpoint->id()->hubId(),
-                                             endpoint, std::move(services));
+        HostMessageHandlers::handleRegisterEndpoint(
+            fbsEndpoint->id()->hubId(), endpoint, std::move(services));
         break;
       }
 
@@ -471,8 +460,8 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           success = false;
           break;
         }
-        getHostHubManager().unregisterEndpoint(msg->endpoint()->hubId(),
-                                               msg->endpoint()->id());
+        HostMessageHandlers::handleUnregisterEndpoint(msg->endpoint()->hubId(),
+                                                      msg->endpoint()->id());
         break;
       }
 
@@ -484,7 +473,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           success = false;
           break;
         }
-        getHostHubManager().openSession(
+        HostMessageHandlers::handleOpenEndpointSessionRequest(
             msg->fromEndpoint()->hubId(), msg->fromEndpoint()->id(),
             msg->toEndpoint()->hubId(), msg->toEndpoint()->id(),
             msg->session_id(),
@@ -495,15 +484,17 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
       case fbs::ChreMessage::EndpointSessionOpened: {
         const auto *msg = static_cast<const fbs::EndpointSessionOpened *>(
             container->message());
-        getHostHubManager().ackSession(msg->host_hub_id(), msg->session_id());
+        HostMessageHandlers::handleEndpointSessionOpened(msg->host_hub_id(),
+                                                         msg->session_id());
         break;
       }
 
       case fbs::ChreMessage::EndpointSessionClosed: {
         const auto *msg = static_cast<const fbs::EndpointSessionClosed *>(
             container->message());
-        getHostHubManager().closeSession(msg->host_hub_id(), msg->session_id(),
-                                         static_cast<Reason>(msg->reason()));
+        HostMessageHandlers::handleEndpointSessionClosed(
+            msg->host_hub_id(), msg->session_id(),
+            static_cast<Reason>(msg->reason()));
         break;
       }
 
@@ -518,10 +509,11 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
         pw::span<const std::byte> data = {
             reinterpret_cast<const std::byte *>(msg->data()->data()),
             msg->data()->size()};
-        getHostHubManager().sendMessage(msg->host_hub_id(), msg->session_id(),
-                                        data, msg->type(), msg->permissions(),
-                                        (msg->flags() & 0x1) != 0,
-                                        msg->sequence_number());
+        // TODO(b/552620694): Define enum for flags in host_messages.fbs.
+        HostMessageHandlers::handleEndpointSessionMessage(
+            msg->host_hub_id(), msg->session_id(), data, msg->type(),
+            msg->permissions(), (msg->flags() & 0x1) != 0,
+            msg->sequence_number());
         break;
       }
 
@@ -568,7 +560,8 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           reg.sessionMessage = std::move(sessionMessage);
         }
 
-        getHostHubManager().registerDataFlowSink(std::move(reg), messageData);
+        HostMessageHandlers::handleRegisterDataFlowSink(std::move(reg),
+                                                        messageData);
         break;
       }
 
@@ -589,7 +582,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
             static_cast<message::MessageHubId>(msg->endpointId()->hubId()),
             static_cast<message::EndpointId>(msg->endpointId()->id())};
 
-        getHostHubManager().unregisterDataFlowSink(unreg);
+        HostMessageHandlers::handleUnregisterDataFlowSink(unreg);
         break;
       }
 
@@ -623,7 +616,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           }
         }
 
-        getHostHubManager().reportDataFlowStopped(stopped);
+        HostMessageHandlers::handleDataFlowStopped(stopped);
         break;
       }
 
@@ -658,7 +651,7 @@ bool HostProtocolChre::decodeMessageFromHost(const void *message,
           }
         }
 
-        getHostHubManager().reportDataFlowAlert(alert);
+        HostMessageHandlers::handleDataFlowAlert(alert);
         break;
       }
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
