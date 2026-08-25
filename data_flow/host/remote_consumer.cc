@@ -32,7 +32,8 @@ namespace android::contexthub::data_flow {
 pw::Result<std::variant<UntypedConsumer, VariableDataConsumer>>
 createRemoteConsumer(Region region, std::optional<Region> descRegion,
                      uint32_t queueOffset, uint32_t descOffset,
-                     RemoteNotifyArgs notifyArgs) {
+                     RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess) {
+  ScopedMemoryAccess memAccessScope(memAccess);
   PW_TRY_ASSIGN(auto *queue,
                 internal::fromOffset<internal::Queue>(
                     region, queueOffset, "createRemoteConsumer", "queue"));
@@ -41,14 +42,14 @@ createRemoteConsumer(Region region, std::optional<Region> descRegion,
       PW_TRY_ASSIGN(auto consumer, UntypedConsumer::createRemote(
                                        region, descRegion, queueOffset,
                                        descOffset, std::move(notifyArgs),
-                                       /*memAccess=*/nullptr));
+                                       memAccess));
       return consumer;
     }
     case internal::ElementConfig::Tag::variableSize: {
       PW_TRY_ASSIGN(auto consumer, VariableDataConsumer::createRemote(
                                        region, descRegion, queueOffset,
                                        descOffset, std::move(notifyArgs),
-                                       /*memAccess=*/nullptr));
+                                       memAccess));
       return consumer;
     }
     default:
