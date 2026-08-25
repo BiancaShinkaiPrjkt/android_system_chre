@@ -423,6 +423,7 @@ struct ChppTransportState {
   struct ChppNotifier notifier;      // Notifier for main thread
   bool initialized;                  // Has been initialized
   bool disabled;                     // True if the transport is disabled (e.g. powered off)
+  bool transitionInProgress;         // True while an enable/disable transition is executing
   enum ChppResetState resetState;    // Maintains state of a reset
   uint16_t resetCount;               // (Unsuccessful) reset attempts
   uint64_t resetTimeNs;              // Time of last reset
