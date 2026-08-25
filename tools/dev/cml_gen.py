@@ -370,6 +370,8 @@ def _parse_compilation_output(
     if retcode != 0 or last_line.endswith('Stop.'):
       fatal_error(f'Failed to build the project:\n{last_line}\n')
 
+    total_elapsed = time.time() - start_time
+    print(f'Build graph analyzed in {total_elapsed:.1f}s')
     header_files = _find_header_files(args.src_path)
     print(f'{len(header_files)} header files')
     _write_src_files(output, sorted(header_files))

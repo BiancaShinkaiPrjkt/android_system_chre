@@ -16,6 +16,8 @@
 
 #include "gtest/gtest.h"
 
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+
 #include "chre/util/macros.h"
 #include "chre/util/message_proxy.h"
 #include "chre/util/message_proxy_transport.h"
@@ -744,3 +746,5 @@ TEST(DualMessageRouterProxyTest, CrossRouterSessionAndMessageRelay) {
 
 }  // namespace
 }  // namespace chre
+
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED

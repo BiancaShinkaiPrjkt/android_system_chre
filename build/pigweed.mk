@@ -43,3 +43,6 @@ COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block/basic.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/fragmentation.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/managed_ptr.cc
 COMMON_SRCS += $(PIGWEED_DIR)/pw_bytes/alignment.cc
+
+# libc_allocator.c is used by system/chre/util/tests/message_proxy_transport_test.cc
+GOOGLETEST_COMMON_SRCS += $(ANDROID_BUILD_TOP)/external/pigweed/pw_allocator/libc_allocator.cc
