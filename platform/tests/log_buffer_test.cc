@@ -17,13 +17,12 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <string>
+#include <vector>
 
 #include "chre/core/event.h"
-#include "chre/platform/atomic.h"
-#include "chre/platform/condition_variable.h"
-#include "chre/platform/mutex.h"
 #include "chre/platform/shared/bt_snoop_log.h"
 #include "chre/platform/shared/log_buffer.h"
+#include "chre/platform/shared/log_buffer_manager.h"
 
 using testing::ContainerEq;
 
@@ -555,9 +554,9 @@ TEST(LogBuffer, BtSnoopLogNearMaxLenDiscardExcessOldLogs) {
   constexpr size_t kCurrentLogLen =
       kBtLogPayloadSize + LogBuffer::kBtSnoopLogOffset;
 
-  static_assert(
-      kCurrentLogLen > UINT8_MAX,
-      "kCurrentLogLen (256 B) must exceed UINT8_MAX (255 B) for size_t overflow test");
+  static_assert(kCurrentLogLen > UINT8_MAX,
+                "kCurrentLogLen (256 B) must exceed UINT8_MAX (255 B) for "
+                "size_t overflow test");
 
   fillLogBuffer(logBuffer, kNumInitialLogs, kStringLogSize);
 
@@ -568,6 +567,94 @@ TEST(LogBuffer, BtSnoopLogNearMaxLenDiscardExcessOldLogs) {
   // Verify older logs were discarded to fit the large BT log without overflow.
   EXPECT_GT(logBuffer.getNumLogsDropped(), 0);
   EXPECT_LE(logBuffer.getBufferSize(), kDefaultBufferSize);
+}
+
+TEST(LogBuffer, TransferToNonEmptyTarget) {
+  char bufferFromData[kDefaultBufferSize];
+  char bufferToData[kDefaultBufferSize];
+  TestLogBufferCallback callback;
+  LogBuffer logBufferFrom(&callback, bufferFromData, kDefaultBufferSize);
+  LogBuffer logBufferTo(&callback, bufferToData, kDefaultBufferSize);
+
+  // When both fit linearly (target head == 0), existing target logs and
+  // incoming logs are preserved in FIFO order.
+  logBufferTo.handleLog(LogBufferLogLevel::INFO, 0, "targetLog1");
+  logBufferTo.handleLog(LogBufferLogLevel::INFO, 0, "targetLog2");
+  logBufferFrom.handleLog(LogBufferLogLevel::INFO, 0, "sourceLog1");
+
+  logBufferFrom.transferTo(logBufferTo);
+
+  EXPECT_EQ(logBufferTo.getNumLogsDropped(), 0);
+  EXPECT_NE(logBufferTo.getBufferData(), nullptr);
+
+  constexpr size_t kSingleLogBufferSize = LogBuffer::kLogDataOffset +
+                                          LogBuffer::kStringLogOverhead +
+                                          sizeof("targetLog1");
+  char outBuffer[kSingleLogBufferSize];
+  size_t numLogsDropped;
+  logBufferTo.copyLogs(outBuffer, kSingleLogBufferSize, &numLogsDropped);
+  EXPECT_STREQ(outBuffer + LogBuffer::kLogDataOffset, "targetLog1");
+  logBufferTo.copyLogs(outBuffer, kSingleLogBufferSize, &numLogsDropped);
+  EXPECT_STREQ(outBuffer + LogBuffer::kLogDataOffset, "targetLog2");
+  logBufferTo.copyLogs(outBuffer, kSingleLogBufferSize, &numLogsDropped);
+  EXPECT_STREQ(outBuffer + LogBuffer::kLogDataOffset, "sourceLog1");
+  EXPECT_EQ(logBufferTo.getBufferSize(), 0);
+
+  // When combined size exceeds target capacity, target buffer is reset to
+  // maintain linear contiguous layout starting at index 0.
+  constexpr size_t kLogSize = 100;
+  constexpr size_t kNumLogsBeforeOverflow = kDefaultBufferSize / kLogSize;
+  fillLogBuffer(logBufferTo, kNumLogsBeforeOverflow, kLogSize);
+  fillLogBuffer(logBufferFrom, 3, kLogSize);
+
+  logBufferFrom.transferTo(logBufferTo);
+
+  EXPECT_EQ(logBufferTo.getNumLogsDropped(), kNumLogsBeforeOverflow);
+  EXPECT_EQ(logBufferTo.getBufferSize(), 3 * kLogSize);
+  EXPECT_NE(logBufferTo.getBufferData(), nullptr);
+}
+
+
+
+TEST(LogBufferManager, BufferOverflowGuard) {
+  uint8_t primaryData[kDefaultBufferSize];
+  uint8_t secondaryData[kDefaultBufferSize];
+  LogBufferManager manager(primaryData, secondaryData, kDefaultBufferSize);
+
+  const LogBuffer &primaryBuffer = manager.getPrimaryLogBuffer();
+  const LogBuffer &secondaryBuffer = manager.getSecondaryLogBuffer();
+
+  constexpr size_t kPayloadSize = 100;
+  constexpr size_t kLogEntrySize =
+      LogBuffer::kLogDataOffset + LogBuffer::kStringLogOverhead + kPayloadSize;
+  constexpr size_t kNumLogsBeforeOverflow = kDefaultBufferSize / kLogEntrySize;
+
+  std::string fillLog(kPayloadSize, 'a');
+  for (size_t i = 0; i < kNumLogsBeforeOverflow; ++i) {
+    manager.log(CHRE_LOG_INFO, "%s", fillLog.c_str());
+  }
+  EXPECT_EQ(primaryBuffer.getBufferSize(),
+            kNumLogsBeforeOverflow * kLogEntrySize);
+  EXPECT_EQ(secondaryBuffer.getBufferSize(), 0);
+
+  // Overflow transfers primary to secondary.
+  std::string overflowLog(kPayloadSize, 'b');
+  manager.log(CHRE_LOG_INFO, "%s", overflowLog.c_str());
+  EXPECT_EQ(secondaryBuffer.getBufferSize(),
+            kNumLogsBeforeOverflow * kLogEntrySize);
+  EXPECT_EQ(primaryBuffer.getBufferSize(), kLogEntrySize);
+  EXPECT_EQ(secondaryBuffer.getNumLogsDropped(), 0);
+
+  // Subsequent overflow when secondary is non-empty evicts secondary logs.
+  for (size_t i = 1; i < kNumLogsBeforeOverflow; ++i) {
+    manager.log(CHRE_LOG_INFO, "%s", fillLog.c_str());
+  }
+  manager.log(CHRE_LOG_INFO, "%s", overflowLog.c_str());
+  EXPECT_EQ(secondaryBuffer.getNumLogsDropped(), kNumLogsBeforeOverflow);
+
+  // Flushing secondary resets it for subsequent transfers.
+  manager.onLogsSentToHost(true);
+  EXPECT_EQ(secondaryBuffer.getBufferSize(), 0);
 }
 
 // TODO(srok): Add multithreaded tests
