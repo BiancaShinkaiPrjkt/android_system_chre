@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+#include <condition_variable>
+#include <mutex>
+
 #include "chre/core/shared_data_region_manager.h"
 #include "chre/core/event_loop_manager.h"
 #include "chre/util/unique_ptr.h"
@@ -27,10 +30,18 @@ namespace {
 
 class TrackingAllocator : public pw::Allocator {
  public:
-  TrackingAllocator(bool *destroyed) : mDestroyed(destroyed) {}
+  TrackingAllocator(bool *destroyed, std::mutex *mutex = nullptr,
+                    std::condition_variable *cv = nullptr)
+      : mDestroyed(destroyed), mMutex(mutex), mCv(cv) {}
   ~TrackingAllocator() override {
     if (mDestroyed != nullptr) {
-      *mDestroyed = true;
+      if (mMutex != nullptr && mCv != nullptr) {
+        std::lock_guard<std::mutex> lock(*mMutex);
+        *mDestroyed = true;
+        mCv->notify_one();
+      } else {
+        *mDestroyed = true;
+      }
     }
   }
 
@@ -45,7 +56,9 @@ class TrackingAllocator : public pw::Allocator {
     return false;
   }
 
-  bool *mDestroyed;
+  bool *mDestroyed{nullptr};
+  std::mutex *mMutex{nullptr};
+  std::condition_variable *mCv{nullptr};
 };
 
 class TrackingPool : public pw::allocator::Pool {
@@ -173,6 +186,41 @@ TEST_F(SharedDataRegionManagerTest, PoolOverwritesAllocator) {
 
   manager.decrementAllocatedRegionRefCount(regionId);
   EXPECT_TRUE(poolDestroyed);
+}
+
+TEST_F(SharedDataRegionManagerTest, HandleRegionInvalidated) {
+  // Verifies that handleRegionInvalidated synchronously cleans up the region entry in
+  // mRegions and destroys any associated allocator or pool.
+  auto &manager =
+      EventLoopManagerSingleton::get()->getSharedDataRegionManager();
+  int32_t regionId = 995;
+
+  android::contexthub::data_flow::Region region{};
+  manager.handleAllocateDataFlowRegionAsyncResult(0, pw::OkStatus(), regionId,
+                                                  region, nullptr);
+
+  bool allocatorDestroyed = false;
+  std::mutex mutex;
+  std::condition_variable cv;
+
+  auto allocator =
+      MakeUnique<TrackingAllocator>(&allocatorDestroyed, &mutex, &cv);
+  auto *allocatorPtr = allocator.get();
+
+  manager.setAllocator(regionId, std::move(allocator));
+  EXPECT_EQ(manager.getAllocator(regionId), allocatorPtr);
+
+  // Invalidate region: should erase from mRegions immediately.
+  manager.handleRegionInvalidated(regionId);
+  EXPECT_EQ(manager.getAllocator(regionId), nullptr);
+
+  // Wait for the deferred EventLoop callback to process and release the allocator payload.
+  {
+    std::unique_lock<std::mutex> lock(mutex);
+    cv.wait(lock, [&]() { return allocatorDestroyed; });
+  }
+
+  EXPECT_TRUE(allocatorDestroyed);
 }
 
 }  // namespace
