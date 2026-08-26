@@ -265,7 +265,7 @@ class MessageHubCallbackStoreData : public MessageHubCallbackBase {
 
 // Creates a message with data from 1 to messageSize
 pw::UniquePtr<std::byte[]> createMessageData(
-    pw::allocator::Allocator &allocator, size_t messageSize) {
+    pw::Allocator &allocator, size_t messageSize) {
   pw::UniquePtr<std::byte[]> messageData =
       allocator.MakeUnique<std::byte[]>(messageSize);
   EXPECT_NE(messageData.get(), nullptr);
