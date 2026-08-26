@@ -21,6 +21,8 @@
 #include "chre/platform/shared/host_protocol_chre.h"
 #include "chre/platform/shared/nanoapp_load_manager.h"
 #include "chre/platform/shared/nanoapp_loader_manager.h"
+#include "chre/util/dynamic_vector.h"
+#include "pw_span/span.h"
 
 namespace chre {
 
