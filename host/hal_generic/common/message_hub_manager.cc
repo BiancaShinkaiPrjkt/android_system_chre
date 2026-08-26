@@ -67,8 +67,9 @@ pw::Status HostHub::addEndpoint(const EndpointInfo &info) {
   std::lock_guard lock(mManager.mLock);
   PW_TRY(checkValidLocked());
   if (info.id.hubId != kInfo.hubId) {
-    LOGE("Hub %" PRId64 " registering endpoint for different hub %" PRId64,
-         kInfo.hubId, info.id.hubId);
+    LOGE("Hub 0x%" PRIx64 " registering endpoint for different hub 0x%" PRIx64,
+         static_cast<uint64_t>(kInfo.hubId),
+         static_cast<uint64_t>(info.id.hubId));
     return pw::Status::PermissionDenied();
   }
   int64_t id = info.id.id;
@@ -76,8 +77,9 @@ pw::Status HostHub::addEndpoint(const EndpointInfo &info) {
     if (id == existId ||
         (info.name == existInfo.name && info.tag == existInfo.tag)) {
       auto tag = info.tag.value_or("");
-      LOGE("Endpoint %" PRId64 " (%s [%s]) already exists in hub %" PRId64, id,
-           info.name.c_str(), tag.c_str(), kInfo.hubId);
+      LOGE("Endpoint 0x%" PRIx64 " (%s [%s]) already exists in hub 0x%" PRIx64,
+           static_cast<uint64_t>(id), info.name.c_str(), tag.c_str(),
+           static_cast<uint64_t>(kInfo.hubId));
       return pw::Status::AlreadyExists();
     }
   }
@@ -94,9 +96,10 @@ pw::Result<std::vector<uint16_t>> HostHub::removeEndpoint(
       // Remove any data flow state associated with this endpoint.
       if (auto result = mManager.mDataFlowManager->pruneEndpoint(id);
           !result.ok()) {
-        LOGW("Failed to prune endpoint (%" PRId64 ", %" PRId64
+        LOGW("Failed to prune endpoint (0x%" PRIx64 ", 0x%" PRIx64
              ") from data flows: %d",
-             id.hubId, id.id, result.status().code());
+             static_cast<uint64_t>(id.hubId), static_cast<uint64_t>(id.id),
+             result.status().code());
       }
     }
 
@@ -113,8 +116,8 @@ pw::Result<std::vector<uint16_t>> HostHub::removeEndpoint(
     mIdToEndpoint.erase(it);
     return sessions;
   }
-  LOGE("Hub %" PRId64 " tried to remove unknown endpoint %" PRId64, kInfo.hubId,
-       id.id);
+  LOGE("Hub 0x%" PRIx64 " tried to remove unknown endpoint 0x%" PRIx64,
+       static_cast<uint64_t>(kInfo.hubId), static_cast<uint64_t>(id.id));
   return pw::Status::NotFound();
 }
 
