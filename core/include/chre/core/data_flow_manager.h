@@ -499,8 +499,10 @@ class DataFlowManager : public NonCopyable {
    *    variable-size elements.
    *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
-  uint32_t variableSinkGetHeadSize(Nanoapp *nanoapp, uint64_t hubId,
-                                   uint32_t dataFlowId, uint32_t *size);
+  uint32_t variableSinkGetHeadVariableElementSize(Nanoapp *nanoapp,
+                                                  uint64_t hubId,
+                                                  uint32_t dataFlowId,
+                                                  uint32_t *size);
 
   /**
    * Handles the result of an async allocation of a data flow region.

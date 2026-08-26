@@ -895,10 +895,8 @@ uint32_t DataFlowManager::sinkGetOffset(Nanoapp *nanoapp, uint64_t hubId,
   return toChreStatus(result.status());
 }
 
-uint32_t DataFlowManager::variableSinkGetHeadSize(Nanoapp *nanoapp,
-                                                  uint64_t hubId,
-                                                  uint32_t dataFlowId,
-                                                  uint32_t *size) {
+uint32_t DataFlowManager::variableSinkGetHeadVariableElementSize(
+    Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId, uint32_t *size) {
   validateContext();
   if (size == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;

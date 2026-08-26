@@ -993,11 +993,11 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   /**
    * If available, pops the next element into buffer.
    *
-   * NOTE: This can be called without calling getNextSize() so long as buffer is
+   * NOTE: This can be called without calling getHeadSize() so long as buffer is
    * always at least as large as the largest expected element size.
    *
    * @param buffer Span over the memory into which to copy the next element.
-   * Must be >= getNextSize(). Resized to the size of the element.
+   * Must be >= getHeadSize(). Resized to the size of the element.
    * @return pw::OkStatus() on success, otherwise:
    * - pw::Status::FailedPrecondition() if there is an unreleased peek()
    * - pw::Status::Unavailable() if there are no elements to read
