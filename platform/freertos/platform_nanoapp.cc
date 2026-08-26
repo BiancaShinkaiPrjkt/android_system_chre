@@ -187,8 +187,10 @@ void PlatformNanoapp::invokeEventFreeCallback(
 void PlatformNanoapp::invokeMessageFreeCallback(
     chreMessageFreeFunction *function, void *message,
     const size_t messageSize) const {
-  const NanoappMemoryGuard guard(*this);
-  function(message, messageSize);
+  if (function != nullptr) {
+    const NanoappMemoryGuard guard(*this);
+    function(message, messageSize);
+  }
 }
 
 const char *PlatformNanoappBase::getAppVersionString(size_t *length) const {

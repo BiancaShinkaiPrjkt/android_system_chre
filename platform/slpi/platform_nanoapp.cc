@@ -83,7 +83,9 @@ void PlatformNanoapp::invokeEventFreeCallback(
 void PlatformNanoapp::invokeMessageFreeCallback(
     chreMessageFreeFunction *function, void *message,
     const size_t messageSize) const {
-  function(message, messageSize);
+  if (function != nullptr) {
+    function(message, messageSize);
+  }
 }
 
 bool PlatformNanoappBase::setAppInfo(uint64_t appId, uint32_t appVersion,

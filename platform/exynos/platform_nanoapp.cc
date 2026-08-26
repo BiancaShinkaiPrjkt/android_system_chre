@@ -124,7 +124,9 @@ void PlatformNanoapp::invokeEventFreeCallback(
 void PlatformNanoapp::invokeMessageFreeCallback(
     chreMessageFreeFunction *function, void *message,
     const size_t messageSize) const {
-  function(message, messageSize);
+  if (function != nullptr) {
+    function(message, messageSize);
+  }
 }
 
 bool PlatformNanoappBase::isLoaded() const {
