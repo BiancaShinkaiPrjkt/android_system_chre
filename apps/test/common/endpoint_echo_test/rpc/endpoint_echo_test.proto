@@ -28,6 +28,13 @@ service EndpointEchoTestService {
   // is received and ending when the last element is received.
   rpc RunHostToNanoappPerformanceTest(PerformanceTestConfig)
       returns (stream PerformanceTestResult) {}
+
+  // Run the nanoapp to host performance test. This measures the time
+  // taken to transfer a specified number of elements from the nanoapp
+  // to the host, beginning when the data flow sink registration
+  // is received on the host and ending when the last element is received.
+  rpc RunNanoappToHostPerformanceTest(PerformanceTestConfig)
+      returns (stream PerformanceTestResult) {}
 }
 
 // Request for RunNanoappGetEndpointInfoTest

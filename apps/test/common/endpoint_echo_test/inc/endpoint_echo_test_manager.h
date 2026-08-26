@@ -26,6 +26,7 @@
 #include "chre/util/nanoapp/data_flow_source.h"
 #include "chre/util/optional.h"
 #include "chre/util/pigweed/rpc_server.h"
+#include "chre/util/random.h"
 #include "chre/util/singleton.h"
 #include "chre/util/time.h"
 #include "chre/util/unique_ptr.h"
@@ -44,6 +45,10 @@ class EndpointEchoTestService final
       ServerWriter<chre_rpc_ReturnStatus> &writer);
 
   void RunHostToNanoappPerformanceTest(
+      const chre_rpc_PerformanceTestConfig &request,
+      ServerWriter<chre_rpc_PerformanceTestResult> &writer);
+
+  void RunNanoappToHostPerformanceTest(
       const chre_rpc_PerformanceTestConfig &request,
       ServerWriter<chre_rpc_PerformanceTestResult> &writer);
 };
@@ -100,6 +105,14 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
       EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
           &&writer);
 
+  /**
+   * Starts the nanoapp-to-host performance test stream.
+   */
+  void startNanoappToHostPerformanceTest(
+      const chre_rpc_PerformanceTestConfig &config,
+      EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
+          &&writer);
+
  private:
   /** The service descriptor for the echo service. */
   constexpr static char kTestEchoServiceDescriptor[] =
@@ -116,6 +129,21 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
   /** The timeout for the test. */
   constexpr static chre::Nanoseconds kTestTimeout =
       chre::Nanoseconds(5 * chre::kOneSecondInNanoseconds);
+
+  /** The seed for the random number generator. */
+  constexpr static uint32_t kRandomSeed = 0xDEADBEEF;
+
+  /** The maximum queue capacity in bytes for performance tests. */
+  constexpr static uint32_t kMaxQueueCapacityBytes = 100000;
+
+  /** The maximum number of elements to push in a single batch before yielding.
+   */
+  constexpr static uint32_t kMaxBatchPushCount = 1000;
+
+  /** Custom event to re-trigger pushing performance elements on the event loop.
+   */
+  constexpr static uint16_t kPushPerformanceElementsEvent =
+      CHRE_EVENT_FIRST_USER_VALUE + 1;
 
   /** The phases of the test. */
   enum class TestPhase {
@@ -207,6 +235,16 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
 
   /** Sends the performance test status to the host. */
   void sendPerformanceTestStatus(bool success, uint64_t elapsedNs = 0);
+
+  /** Sends the nanoapp-to-host performance test status to the host. */
+  void sendNanoappToHostPerformanceTestStatus(bool success);
+
+  /** Resets the nanoapp-to-host performance test sources and buffers. */
+  void resetNanoappToHostPerformanceSources();
+
+  /** Pushes nanoapp-to-host performance test elements. */
+  void pushNanoappToHostPerformanceElements();
+  void pushNanoappToHostPerformanceElementsRemaining();
 
   /**
    * Sends the test status to the host using the provided writer.
@@ -312,6 +350,7 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
 
   /** Performance testing members. */
   bool mPerformanceTestInProgress = false;
+  uint64_t mHostEndpointId = 0;
   uint32_t mExpectedElements = 0;
   uint32_t mElementsReceivedCount = 0;
   uint64_t mStartTimestampNs = 0;
@@ -322,6 +361,10 @@ class EndpointEchoTestManager : public chre::DataFlowGeneralCallback {
   chre::Optional<
       EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>>
       mPerformanceTestWriter;
+
+  bool mPushedAllElements = false;
+  uint32_t mElementsPushedCount = 0;
+  chre::SimpleRandom mPerformanceGenerator;
 
   /** Data Flow members for echoing. */
   uint64_t mMessageDataFlowEndpointId = 0;

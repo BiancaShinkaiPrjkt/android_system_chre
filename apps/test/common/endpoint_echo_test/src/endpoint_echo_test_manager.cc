@@ -30,8 +30,11 @@
 #include "pb.h"
 #include "pb_encode.h"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
+
+#include "chre/util/random.h"
 
 void EndpointEchoTestService::RunNanoappToHostTest(
     const google_protobuf_Empty & /* request */,
@@ -51,6 +54,14 @@ void EndpointEchoTestService::RunHostToNanoappPerformanceTest(
     EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
         &writer) {
   EndpointEchoTestManagerSingleton::get()->startPerformanceTest(
+      request, std::move(writer));
+}
+
+void EndpointEchoTestService::RunNanoappToHostPerformanceTest(
+    const chre_rpc_PerformanceTestConfig &request,
+    EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
+        &writer) {
+  EndpointEchoTestManagerSingleton::get()->startNanoappToHostPerformanceTest(
       request, std::move(writer));
 }
 
@@ -98,6 +109,13 @@ void EndpointEchoTestManager::handleEvent(uint32_t senderInstanceId,
   // the test, the nanoapp acts as a simple echo service with no control
   // information.
   if (handleEventNanoappToHostTest(senderInstanceId, eventType, eventData)) {
+    return;
+  }
+
+  if (eventType == kPushPerformanceElementsEvent) {
+    if (mPerformanceTestInProgress && !mPushedAllElements) {
+      pushNanoappToHostPerformanceElementsRemaining();
+    }
     return;
   }
 
@@ -459,9 +477,7 @@ void EndpointEchoTestManager::closeDataFlows() {
       (mMessageDataFlowStopped && mEchoDataFlowSinkStopped)) {
     mDataFlowSink.reset();
     mVariableDataFlowSink.reset();
-    mDataFlowSource.reset();
-    mVariableDataFlowSource.reset();
-    mPerformanceDataBuffer.reset();
+    resetNanoappToHostPerformanceSources();
     mMessageDataFlowStopped = false;
     mEchoDataFlowSinkStopped = false;
     mIsRemoteSinkConfigured = false;
@@ -482,6 +498,7 @@ void EndpointEchoTestManager::onDataFlowSinkRegistered(
   } else {
     mMessageDataFlowEndpointId = info.endpointId;
   }
+  mHostEndpointId = info.endpointId;
 
   if (info.elementSize == CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) {
     if (!initVariableSizeDataFlow(info)) {
@@ -812,18 +829,34 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSinkCallback::onSourceStopped(
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
     onSourceCreated(const chre::DataFlowSourceBase &source, pw::Status status) {
-  if (mManager.mPerformanceTestInProgress) {
-    TLOGW("Unexpected source created during performance test");
+  LOGI("Source created: status=%d, dataFlowId=%" PRIu32,
+       static_cast<int>(status.code()), source.dataFlowId());
+
+  if (!status.ok()) {
+    LOGE("Failed to create echo data flow, status=%d",
+         static_cast<int>(status.code()));
+    if (mManager.mPerformanceTestInProgress) {
+      mManager.sendNanoappToHostPerformanceTestStatus(false);
+    } else {
+      mManager.failTest("Failed to create echo data flow");
+    }
     return;
   }
 
-  TLOGI("Source created: status=%d, dataFlowId=%" PRIu32,
-        static_cast<int>(status.code()), source.dataFlowId());
-
-  if (!status.ok()) {
-    TLOGE("Failed to create echo data flow, status=%d",
-          static_cast<int>(status.code()));
-    mManager.failTest("Failed to create echo data flow");
+  if (mManager.mPerformanceTestInProgress) {
+    LOGI("Adding host sink to Nanoapp-to-host data flow");
+    uint32_t highWatermark =
+        std::max<uint32_t>(1, kMaxQueueCapacityBytes / 2);
+    chreDataFlowSinkPolicy policy{
+        .newDataAlertPolicy =
+            CHRE_DATA_FLOW_SINK_NEW_DATA_ALERT_POLICY_HIGH_WATER_MARK,
+        .newDataAlertPolicyData = {.highWatermark = highWatermark},
+        .overwritePolicy = CHRE_DATA_FLOW_SINK_OVERWRITE_POLICY_DISALLOWED};
+    status = source.addSinkAsync(CHRE_MSG_HUB_ID_ANDROID, mManager.mHostEndpointId, policy);
+    if (!status.ok()) {
+      LOGE("Failed to add host sink, status=%d", static_cast<int>(status.code()));
+      mManager.sendNanoappToHostPerformanceTestStatus(false);
+    }
     return;
   }
 
@@ -852,27 +885,56 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::
     onSinkConfigured(const chre::DataFlowSourceBase & /* source */,
                      uint64_t /* sinkHubId */, uint64_t /* sinkEndpointId */,
                      pw::Status status) {
-  if (mManager.mPerformanceTestInProgress) {
-    TLOGW("Unexpected sink configured during performance test");
-    return;
-  }
-
-  TLOGI("Sink configured: status=%d", static_cast<int>(status.code()));
+  LOGI("Sink configured: status=%d", static_cast<int>(status.code()));
 
   if (!status.ok()) {
-    TLOGE("Failed to configure echo data flow sink, status=%d",
-          static_cast<int>(status.code()));
-    mManager.failTest("Failed to configure echo data flow sink");
+    LOGE("Failed to configure echo data flow sink, status=%d",
+         static_cast<int>(status.code()));
+    if (mManager.mPerformanceTestInProgress) {
+      mManager.sendNanoappToHostPerformanceTestStatus(false);
+    } else {
+      mManager.failTest("Failed to configure echo data flow sink");
+    }
     return;
   }
+
+  if (mManager.mPerformanceTestInProgress) {
+    LOGI("Nanoapp-to-host sink configured. Pushing elements...");
+    mManager.pushNanoappToHostPerformanceElements();
+    return;
+  }
+
   mManager.mIsRemoteSinkConfigured = true;
 }
 
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
-    const chre::DataFlowSourceBase & /* source */, uint64_t /* sinkHubId */,
-    uint64_t /* sinkEndpointId */) {
+    const chre::DataFlowSourceBase &source, uint64_t sinkHubId,
+    uint64_t sinkEndpointId) {
+  bool sourceMatch = false;
+  if (mManager.mIsFixedSizeDataFlow && mManager.mDataFlowSource.has_value() &&
+      mManager.mDataFlowSource->dataFlowId() == source.dataFlowId()) {
+    sourceMatch = true;
+  } else if (!mManager.mIsFixedSizeDataFlow && mManager.mVariableDataFlowSource.has_value() &&
+             mManager.mVariableDataFlowSource->dataFlowId() == source.dataFlowId()) {
+    sourceMatch = true;
+  }
+
+  if (mManager.mPerformanceTestInProgress && sourceMatch &&
+      sinkHubId == CHRE_MSG_HUB_ID_ANDROID &&
+      sinkEndpointId == mManager.mHostEndpointId) {
+    if (mManager.mPushedAllElements) {
+      LOGI("Sink stopped after pushing all elements. Completing test.");
+      mManager.sendNanoappToHostPerformanceTestStatus(true);
+    } else {
+      LOGW("Unexpected sink stopped during performance test");
+      mManager.sendNanoappToHostPerformanceTestStatus(false);
+    }
+    mManager.resetNanoappToHostPerformanceSources();
+    return;
+  }
+
   if (mManager.mPerformanceTestInProgress) {
-    TLOGW("Unexpected sink stopped during performance test");
+    LOGW("onSinkStopped for nanoapp-to-host performance test but match failed");
     return;
   }
 
@@ -884,6 +946,9 @@ void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onSinkStopped(
 void EndpointEchoTestManager::EndpointEchoDataFlowSourceCallback::onDataAlert(
     const chre::DataFlowSourceBase & /* source */) {
   if (mManager.mPerformanceTestInProgress) {
+    if (!mManager.mPushedAllElements) {
+      mManager.pushNanoappToHostPerformanceElementsRemaining();
+    }
     return;
   }
 
@@ -928,4 +993,198 @@ void EndpointEchoTestManager::startPerformanceTest(
   ack.is_success = true;
   setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   CHRE_ASSERT(mPerformanceTestWriter->Write(ack).ok());
+}
+
+void EndpointEchoTestManager::startNanoappToHostPerformanceTest(
+    const chre_rpc_PerformanceTestConfig &config,
+    EndpointEchoTestService::ServerWriter<chre_rpc_PerformanceTestResult>
+        &&writer) {
+  if (mPerformanceTestInProgress) {
+    LOGE("Performance test already in progress");
+    return;
+  }
+  mPerformanceTestInProgress = true;
+
+  closeDataFlows();
+
+  mExpectedElements = config.num_elements;
+  mIsFixedSizeDataFlow = config.is_fixed_size;
+  mMinElementSize = config.min_element_size;
+  mMaxElementSize = config.max_element_size;
+
+  mPerformanceDataBuffer = chre::MakeUniqueArray<uint8_t[]>(mMaxElementSize);
+  mPerformanceGenerator = chre::SimpleRandom(kRandomSeed);
+  CHRE_ASSERT_NOT_NULL(mPerformanceDataBuffer.get());
+
+  mElementsReceivedCount = 0;
+  mElementsPushedCount = 0;
+  mPushedAllElements = false;
+  mPerformanceTestWriter = std::move(writer);
+
+  // Send initial ACK
+  chre_rpc_PerformanceTestResult ack =
+      chre_rpc_PerformanceTestResult_init_default;
+  ack.is_ack = true;
+  ack.is_success = true;
+  setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  CHRE_ASSERT(mPerformanceTestWriter->Write(ack).ok());
+
+  if (mHostEndpointId == 0) {
+    LOGE("Host endpoint ID not known. Did host-to-nanoapp test run first?");
+    sendNanoappToHostPerformanceTestStatus(false);
+    return;
+  }
+
+  uint32_t currentMin =
+      mExpectedElements *
+      (mIsFixedSizeDataFlow ? mMaxElementSize : mMinElementSize);
+  uint32_t currentMax =
+      mIsFixedSizeDataFlow ? currentMin : mExpectedElements * mMaxElementSize;
+  uint32_t minCapacityBytes = std::min(currentMin, kMaxQueueCapacityBytes);
+  uint32_t maxCapacityBytes = std::min(currentMax, kMaxQueueCapacityBytes);
+
+  if (mIsFixedSizeDataFlow) {
+    LOGI("Creating Nanoapp-to-host fixed source: minCap=%" PRIu32
+         ", maxCap=%" PRIu32,
+         minCapacityBytes, maxCapacityBytes);
+    auto source = chre::DataFlowSource<uint8_t>::createAsync(
+        CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE,
+        /* minAverageWriteIntervalNs= */ 0,
+        /* maxAverageWriteBandwidthBytesPerSecond= */ 0,
+        CHRE_MESSAGE_PERMISSION_NONE, minCapacityBytes, maxCapacityBytes,
+        "NanoappToHostPerfFixedSource", mSourceCallback);
+    if (!source.ok()) {
+      LOGE("Failed to create Nanoapp-to-host fixed source");
+      sendNanoappToHostPerformanceTestStatus(false);
+      return;
+    }
+    mDataFlowSource = std::move(source.value());
+  } else {
+    LOGI("Creating Nanoapp-to-host variable source: minCap=%" PRIu32
+         ", maxCap=%" PRIu32,
+         minCapacityBytes, maxCapacityBytes);
+    auto source = chre::VariableDataFlowSource::createAsync(
+        CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE,
+        /* minAverageWriteIntervalNs= */ 0,
+        /* maxAverageWriteBandwidthBytesPerSecond= */ 0,
+        CHRE_MESSAGE_PERMISSION_NONE, minCapacityBytes, maxCapacityBytes,
+        "NanoappToHostPerfVarSource", mSourceCallback);
+    if (!source.ok()) {
+      LOGE("Failed to create Nanoapp-to-host variable source");
+      sendNanoappToHostPerformanceTestStatus(false);
+      return;
+    }
+    mVariableDataFlowSource = std::move(source.value());
+  }
+}
+
+void EndpointEchoTestManager::resetNanoappToHostPerformanceSources() {
+  mDataFlowSource.reset();
+  mVariableDataFlowSource.reset();
+  mPerformanceDataBuffer.reset();
+}
+
+void EndpointEchoTestManager::sendNanoappToHostPerformanceTestStatus(
+    bool success) {
+  if (!mPerformanceTestWriter.has_value()) {
+    LOGE("No writer available to send nanoapp-to-host performance test status");
+    return;
+  }
+
+  chre_rpc_PerformanceTestResult result =
+      chre_rpc_PerformanceTestResult_init_default;
+  result.is_ack = false;
+  result.is_success = success;
+  result.elapsed_time_ns = 0;
+
+  setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  CHRE_ASSERT(mPerformanceTestWriter->Write(result).ok());
+  setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  mPerformanceTestWriter->Finish();
+  mPerformanceTestInProgress = false;
+
+  if (!success) {
+    resetNanoappToHostPerformanceSources();
+  }
+}
+
+void EndpointEchoTestManager::pushNanoappToHostPerformanceElements() {
+  LOGI("Starting Nanoapp-to-host elements push: expected=%" PRIu32
+       ", fixed=%d, min=%" PRIu32 ", max=%" PRIu32,
+       mExpectedElements, mIsFixedSizeDataFlow, mMinElementSize,
+       mMaxElementSize);
+
+  for (uint32_t i = 0; i < mMaxElementSize; i++) {
+    mPerformanceDataBuffer[i] = (uint8_t)(i % 2);
+  }
+
+  pushNanoappToHostPerformanceElementsRemaining();
+}
+
+void EndpointEchoTestManager::pushNanoappToHostPerformanceElementsRemaining() {
+  if (!mPerformanceTestInProgress) {
+    return;
+  }
+  if (mIsFixedSizeDataFlow && !mDataFlowSource.has_value()) {
+    return;
+  }
+  if (!mIsFixedSizeDataFlow && !mVariableDataFlowSource.has_value()) {
+    return;
+  }
+
+  uint32_t batchCount = 0;
+  while (mElementsPushedCount < mExpectedElements &&
+         batchCount < kMaxBatchPushCount) {
+    uint32_t elementSize =
+        mIsFixedSizeDataFlow
+            ? mMaxElementSize
+            : mMinElementSize + mPerformanceGenerator() %
+                                    (mMaxElementSize - mMinElementSize + 1);
+
+    if (mIsFixedSizeDataFlow) {
+      pw::span<const uint8_t> data(mPerformanceDataBuffer.get(), elementSize);
+      auto pushResult = mDataFlowSource->push(data, /* allOrNothing= */ true);
+      if (!pushResult.ok()) {
+        if (pushResult.status() == pw::Status::Unavailable()) {
+          LOGI("Fixed source queue full at element %" PRIu32 ". Yielding.",
+               mElementsPushedCount);
+          return;
+        }
+        LOGE("Failed to push fixed element %" PRIu32 ", status=%d",
+             mElementsPushedCount,
+             static_cast<int>(pushResult.status().code()));
+        sendNanoappToHostPerformanceTestStatus(false);
+        return;
+      }
+    } else {
+      pw::span<const std::byte> data(
+          reinterpret_cast<const std::byte *>(mPerformanceDataBuffer.get()),
+          elementSize);
+      auto status = mVariableDataFlowSource->push(data);
+      if (!status.ok()) {
+        if (status == pw::Status::Unavailable()) {
+          LOGI("Variable source queue full at element %" PRIu32 ". Yielding.",
+               mElementsPushedCount);
+          return;
+        }
+        LOGE("Failed to push variable element %" PRIu32 ", status=%d",
+             mElementsPushedCount, static_cast<int>(status.code()));
+        sendNanoappToHostPerformanceTestStatus(false);
+        return;
+      }
+    }
+
+    ++mElementsPushedCount;
+    ++batchCount;
+  }
+
+  if (mElementsPushedCount < mExpectedElements) {
+    chreSendEvent(kPushPerformanceElementsEvent, /* eventData= */ nullptr,
+                  /* freeCallback= */ nullptr, chreGetInstanceId());
+    return;
+  }
+
+  LOGI("Done pushing Nanoapp-to-host elements. Total elements: %" PRIu32,
+       mElementsPushedCount);
+  mPushedAllElements = true;
 }
