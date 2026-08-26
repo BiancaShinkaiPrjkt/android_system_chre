@@ -441,7 +441,7 @@ bool Nanoapp::publishRpcServices(struct chreNanoappRpcService *services,
     for (size_t i = 0; i < mRpcServices.size() - 1; i++) {
       for (size_t j = i + 1; j < mRpcServices.size(); j++) {
         if (mRpcServices[i].id == mRpcServices[j].id) {
-          LOGE("Service id = 0x%016" PRIx64 " can only be published once",
+          LOGE("Service ID = 0x%016" PRIx64 " can only be published once",
                mRpcServices[i].id);
           success = false;
         }

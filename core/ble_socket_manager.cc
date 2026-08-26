@@ -95,7 +95,7 @@ bool handleSocketOpenedByHostSyncCore(PlatformBtSocket *btSocket,
   bool success = (errorReason == nullptr);
   const char *reason = success ? "success" : errorReason;
   if (!success) {
-    LOGE("Failed to open BT socketId=%" PRIu64 " for endpointId=%" PRIx64
+    LOGE("Failed to open BT socket ID=%" PRIu64 " for endpoint ID=%" PRIx64
          ": %s",
          socketId, endpointId, errorReason);
   }
@@ -111,8 +111,8 @@ bool handleSocketOpenedByHostSyncCore(PlatformBtSocket *btSocket,
 template <typename SocketDataType>
 void BleSocketManager::handleSocketOpenedByHost(
     const SocketDataType &socketData) {
-  LOGI("handleSocketOpenedByHost request for endpointId: %" PRIx64
-       " socketId: %" PRIu64,
+  LOGI("handleSocketOpenedByHost request for endpoint ID: %" PRIx64
+       " socket ID: %" PRIu64,
        socketData.endpointId, socketData.socketId);
   auto cbData = MakeUnique<SocketDataType>(socketData);
   if (cbData.isNull()) {

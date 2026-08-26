@@ -201,7 +201,7 @@ ScopedAStatus MultiClientContextHubBase::loadNanoapp(
   if (!isValidContextHubId(contextHubId)) {
     return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
   }
-  LOGD("Loading nanoapp 0x%" PRIx64 ", transaction id=%" PRIi32,
+  LOGD("Loading nanoapp 0x%" PRIx64 ", transaction ID=%" PRIi32,
        appBinary.nanoappId, transactionId);
   uint32_t targetApiVersion = (appBinary.targetChreApiMajorVersion << 24) |
                               (appBinary.targetChreApiMinorVersion << 16);
@@ -506,7 +506,7 @@ ScopedAStatus MultiClientContextHubBase::onHostEndpointDisconnected(
     isSuccessful = mConnection->sendMessage(builder);
   }
   if (!isSuccessful) {
-    LOGW("Unable to remove host endpoint id %" PRIu16, in_hostEndpointId);
+    LOGW("Unable to remove host endpoint ID %" PRIu16, in_hostEndpointId);
   }
   return ScopedAStatus::ok();
 }
@@ -1198,7 +1198,7 @@ void MultiClientContextHubBase::onMetricLog(
     }
   }
   // Reached here only if an error has occurred for a known metric id.
-  LOGE("Failed to parse metric data with id %" PRIu32, metricMessage.id);
+  LOGE("Failed to parse metric data with ID %" PRIu32, metricMessage.id);
 }
 
 void MultiClientContextHubBase::cleanupReliableMessageQueueLocked() {

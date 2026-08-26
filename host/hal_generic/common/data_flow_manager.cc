@@ -185,7 +185,7 @@ DataFlowManager::addOffloadSink(const DataFlowSinkRegistrationParams &params) {
   }
   auto &dataFlow = dataFlowIt->second;
   if (dataFlow->source != params.sourceId) {
-    LOGE("Source id mismatch for data flow (0x%" PRIx64 ", %" PRId32 ")",
+    LOGE("Source ID mismatch for data flow (0x%" PRIx64 ", %" PRId32 ")",
          dataFlowId.hubId, dataFlowId.id);
     return pw::Status::InvalidArgument();
   } else if (dataFlow->sinks.contains(params.sinkId)) {
@@ -232,8 +232,8 @@ pw::Result<DataFlowSinkContext> DataFlowManager::addHostSink(
     int32_t primaryRegionId, int32_t sinkMetadataRegionId,
     uint32_t metadataOffset, uint32_t sinkMetadataOffset) {
   if (dataFlowId.hubId != source.hubId) {
-    LOGE("Data flow hub id (0x%" PRIx64
-         ") does not match source hub id (0x%" PRIx64 ")",
+    LOGE("Data flow hub ID (0x%" PRIx64
+         ") does not match source hub ID (0x%" PRIx64 ")",
          dataFlowId.hubId, source.hubId);
     return pw::Status::InvalidArgument();
   }
@@ -255,7 +255,7 @@ pw::Result<DataFlowSinkContext> DataFlowManager::addHostSink(
                                                              *context.info));
   } else {
     if (source != dataFlowIt->second->source) {
-      LOGE("Source id mismatch for data flow (0x%" PRIx64 ", %" PRId32 ")",
+      LOGE("Source ID mismatch for data flow (0x%" PRIx64 ", %" PRId32 ")",
            dataFlowId.hubId, dataFlowId.id);
       return pw::Status::AlreadyExists();
     } else if (dataFlowIt->second->sinks.contains(sink)) {
