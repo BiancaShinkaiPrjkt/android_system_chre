@@ -366,17 +366,6 @@ constexpr uint32_t getIndexCorrection(uint32_t absIndex, uint32_t baseIndex,
 }
 
 /**
- * @return the value aligned to the given alignment.
- * @param value The value to align.
- * @param alignment The alignment to use.
- */
-constexpr size_t alignTo(size_t value, size_t alignment) {
-  const auto kUnalignedBits = alignment - 1;
-  return value & kUnalignedBits ? value + alignment - (value & kUnalignedBits)
-                                : value;
-}
-
-/**
  * @return the offset of data within a block for a fixed-size element queue.
  * @param queue The queue metadata.
  */
@@ -480,9 +469,9 @@ pw::Result<Queue *> ProducerBase::initQueue(const AllocatorRegion &region,
                                             size_t elementAlignment,
                                             IdOrNotifyFn idOrNotifyFn,
                                             bool local) {
-  if (!elementAlignment || (elementAlignment & (elementAlignment - 1)) != 0) {
-    PW_LOG_ERROR("initQueue: elementAlignment %zu is not a power of 2",
-                 elementAlignment);
+  if (!elementAlignment || (elementAlignment & (elementAlignment - 1)) != 0 ||
+      elementAlignment > UINT16_MAX) {
+    PW_LOG_ERROR("initQueue: invalid element alignment %zu", elementAlignment);
     return pw::Status::InvalidArgument();
   }
   auto *queue = region.allocator->New<internal::Queue>();
@@ -505,16 +494,8 @@ pw::Result<Queue *> ProducerBase::initQueue(const AllocatorRegion &region,
             .elementSizeBytes = static_cast<int32_t>(elementSize),
             .elementAlignmentBytes = static_cast<char16_t>(elementAlignment)});
   } else {
-    if (elementAlignment > 1) {
-      PW_LOG_ERROR(
-          "initQueue: elementAlignment %zu > 1 not supported yet for variable "
-          "size elements",
-          elementAlignment);
-      region.allocator->Delete(queue);
-      return pw::Status::InvalidArgument();
-    }
     queue->blockCapacityBytes =
-        internal::alignTo(capacity, alignof(internal::VariableElementHeader));
+        internal::variableDataBlockCapacity(capacity, elementAlignment);
     queue->elementConfig.set<ElementConfig::Tag::variableSize>(
         ElementConfig::VariableSize{
             .elementAlignmentBytes = static_cast<char16_t>(elementAlignment)});
@@ -2349,6 +2330,31 @@ uint32_t getProducerDescEpoch(const ProducerDesc &desc) {
 
 }  // namespace internal
 
+namespace {
+
+/**
+ * @return pre-data padding bytes required after header to align data to
+ *     elementAlignment.
+ */
+constexpr size_t getVariableElementPreDataPadding(size_t blockOffset,
+                                                 size_t elementAlignment) {
+  size_t headerEnd = blockOffset + sizeof(internal::VariableElementHeader);
+  return internal::alignTo(headerEnd, elementAlignment) - headerEnd;
+}
+
+/** @return total slot size (header + pre-padding + payload + post-padding). */
+constexpr size_t getVariableElementTotalSize(size_t blockOffset,
+                                             size_t payloadSize,
+                                             size_t elementAlignment) {
+  size_t headerEnd = blockOffset + sizeof(internal::VariableElementHeader);
+  size_t dataStart = internal::alignTo(headerEnd, elementAlignment);
+  size_t dataEnd = dataStart + payloadSize;
+  return internal::alignTo(dataEnd, alignof(internal::VariableElementHeader)) -
+         blockOffset;
+}
+
+}  // namespace
+
 void DataNotifier::onWrite(internal::ProducerBase &producer) {
   // Only notify consumers that are in a good state to read (i.e. either no
   // flags or ProducerFlags::kBlocking).
@@ -2411,7 +2417,7 @@ pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
     AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
     size_t minBlockCount, DataNotifier &dataNotifier,
     LocalNotifyArgs notifyArgs, MemoryAccess *memAccess,
-    pw::Allocator *localAllocator) {
+    pw::Allocator *localAllocator, size_t elementAlignment) {
   ScopedMemoryAccess memAccessScope(memAccess);
   if (!notifyArgs.fn) {
     PW_LOG_ERROR(
@@ -2420,12 +2426,12 @@ pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
   }
   PW_TRY_ASSIGN(internal::Queue * queuePtr,
                 Base::initQueue(region, blockCapacity, /*elementSize=*/0,
-                                /*elementAlignment=*/1,
+                                elementAlignment,
                                 {.localNotify = notifyArgs}, /*local=*/true));
   VariableDataProducer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                                 minBlockCount, dataNotifier,
                                 /*remoteNotifyFn=*/{}, memAccess,
-                                localAllocator);
+                                localAllocator, elementAlignment);
   PW_TRY(producer.initialize(internal::initVariableDataBlock));
   return producer;
 }
@@ -2434,7 +2440,7 @@ pw::Result<VariableDataProducer> VariableDataProducer::createRemote(
     AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
     size_t minBlockCount, DataNotifier &dataNotifier,
     RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess,
-    pw::Allocator *localAllocator) {
+    pw::Allocator *localAllocator, size_t elementAlignment) {
   ScopedMemoryAccess memAccessScope(memAccess);
   if (!notifyArgs.fn) {
     PW_LOG_ERROR(
@@ -2443,11 +2449,12 @@ pw::Result<VariableDataProducer> VariableDataProducer::createRemote(
   }
   PW_TRY_ASSIGN(internal::Queue * queuePtr,
                 Base::initQueue(region, blockCapacity, /*elementSize=*/0,
-                                /*elementAlignment=*/1,
+                                elementAlignment,
                                 {.remoteId = notifyArgs.id}, /*local=*/false));
   VariableDataProducer producer(
       region, *queuePtr, blockCapacity, maxBlockCount, minBlockCount,
-      dataNotifier, std::move(notifyArgs.fn), memAccess, localAllocator);
+      dataNotifier, std::move(notifyArgs.fn), memAccess, localAllocator,
+      elementAlignment);
   PW_TRY(producer.initialize(internal::initVariableDataBlock));
   return producer;
 }
@@ -2456,21 +2463,31 @@ VariableDataProducer::VariableDataProducer(
     const AllocatorRegion &region, internal::Queue &queue, size_t blockCapacity,
     size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
     RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
-    pw::Allocator *localAllocator)
+    pw::Allocator *localAllocator, size_t elementAlignment)
     : ProducerBase(
-          region, queue, internal::variableDataBlockLayout(blockCapacity),
-          internal::variableDataBlockCapacity(blockCapacity),
-          offsetof(internal::VariableDataBlock, data),
-          sizeof(internal::VariableElementHeader), maxBlockCount, minBlockCount,
-          dataNotifier, std::move(remoteNotifyFn), memAccess, localAllocator) {}
+          region, queue,
+          internal::variableDataBlockLayout(blockCapacity, elementAlignment),
+          internal::variableDataBlockCapacity(blockCapacity, elementAlignment),
+          internal::getVariableDataOffset(elementAlignment),
+          std::max<size_t>(sizeof(internal::VariableElementHeader),
+                           elementAlignment),
+          maxBlockCount, minBlockCount,
+          dataNotifier, std::move(remoteNotifyFn), memAccess, localAllocator),
+      kElementAlignment(elementAlignment) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   if (mCurrentHdrPtr) {
     // We are extending an existing reservation.
+    auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
+    auto prePadding =
+        getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+    auto currentPayload =
+        mReserved - sizeof(internal::VariableElementHeader) - prePadding;
+    auto newPayload = currentPayload + count;
     auto totalSize =
-        internal::alignTo(count + mReserved,
-                          alignof(internal::VariableElementHeader)) -
+        getVariableElementTotalSize(blockIndex, newPayload,
+                                    kElementAlignment) -
         mReserved;
     ScopedPendingWrite pendingWrite(*this, totalSize);
     PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
@@ -2483,24 +2500,31 @@ pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   // Reserve space for the element size and data. Include alignment padding in
   // the available space check to ensure that commit() will be able to advance
   // the write index over that space.
-  auto baseSize = count + sizeof(internal::VariableElementHeader);
+  auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
+  auto prePadding =
+      getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+  auto baseSize =
+      count + sizeof(internal::VariableElementHeader) + prePadding;
   auto totalSize =
-      internal::alignTo(baseSize, alignof(internal::VariableElementHeader));
+      getVariableElementTotalSize(blockIndex, count, kElementAlignment);
   ScopedPendingWrite pendingWrite(*this, totalSize);
   PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
   PW_ASSERT(size == totalSize);
   PW_TRY_ASSIGN(auto reservation, reserveNoCheck(baseSize));
-  PW_ASSERT(reservation.size() >= sizeof(internal::VariableElementHeader));
+  PW_ASSERT(reservation.size() >=
+            sizeof(internal::VariableElementHeader) + prePadding);
   mCurrentHdrPtr =
       reinterpret_cast<internal::VariableElementHeader *>(reservation.data());
-  reservation = reservation.subspan(sizeof(internal::VariableElementHeader));
+  reservation = reservation.subspan(
+      sizeof(internal::VariableElementHeader) + prePadding);
   if (reservation.empty()) {
     // If the reservation was at the end of a contiguous chunk, retrieve the
     // next contiguous chunk.
     PW_TRY_ASSIGN(reservation, reserveNoCheck(count));
   }
   finalizeReservation(
-      totalSize, reservation.size() + sizeof(internal::VariableElementHeader));
+      totalSize, reservation.size() +
+                     sizeof(internal::VariableElementHeader) + prePadding);
   mCurrentHdrPtr->sizeBytes = reservation.size();
   return reservation;
 }
@@ -2512,7 +2536,11 @@ pw::Status VariableDataProducer::truncate(size_t size) {
     return pw::Status::FailedPrecondition();
   }
   if (size > 0) {
-    PW_TRY(Base::truncate(size + sizeof(internal::VariableElementHeader)));
+    auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
+    auto prePadding =
+        getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+    PW_TRY(Base::truncate(size + sizeof(internal::VariableElementHeader) +
+                          prePadding));
     // Store the new size. The memory address of the element size has not
     // changed.
     mCurrentHdrPtr->sizeBytes = size;
@@ -2558,11 +2586,13 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
   // Calculate the total size of the element and header, rounding up to align
   // the next header.
-  const auto kTotalSize = internal::alignTo(
-      element.size() + sizeof(internal::VariableElementHeader),
-      alignof(internal::VariableElementHeader));
+  const auto kTotalSize = getVariableElementTotalSize(
+      blockIndex, element.size(), kElementAlignment);
+  const auto kPrePadding =
+      getVariableElementPreDataPadding(blockIndex, kElementAlignment);
   ScopedPendingWrite pendingWrite(*this, kTotalSize);
   PW_TRY(checkAvailable(kTotalSize, /*allOrNothing=*/true));
   PW_TRY(updateFirstElementIndex());  // Enable consumers to seek to an element.
@@ -2576,14 +2606,23 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
                                    sizeof(hdr), pw::as_bytes(pw::span(&hdr, 1)),
                                    /*doOneTimeTransitionOps=*/true,
                                    &writeIndex));
+  if (kPrePadding > 0) {
+    PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                     kPrePadding, /*data=*/std::nullopt,
+                                     /*doOneTimeTransitionOps=*/true,
+                                     &writeIndex));
+  }
   PW_TRY(advanceBlockIndexWithData(
       mCurrBlock, mCurrBlockIndex, &correction, element.size(), element,
       /*doOneTimeTransitionOps=*/true, &writeIndex));
-  PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
-                                   kTotalSize - element.size() - sizeof(hdr),
-                                   /*data=*/std::nullopt,
-                                   /*doOneTimeTransitionOps=*/true,
-                                   &writeIndex));
+  const auto kPostPadding =
+      kTotalSize - element.size() - sizeof(hdr) - kPrePadding;
+  if (kPostPadding > 0) {
+    PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                     kPostPadding, /*data=*/std::nullopt,
+                                     /*doOneTimeTransitionOps=*/true,
+                                     &writeIndex));
+  }
   PW_TRY(updateWriteIndex(mCurrBlock, writeIndex, correction));
   // Notify consumers as required.
   mDataNotifier->onWrite(*this);
@@ -2618,31 +2657,43 @@ pw::Status VariableDataProducer::enterNextBlock(
   return pw::OkStatus();
 }
 
+pw::Result<VariableDataConsumer::VariableDataConsumerArgs>
+VariableDataConsumer::checkArgs(const Region &region, const Region *descRegion,
+                                uint32_t queueOffset, uint32_t descOffset) {
+  PW_TRY_ASSIGN(
+      auto queueAndDesc,
+      ConsumerBase::checkArgs(region, descRegion, queueOffset, descOffset));
+  if (queueAndDesc.first->elementConfig.getTag() !=
+      internal::ElementConfig::Tag::variableSize) {
+    PW_LOG_ERROR(
+        "VariableDataConsumer::checkArgs: Unexpected queue config. Must be "
+        "variable size.");
+    return pw::Status::FailedPrecondition();
+  }
+  const auto &config = queueAndDesc.first->elementConfig
+                           .get<internal::ElementConfig::Tag::variableSize>();
+  return VariableDataConsumerArgs{
+      .queue = queueAndDesc.first,
+      .desc = queueAndDesc.second,
+      .elementAlignment = config.elementAlignmentBytes,
+  };
+}
+
 pw::Result<VariableDataConsumer> VariableDataConsumer::createLocal(
     Region region, uint32_t queueOffset, uint32_t descOffset,
     LocalNotifyArgs notifyArgs, MemoryAccess *memAccess,
     std::optional<size_t> overwriteResetOffset) {
   if (!notifyArgs.fn) {
-    PW_LOG_ERROR("Received null notify function");
+    PW_LOG_ERROR(
+        "VariableDataConsumer::createLocal: Received null notify function");
     return pw::Status::InvalidArgument();
   }
   ScopedMemoryAccess memAccessScope(memAccess);
-  PW_TRY_ASSIGN(auto queueAndDesc, checkArgs(region, /*descRegion=*/nullptr,
-                                             queueOffset, descOffset));
-  if (queueAndDesc.first->elementConfig.getTag() ==
-      internal::ElementConfig::Tag::fixedSize) {
-    PW_LOG_ERROR("VariableDataConsumer::createLocal: Fixed size queue");
-    return pw::Status::FailedPrecondition();
-  } else if (queueAndDesc.first->elementConfig.getTag() !=
-             internal::ElementConfig::Tag::variableSize) {
-    PW_LOG_ERROR(
-        "VariableDataConsumer::createLocal: Aligned variable-size data not "
-        "supported");
-    return pw::Status::Unimplemented();
-  }
-  VariableDataConsumer consumer(region, *queueAndDesc.first,
-                                *queueAndDesc.second,
-                                /*remoteNotifyFn=*/{}, memAccess);
+  PW_TRY_ASSIGN(auto args, checkArgs(region, /*descRegion=*/nullptr,
+                                     queueOffset, descOffset));
+  VariableDataConsumer consumer(region, *args.queue, *args.desc,
+                                args.elementAlignment, /*remoteNotifyFn=*/{},
+                                memAccess);
   PW_TRY(
       consumer.initialize({.localNotify = notifyArgs}, overwriteResetOffset));
   return consumer;
@@ -2653,26 +2704,16 @@ pw::Result<VariableDataConsumer> VariableDataConsumer::createRemote(
     uint32_t descOffset, RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess,
     std::optional<size_t> overwriteResetOffset) {
   if (!notifyArgs.fn) {
-    PW_LOG_ERROR("Received null notify function");
+    PW_LOG_ERROR(
+        "VariableDataConsumer::createRemote: Received null notify function");
     return pw::Status::InvalidArgument();
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   auto *descRegionPtr = descRegion ? &*descRegion : nullptr;
-  PW_TRY_ASSIGN(auto queueAndDesc,
+  PW_TRY_ASSIGN(auto args,
                 checkArgs(region, descRegionPtr, queueOffset, descOffset));
-  if (queueAndDesc.first->elementConfig.getTag() ==
-      internal::ElementConfig::Tag::fixedSize) {
-    PW_LOG_ERROR("VariableDataConsumer::createRemote: Fixed size queue");
-    return pw::Status::FailedPrecondition();
-  } else if (queueAndDesc.first->elementConfig.getTag() !=
-             internal::ElementConfig::Tag::variableSize) {
-    PW_LOG_ERROR(
-        "VariableDataConsumer::createRemote: Aligned variable-size data not "
-        "supported");
-    return pw::Status::Unimplemented();
-  }
-  VariableDataConsumer consumer(region, *queueAndDesc.first,
-                                *queueAndDesc.second, std::move(notifyArgs.fn),
+  VariableDataConsumer consumer(region, *args.queue, *args.desc,
+                                args.elementAlignment, std::move(notifyArgs.fn),
                                 memAccess);
   PW_TRY(
       consumer.initialize({.remoteId = notifyArgs.id}, overwriteResetOffset));
@@ -2682,12 +2723,17 @@ pw::Result<VariableDataConsumer> VariableDataConsumer::createRemote(
 VariableDataConsumer::VariableDataConsumer(const Region &region,
                                            internal::Queue &queue,
                                            internal::ConsumerDesc &desc,
+                                           size_t elementAlignment,
                                            RemoteNotifyFn remoteNotifyFn,
                                            MemoryAccess *memAccess)
-    : ConsumerBase(region, queue, desc, internal::variableDataBlockLayout(0),
-                   offsetof(internal::VariableDataBlock, data),
-                   sizeof(internal::VariableElementHeader),
-                   std::move(remoteNotifyFn), memAccess) {}
+    : ConsumerBase(
+          region, queue, desc,
+          internal::variableDataBlockLayout(0, elementAlignment),
+          internal::getVariableDataOffset(elementAlignment),
+          std::max<size_t>(sizeof(internal::VariableElementHeader),
+                           elementAlignment),
+          std::move(remoteNotifyFn), memAccess),
+      kElementAlignment(elementAlignment) {}
 
 pw::Result<size_t> VariableDataConsumer::getHeadSizeInternal() {
   if (mCurrentHdr) {
@@ -2695,7 +2741,14 @@ pw::Result<size_t> VariableDataConsumer::getHeadSizeInternal() {
   }
   PW_TRY(checkStateInternal());
   internal::VariableElementHeader hdr;
+  auto blockIndex =
+      (mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity;
   PW_TRY(Base::popNoNotify(pw::as_writable_bytes(pw::span(&hdr, 1))));
+  auto prePadding =
+      getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+  if (prePadding > 0) {
+    PW_TRY(Base::releaseNoNotify(prePadding));
+  }
   mCurrentHdr = hdr;
   return mCurrentHdr->sizeBytes;
 }
@@ -2721,54 +2774,38 @@ pw::Result<size_t> VariableDataConsumer::getReadableCount(
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkStateInternal());
   PW_TRY(updateAvailable());
-  size_t count = 0;
-  size_t bytesRead = 0;
-
   // Initialize simulated state.
-  auto simulatedHeadBlock = mHeadBlock;
-  uint32_t correction = static_cast<uint32_t>(mDesc->indexCorrection);
-  uint32_t absIndex = mDesc->readIndex;
-  uint32_t blockIndex = (absIndex + correction) % kBlockCapacity;
-  PW_TRY(updateBlockHeaderData(simulatedHeadBlock, blockIndex,
-                               /*advanceOverReadIndex=*/0));
+  SimulatedState state(*this);
+  size_t count = 0;
 
   // Handle the head element if its size has been read or it is being peeked.
   if (mCurrentHdr) {
     if (++count == limit) {
       return count;
     }
-    PW_TRY(skipElementData(*mCurrentHdr, simulatedHeadBlock, blockIndex,
-                           absIndex, correction, bytesRead));
+    PW_TRY(skipElementData(*mCurrentHdr, state));
   }
 
   // Iterate through each element until we run out of available data or hit the
   // ceiling.
-  while (bytesRead < mAvailable) {
-    PW_ASSERT(bytesRead + sizeof(internal::VariableElementHeader) <=
+  while (state.advanceOverReadIndex < mAvailable) {
+    PW_ASSERT(state.advanceOverReadIndex +
+                  sizeof(internal::VariableElementHeader) <=
               mAvailable);
     if (++count == limit) {
       return count;
     }
-    internal::VariableElementHeader hdr;
-    PW_TRY_ASSIGN(auto advancedHdr,
-                  simulatedAdvance(simulatedHeadBlock, blockIndex, correction,
-                                   absIndex, sizeof(hdr),
-                                   pw::as_writable_bytes(pw::span(&hdr, 1))));
-    if (advancedHdr != sizeof(hdr)) {
-      PW_TRY(checkStateInternal());
-      PW_ASSERT(advancedHdr == sizeof(hdr));
-    }
-    absIndex += sizeof(hdr);
-    bytesRead += sizeof(hdr);
-    PW_TRY(skipElementData(hdr, simulatedHeadBlock, blockIndex, absIndex,
-                           correction, bytesRead));
+    PW_TRY_ASSIGN(auto hdr, getElementHeader(state));
+    PW_TRY(skipElementData(hdr, state));
   }
   return count;
 }
 
 pw::Status VariableDataConsumer::releaseNoNotify() {
   PW_TRY(maybeLoadCurrHeader());
-  // Get the total size including alignment adjustment.
+  // Get the total payload size including alignment adjustment. The element
+  // starts aligned at least to the VariableElementHeader alignment, so just
+  // round up the size.
   auto totalSize = internal::alignTo(mCurrentHdr->sizeBytes,
                                      alignof(internal::VariableElementHeader));
   PW_TRY(Base::releaseNoNotify(totalSize));
@@ -2821,21 +2858,48 @@ pw::Status VariableDataConsumer::maybeLoadCurrHeader() {
   return mCurrentHdr ? pw::OkStatus() : getHeadSizeInternal().status();
 }
 
+pw::Result<internal::VariableElementHeader>
+VariableDataConsumer::getElementHeader(SimulatedState &state) {
+  internal::VariableElementHeader hdr;
+  auto dataAlignPadding =
+      getVariableElementPreDataPadding(state.blockIndex, kElementAlignment);
+  PW_TRY_ASSIGN(auto advance,
+                simulatedAdvance(state.headBlock, state.blockIndex,
+                                 state.correction, state.readIndex, sizeof(hdr),
+                                 pw::as_writable_bytes(pw::span(&hdr, 1))));
+  if (advance != sizeof(hdr)) {
+    PW_TRY(checkStateInternal());
+    PW_ASSERT(advance == sizeof(hdr));
+  }
+  state.readIndex += sizeof(hdr);
+  state.advanceOverReadIndex += sizeof(hdr);
+  if (dataAlignPadding > 0) {
+    PW_TRY_ASSIGN(advance, simulatedAdvance(state.headBlock, state.blockIndex,
+                                            state.correction, state.readIndex,
+                                            dataAlignPadding));
+    if (advance != dataAlignPadding) {
+      PW_TRY(checkStateInternal());
+      PW_ASSERT(advance == dataAlignPadding);
+    }
+    state.readIndex += dataAlignPadding;
+    state.advanceOverReadIndex += dataAlignPadding;
+  }
+  return hdr;
+}
+
 pw::Status VariableDataConsumer::skipElementData(
-    const internal::VariableElementHeader &hdr,
-    BlockHeaderData &simulatedHeadBlock, uint32_t &blockIndex,
-    uint32_t &absIndex, uint32_t &correction, size_t &count) {
+    const internal::VariableElementHeader &hdr, SimulatedState &state) {
   auto totalSize = internal::alignTo(hdr.sizeBytes,
                                      alignof(internal::VariableElementHeader));
   PW_TRY_ASSIGN(auto advance,
-                simulatedAdvance(simulatedHeadBlock, blockIndex, correction,
-                                 absIndex, totalSize));
+                simulatedAdvance(state.headBlock, state.blockIndex,
+                                 state.correction, state.readIndex, totalSize));
   if (advance != totalSize) {
     PW_TRY(checkStateInternal());
     PW_ASSERT(advance == totalSize);
   }
-  absIndex += totalSize;
-  count += totalSize;
+  state.readIndex += totalSize;
+  state.advanceOverReadIndex += totalSize;
   return pw::OkStatus();
 }
 
@@ -3033,8 +3097,10 @@ pw::Result<QueueInfo> getQueueInfo(const Region &region, uint32_t queueOffset,
     info.elementSize = static_cast<uint32_t>(fixed.elementSizeBytes);
     info.alignment = static_cast<uint32_t>(fixed.elementAlignmentBytes);
   } else {
+    auto &variable =
+        queue->elementConfig.get<internal::ElementConfig::Tag::variableSize>();
     info.elementSize = 0;
-    info.alignment = 1;
+    info.alignment = static_cast<uint32_t>(variable.elementAlignmentBytes);
   }
   return info;
 }

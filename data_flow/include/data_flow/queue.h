@@ -736,7 +736,7 @@ class VariableDataProducer : protected internal::ProducerBase {
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
       LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
-      pw::Allocator *localAllocator = nullptr);
+      pw::Allocator *localAllocator = nullptr, size_t elementAlignment = 1);
 
   /**
    * Creates a VariableDataProducer instance for a new remote Queue.
@@ -748,14 +748,16 @@ class VariableDataProducer : protected internal::ProducerBase {
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
       RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
-      pw::Allocator *localAllocator = nullptr);
+      pw::Allocator *localAllocator = nullptr, size_t elementAlignment = 1);
 
   // Moveable.
-  VariableDataProducer(VariableDataProducer &&other) : Base(std::move(other)) {
-    mCurrentHdrPtr = other.mCurrentHdrPtr;
-  }
+  VariableDataProducer(VariableDataProducer &&other)
+      : Base(std::move(other)),
+        kElementAlignment(other.kElementAlignment),
+        mCurrentHdrPtr(other.mCurrentHdrPtr) {}
   VariableDataProducer &operator=(VariableDataProducer &&other) {
     Base::operator=(std::move(other));
+    kElementAlignment = other.kElementAlignment;
     mCurrentHdrPtr = other.mCurrentHdrPtr;
     return *this;
   }
@@ -855,7 +857,7 @@ class VariableDataProducer : protected internal::ProducerBase {
                        size_t blockCapacity, size_t maxBlockCount,
                        size_t minBlockCount, DataNotifier &dataNotifier,
                        RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
-                       pw::Allocator *localAllocator);
+                       pw::Allocator *localAllocator, size_t elementAlignment);
 
   /**
    * On commit()/push(), if necessary, sets the block first element index.
@@ -878,6 +880,9 @@ class VariableDataProducer : protected internal::ProducerBase {
   internal::InitBlockFn getInitBlockFn() override {
     return internal::initVariableDataBlock;
   }
+
+  // Set in the constructor.
+  size_t kElementAlignment;  // Non-const to allow move assignment.
 
   // If set, size of the current reserved element in shared memory.
   internal::VariableElementHeader *mCurrentHdrPtr = nullptr;
@@ -913,9 +918,12 @@ class VariableDataConsumer : protected internal::ConsumerBase {
 
   // Moveable.
   VariableDataConsumer(VariableDataConsumer &&other)
-      : Base(std::move(other)), mCurrentHdr(other.mCurrentHdr) {}
+      : Base(std::move(other)),
+        kElementAlignment(other.kElementAlignment),
+        mCurrentHdr(other.mCurrentHdr) {}
   VariableDataConsumer &operator=(VariableDataConsumer &&other) {
     Base::operator=(std::move(other));
+    kElementAlignment = other.kElementAlignment;
     mCurrentHdr = other.mCurrentHdr;
     return *this;
   }
@@ -1033,8 +1041,25 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   friend class ConsumerPeerBase<VariableDataConsumer>;
   friend class VarDataConsumerPeer;
 
+  struct VariableDataConsumerArgs {
+    internal::Queue *queue;
+    internal::ConsumerDesc *desc;
+    size_t elementAlignment;
+  };
+
+  /**
+   * Checks arguments and extracts validated queue & descriptor metadata.
+   *
+   * The parameters are the same as {@link ConsumerBase#checkArgs()}. This
+   * method first calls that before extracting the element alignment from the
+   * queue metadata.
+   */
+  static pw::Result<VariableDataConsumerArgs> checkArgs(
+      const Region &region, const Region *descRegion, uint32_t queueOffset,
+      uint32_t descOffset);
+
   VariableDataConsumer(const Region &region, internal::Queue &queue,
-                       internal::ConsumerDesc &desc,
+                       internal::ConsumerDesc &desc, size_t elementAlignment,
                        RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
 
   /** Sets mCurrentHdr if not yet set. */
@@ -1055,21 +1080,23 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   pw::Status resyncInternal(size_t offset);
 
   /**
-   * Advances over the data of a variable-size element.
+   * Extracts the element header starting at the given simulated position.
+   *
+   * @param [in/out] state The simulated state.
+   * @return The element header on success.
+   */
+  pw::Result<internal::VariableElementHeader> getElementHeader(
+      SimulatedState &state);
+
+  /**
+   * Advances over the data of a variable-size element in simulated state.
    *
    * @param hdr The element header.
-   * @param [in/out] headBlock The head block.
-   * @param [in/out] blockIndex The index within the head block.
-   * @param [in/out] absIndex The absolute index.
-   * @param [in/out] correction The correction to the absolute index.
-   * @param [in/out] count A byte counter incremented by the size of the
-   * element.
+   * @param [in/out] state The simulated state.
    * @return pw::OkStatus() on success.
    */
   pw::Status skipElementData(const internal::VariableElementHeader &hdr,
-                             BlockHeaderData &simulatedHeadBlock,
-                             uint32_t &blockIndex, uint32_t &absIndex,
-                             uint32_t &correction, size_t &count);
+                             SimulatedState &state);
 
   /** Specialized update recovery snapshot for variable-data queues. */
   pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
@@ -1084,6 +1111,9 @@ class VariableDataConsumer : protected internal::ConsumerBase {
     mCurrentHdr.reset();
     Base::commitSimulatedState(state);
   }
+
+  // Set in the constructor.
+  size_t kElementAlignment;
 
   std::optional<internal::VariableElementHeader> mCurrentHdr = std::nullopt;
 };

@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -144,21 +145,40 @@ struct VariableDataBlock {
   alignas(VariableElementHeader) std::byte data[];
 };
 
+/**
+ * @return the value aligned to the given alignment.
+ * @param value The value to align.
+ * @param alignment The alignment to use.
+ */
+constexpr size_t alignTo(size_t value, size_t alignment) {
+  const auto kUnalignedBits = alignment - 1;
+  return value & kUnalignedBits ? value + alignment - (value & kUnalignedBits)
+                                : value;
+}
+
+/** @return the offset of data within a VariableDataBlock. */
+constexpr size_t getVariableDataOffset(size_t elementAlignment = 1) {
+  return alignTo(sizeof(VariableDataBlockHeader),
+                 std::max(alignof(VariableElementHeader), elementAlignment));
+}
+
 /** @return the effective capacity of a VariableDataBlock */
-constexpr size_t variableDataBlockCapacity(size_t blockCapacity) {
-  // Ensure that the element header size is a power of 2.
-  constexpr auto kLeftoverBits = sizeof(VariableElementHeader) - 1;
-  static_assert((sizeof(VariableElementHeader) & kLeftoverBits) == 0);
-  // Round down the block capacity to a multiple of the element header size
-  // (power-of-2) to ensure that an element header is never split across blocks.
-  return blockCapacity & ~kLeftoverBits;
+constexpr size_t variableDataBlockCapacity(size_t blockCapacity,
+                                           size_t elementAlignment = 1) {
+  size_t alignment = std::max(sizeof(VariableElementHeader), elementAlignment);
+  return blockCapacity & ~(alignment - 1);
 }
 
 /** @return Layout for allocating VariableDataBlocks using pw::Allocator. */
-constexpr pw::allocator::Layout variableDataBlockLayout(size_t blockCapacity) {
-  return pw::allocator::Layout(offsetof(VariableDataBlock, data) +
-                                   variableDataBlockCapacity(blockCapacity),
-                               alignof(VariableDataBlock));
+constexpr pw::allocator::Layout variableDataBlockLayout(
+    size_t blockCapacity, size_t elementAlignment = 1) {
+  size_t blockAlignment = std::max({alignof(VariableDataBlockHeader),
+                                    alignof(VariableElementHeader),
+                                    elementAlignment});
+  return pw::allocator::Layout(
+      getVariableDataOffset(elementAlignment) +
+          variableDataBlockCapacity(blockCapacity, elementAlignment),
+      blockAlignment);
 }
 
 /** Type of function used to initialize a block. */
