@@ -895,10 +895,8 @@ uint32_t DataFlowManager::sinkGetOffset(Nanoapp *nanoapp, uint64_t hubId,
   return toChreStatus(result.status());
 }
 
-uint32_t DataFlowManager::variableSinkGetHeadSize(Nanoapp *nanoapp,
-                                                  uint64_t hubId,
-                                                  uint32_t dataFlowId,
-                                                  uint32_t *size) {
+uint32_t DataFlowManager::variableSinkGetHeadVariableElementSize(
+    Nanoapp *nanoapp, uint64_t hubId, uint32_t dataFlowId, uint32_t *size) {
   validateContext();
   if (size == nullptr) {
     return CHRE_STATUS_INVALID_ARGUMENT;
@@ -1000,7 +998,7 @@ void DataFlowManager::handleAllocatedRegionInvalidated(int32_t regionId) {
       uint32_t dataFlowId = dataFlow.properties.dataFlowId;
 
       ++iter;
-      destroyDataFlowInternal(&dataFlow);
+      destroyDataFlowInternal(&dataFlow, /* regionInvalidated= */ true);
 
       auto event = MakeUnique<chreDataFlowInvalidated>();
       if (event.isNull()) {
@@ -1016,7 +1014,8 @@ void DataFlowManager::handleAllocatedRegionInvalidated(int32_t regionId) {
         SinkMetadataRegion *sinkRegion = findSinkMetadataRegion(sinkId);
         CHRE_ASSERT(sinkRegion != nullptr);
         if (sinkRegion->regionId == regionId) {
-          destroySink(&dataFlow, sinkId);
+          destroySink(&dataFlow, sinkId, /* regionInvalidated= */ true);
+          dataFlow.sinkIdsWithMetadataRegions.erase(i);
           break;  // Only one matching sink in the list
         } else {
           ++i;
@@ -1952,7 +1951,8 @@ void DataFlowManager::removeSink(NanoappDataFlowSink &sink, uint64_t appId) {
 }
 
 void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
-                                  Endpoint endpoint) {
+                                  Endpoint endpoint,
+                                  bool regionInvalidated) {
   std::visit(
       [&endpoint, nanoappDataFlow](auto &&producer) {
         if constexpr (!std::is_same_v<std::decay_t<decltype(producer)>,
@@ -1975,15 +1975,8 @@ void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
       },
       nanoappDataFlow->producer);
 
-  DynamicVector<Endpoint> &sinkIdsWithMetadataRegions =
-      nanoappDataFlow->sinkIdsWithMetadataRegions;
-  for (size_t i = 0; i < sinkIdsWithMetadataRegions.size(); ++i) {
-    if (sinkIdsWithMetadataRegions[i] == endpoint) {
-      sinkIdsWithMetadataRegions.erase(i);
-      decrementSinkMetadataRegionRefCount(endpoint);
-      break;
-    }
-  }
+  SinkMetadataRegion *sinkRegion = findSinkMetadataRegion(endpoint);
+  cleanupSinkMetadataRegion(sinkRegion, regionInvalidated);
 
   UniquePtr<chreDataFlowSinkInfo> event = MakeUnique<chreDataFlowSinkInfo>();
   if (event == nullptr) {
@@ -2002,7 +1995,8 @@ void DataFlowManager::destroySink(NanoappDataFlow *nanoappDataFlow,
       nanoappDataFlow->nanoappInstanceId);
 }
 
-void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
+void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow,
+                                              bool regionInvalidated) {
   DynamicVector<Endpoint> sinkEndpoints;
   std::visit(
       [&sinkEndpoints, dataFlow](auto &&producer) -> void {
@@ -2068,11 +2062,14 @@ void DataFlowManager::destroyDataFlowInternal(NanoappDataFlow *dataFlow) {
 
   deleteItemFromList(mDataFlows, *dataFlow);
 
-  EventLoopManagerSingleton::get()
-      ->getSharedDataRegionManager()
-      .decrementAllocatedRegionRefCount(regionId);
+  if (!regionInvalidated) {
+    EventLoopManagerSingleton::get()
+        ->getSharedDataRegionManager()
+        .decrementAllocatedRegionRefCount(regionId);
+  }
   for (auto &sink : sinksWithMetadataRegions) {
-    decrementSinkMetadataRegionRefCount(sink);
+    SinkMetadataRegion *sinkRegion = findSinkMetadataRegion(sink);
+    cleanupSinkMetadataRegion(sinkRegion, /* invalidated= */ false);
   }
 }
 
@@ -2122,14 +2119,16 @@ DataFlowManager::findPendingSinkRegionAllocation(Endpoint endpoint) {
   return nullptr;
 }
 
-void DataFlowManager::decrementSinkMetadataRegionRefCount(Endpoint sinkId) {
-  if (auto *region = findSinkMetadataRegion(sinkId); region) {
-    if (EventLoopManagerSingleton::get()
-            ->getSharedDataRegionManager()
-            .decrementAllocatedRegionRefCount(region->regionId)) {
-      // Only erase the region if the region was deallocated.
-      deleteItemFromList(mSinkMetadataRegions, *region);
-    }
+void DataFlowManager::cleanupSinkMetadataRegion(SinkMetadataRegion *region,
+                                                bool invalidated) {
+  if (region == nullptr) {
+    return;
+  }
+
+  if (invalidated || EventLoopManagerSingleton::get()
+                         ->getSharedDataRegionManager()
+                         .decrementAllocatedRegionRefCount(region->regionId)) {
+    deleteItemFromList(mSinkMetadataRegions, *region);
   }
 }
 

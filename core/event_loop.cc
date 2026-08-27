@@ -737,13 +737,13 @@ void EventLoop::freeEvent(Event *event) {
               mutex->unlock();
               EventLoop *currentEventLoop = getCurrentEventLoop();
               CHRE_ASSERT(currentEventLoop != nullptr);
-              Event *event = static_cast<Event *>(data);
-              EventLoop *senderEventLoop =
+              Event *eventToFree = static_cast<Event *>(data);
+              EventLoop *targetSenderEventLoop =
                   EventLoopManagerSingleton::get()->getEventLoopByInstanceId(
-                      event->senderInstanceId);
-              CHRE_ASSERT(currentEventLoop == senderEventLoop);
+                      eventToFree->senderInstanceId);
+              CHRE_ASSERT(currentEventLoop == targetSenderEventLoop);
 
-              currentEventLoop->freeEvent(event);
+              currentEventLoop->freeEvent(eventToFree);
               mutex->lock();
             };
         event->incrementRefCount();

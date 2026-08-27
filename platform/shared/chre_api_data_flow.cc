@@ -445,7 +445,7 @@ DLL_EXPORT uint32_t chreDataFlowSinkGetHeadVariableElementSize(
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()
       ->getDataFlowManager()
-      .variableSinkGetHeadSize(nanoapp, hubId, dataFlowId, size);
+      .variableSinkGetHeadVariableElementSize(nanoapp, hubId, dataFlowId, size);
 #else
   UNUSED_VAR(hubId);
   UNUSED_VAR(dataFlowId);

@@ -93,12 +93,12 @@ const struct ChppLinkApi *getLinuxLinkApi(void);
 void chppPlatformLinkShutdown(struct ChppLinuxLinkState *context);
 
 /**
- * Waits for chppLinkSendDoneCb to invoked, indicating that a previously
- * enqueued TX packet has been sent over the link API.
+ * Blocks until the link layer has finished sending the current packet or times
+ * out.
  *
- * It is not valid to call this function when no packets are pending.
+ * @return True if the link layer finished sending, false on timeout.
  */
-void waitForLinkSendDone(void);
+bool waitForLinkSendDone(void);
 
 #ifdef __cplusplus
 }

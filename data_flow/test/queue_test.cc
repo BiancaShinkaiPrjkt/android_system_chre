@@ -269,19 +269,21 @@ class QueueTest : public ::testing::Test {
   }
 
   pw::Result<VariableDataProducer> createLocalVarDataProducer(
-      LocalNotifyArgs notifyArgs) {
+      LocalNotifyArgs notifyArgs, size_t elementAlignment = 1) {
     return VariableDataProducer::createLocal(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
         kVarDataBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount,
-        *mDataNotifier, notifyArgs);
+        *mDataNotifier, notifyArgs, /*memAccess=*/nullptr,
+        /*localAllocator=*/nullptr, elementAlignment);
   }
 
   pw::Result<VariableDataProducer> createRemoteVarDataProducer(
-      RemoteNotifyArgs notifyArgs) {
+      RemoteNotifyArgs notifyArgs, size_t elementAlignment = 1) {
     return VariableDataProducer::createRemote(
         {{.base = base(), .size = size()}, .allocator = &mAllocator},
         kVarDataBlockCapacity, kBaseMaxBlockCount, kBaseMinBlockCount,
-        *mDataNotifier, std::move(notifyArgs));
+        *mDataNotifier, std::move(notifyArgs), /*memAccess=*/nullptr,
+        /*localAllocator=*/nullptr, elementAlignment);
   }
 
   pw::Result<Producer<int>> createRemoteProducer(RemoteNotifyArgs notifyArgs) {
@@ -383,14 +385,18 @@ class QueueTest : public ::testing::Test {
     mProducer.emplace(std::move(*maybeProducer));
   }
 
-  void initLocalVarDataProducer(LocalNotifyArgs notifyArgs) {
-    auto maybeProducer = createLocalVarDataProducer(notifyArgs);
+  void initLocalVarDataProducer(LocalNotifyArgs notifyArgs,
+                                size_t elementAlignment = 1) {
+    auto maybeProducer =
+        createLocalVarDataProducer(notifyArgs, elementAlignment);
     ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
     mVarDataProducer.emplace(std::move(*maybeProducer));
   }
 
-  void initRemoteVarDataProducer(RemoteNotifyArgs notifyArgs) {
-    auto maybeProducer = createRemoteVarDataProducer(std::move(notifyArgs));
+  void initRemoteVarDataProducer(RemoteNotifyArgs notifyArgs,
+                                 size_t elementAlignment = 1) {
+    auto maybeProducer =
+        createRemoteVarDataProducer(std::move(notifyArgs), elementAlignment);
     ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
     mVarDataProducer.emplace(std::move(*maybeProducer));
   }
@@ -423,8 +429,9 @@ class QueueTest : public ::testing::Test {
   void initLocalVarDataEndpoints(
       LocalNotifyArgs producerNotifyArgs,
       std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>>
-          &consumerArgs) {
-    initLocalVarDataProducer(producerNotifyArgs);
+          &consumerArgs,
+      size_t elementAlignment = 1) {
+    initLocalVarDataProducer(producerNotifyArgs, elementAlignment);
     for (auto i = 0; i < consumerArgs.size(); ++i) {
       auto maybeConsumer = createLocalVarDataConsumer(
           getId(i + 1), consumerArgs[i].first, consumerArgs[i].second);
@@ -1866,6 +1873,286 @@ TEST_F(QueueTest, VariableDataReserveCommitAcrossBlocks) {
   for (auto b : popBuf2) {
     EXPECT_EQ(b, std::byte(0xBB));
   }
+}
+
+TEST_F(QueueTest, VariableDataBlockCapacityRestrictionWithAlignment) {
+  constexpr size_t kHdrSize = sizeof(internal::VariableElementHeader);
+
+  // Alignment 1, 2, 4 (alignment <= 4, so effective alignment is 4).
+  for (size_t align : {1, 2, 4}) {
+    EXPECT_EQ(internal::variableDataBlockCapacity(kHdrSize * 2, align),
+              kHdrSize * 2);
+    EXPECT_EQ(internal::variableDataBlockCapacity(kHdrSize * 2 + 1, align),
+              kHdrSize * 2);
+    EXPECT_EQ(internal::variableDataBlockCapacity(0, align), 0);
+  }
+
+  // Alignment 8 (effective alignment is 8).
+  EXPECT_EQ(internal::variableDataBlockCapacity(16, 8), 16);
+  EXPECT_EQ(internal::variableDataBlockCapacity(17, 8), 16);
+  EXPECT_EQ(internal::variableDataBlockCapacity(23, 8), 16);
+  EXPECT_EQ(internal::variableDataBlockCapacity(24, 8), 24);
+
+  // Alignment 16.
+  EXPECT_EQ(internal::variableDataBlockCapacity(32, 16), 32);
+  EXPECT_EQ(internal::variableDataBlockCapacity(40, 16), 32);
+  EXPECT_EQ(internal::variableDataBlockCapacity(48, 16), 48);
+}
+
+TEST_F(QueueTest, VariableDataBlockLayoutWithAlignment) {
+  // Test layout with elementAlignment <= 64 (data offset = 64).
+  auto layout1 = internal::variableDataBlockLayout(128, 1);
+  EXPECT_EQ(layout1.alignment(), 4);
+  EXPECT_EQ(layout1.size(), 64 + 128);
+
+  auto layout8 = internal::variableDataBlockLayout(128, 8);
+  EXPECT_EQ(layout8.alignment(), 8);
+  EXPECT_EQ(layout8.size(), 64 + 128);
+
+  auto layout16 = internal::variableDataBlockLayout(128, 16);
+  EXPECT_EQ(layout16.alignment(), 16);
+  EXPECT_EQ(layout16.size(), 64 + 128);
+
+  // Test layout with elementAlignment > 64 (e.g. 128, data offset = 128).
+  auto layout128 = internal::variableDataBlockLayout(256, 128);
+  EXPECT_EQ(layout128.alignment(), 128);
+  EXPECT_EQ(layout128.size(), 128 + 256);
+}
+
+TEST_F(QueueTest, VariableDataProducerInvalidAlignment) {
+  for (size_t invalidAlign : {0, 3, 5, 6, 7, 10, 15}) {
+    auto maybeLocalProducer =
+        createLocalVarDataProducer(kEmptyLocalNotifyArgs, invalidAlign);
+    EXPECT_EQ(maybeLocalProducer.status(), pw::Status::InvalidArgument());
+
+    RemoteNotifyArgs remoteArgs = {.fn = getEmptyRemoteNotifyFn(),
+                                   .id = getId(0)};
+    auto maybeRemoteProducer = createRemoteVarDataProducer(
+        std::move(remoteArgs), invalidAlign);
+    EXPECT_EQ(maybeRemoteProducer.status(), pw::Status::InvalidArgument());
+  }
+}
+
+TEST_F(QueueTest, VariableDataProducerCreateWithAlignment) {
+  for (size_t align : {1, 2, 4, 8, 16, 64}) {
+    auto maybeProducer =
+        createLocalVarDataProducer(kEmptyLocalNotifyArgs, align);
+    ASSERT_EQ(maybeProducer.status(), pw::OkStatus());
+
+    auto maybeInfo = getQueueInfo({.base = base(), .size = size()},
+                                  maybeProducer->getQueueOffset());
+    ASSERT_EQ(maybeInfo.status(), pw::OkStatus());
+    EXPECT_EQ(maybeInfo->elementSize, 0);
+    EXPECT_EQ(maybeInfo->alignment, align);
+  }
+}
+
+TEST_F(QueueTest, VariableDataAlignedPushPop) {
+  constexpr size_t kAlign = 8;
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs, kAlign);
+
+  EXPECT_EQ(mVarDataProducer->size(), 0);
+
+  // Push element 1: 2 bytes data.
+  // Slot 1: starts at offset 0.
+  // Header: 4 bytes (0..4).
+  // Pre-padding to align to 8: alignTo(4, 8) - 4 = 4 bytes (4..8).
+  // Payload: 2 bytes (8..10).
+  // Post-padding to align to 4: alignTo(10, 4) - 10 = 2 bytes (10..12).
+  // Total slot 1 size = 12 bytes.
+  // Producer size() rounds up unread diff to kMinIncrement (8): 16 bytes.
+  std::vector<std::byte> data1 = {std::byte(0x11), std::byte(0x22)};
+  std::vector<std::byte> data2 = {
+      std::byte(1), std::byte(2), std::byte(3), std::byte(4), std::byte(5),
+      std::byte(6), std::byte(7), std::byte(8), std::byte(9), std::byte(10)};
+
+  std::vector<std::pair<std::vector<std::byte>, size_t>> testData = {
+      {data1, 16},
+      {data2, 32},
+  };
+  for (const auto &[data, expectedProducerSize] : testData) {
+    EXPECT_EQ(mVarDataProducer->push(data), pw::OkStatus());
+    EXPECT_EQ(mVarDataProducer->size(), expectedProducerSize);
+  }
+
+  std::vector<std::byte> popBuf(16);
+  for (const auto &[data, expectedProducerSize] : testData) {
+    EXPECT_RESULT_EQ(mVarDataConsumers[0].getHeadSize(), data.size());
+    pw::ByteSpan popSpan(popBuf);
+    EXPECT_EQ(mVarDataConsumers[0].pop(popSpan), pw::OkStatus());
+    EXPECT_EQ(popSpan.size(), data.size());
+    EXPECT_EQ(std::memcmp(popSpan.data(), data.data(), data.size()), 0);
+  }
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
+  EXPECT_EQ(mVarDataProducer->size(), 0);
+}
+
+TEST_F(QueueTest, VariableDataAlignedPeekRelease) {
+  constexpr size_t kAlign = 8;
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs, kAlign);
+
+  std::vector<std::vector<std::byte>> elements = {
+      {std::byte(0xA1), std::byte(0xA2), std::byte(0xA3)},
+      {std::byte(0xB1), std::byte(0xB2), std::byte(0xB3), std::byte(0xB4),
+       std::byte(0xB5), std::byte(0xB6), std::byte(0xB7)},
+      {std::byte(0xC1), std::byte(0xC2), std::byte(0xC3), std::byte(0xC4),
+       std::byte(0xC5), std::byte(0xC6), std::byte(0xC7), std::byte(0xC8),
+       std::byte(0xC9), std::byte(0xCA), std::byte(0xCB), std::byte(0xCC),
+       std::byte(0xCD)},
+  };
+
+  for (const auto &elem : elements) {
+    ASSERT_EQ(mVarDataProducer->push(elem), pw::OkStatus());
+  }
+
+  for (size_t i = 0; i < elements.size(); ++i) {
+    auto peekResult = mVarDataConsumers[0].peek();
+    ASSERT_EQ(peekResult.status(), pw::OkStatus());
+    EXPECT_EQ(peekResult->size(), elements[i].size());
+    // Verify that the peeked span data address is aligned to kAlign.
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(peekResult->data()) % kAlign, 0u);
+    EXPECT_EQ(std::memcmp(peekResult->data(), elements[i].data(),
+                          elements[i].size()),
+              0);
+    EXPECT_EQ(mVarDataConsumers[0].release(), pw::OkStatus());
+  }
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
+}
+
+TEST_F(QueueTest, VariableDataAlignedReserveTruncateCommit) {
+  constexpr size_t kAlign = 8;
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs, kAlign);
+
+  auto reservation = mVarDataProducer->reserve(10);
+  ASSERT_EQ(reservation.status(), pw::OkStatus());
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(reservation->data()) % kAlign, 0u);
+  EXPECT_EQ(reservation->size(), 10);
+  std::memset(reservation->data(), 0x77, reservation->size());
+
+  EXPECT_EQ(mVarDataProducer->truncate(6), pw::OkStatus());
+  EXPECT_EQ(mVarDataProducer->commit(), pw::OkStatus());
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getHeadSize(), 6);
+  auto peekResult = mVarDataConsumers[0].peek();
+  ASSERT_EQ(peekResult.status(), pw::OkStatus());
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(peekResult->data()) % kAlign, 0u);
+  EXPECT_EQ(peekResult->size(), 6);
+  for (size_t i = 0; i < 6; ++i) {
+    EXPECT_EQ(static_cast<uint8_t>((*peekResult)[i]), 0x77);
+  }
+  EXPECT_EQ(mVarDataConsumers[0].release(), pw::OkStatus());
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
+}
+
+TEST_F(QueueTest, VariableDataAlignedSkipMidBlockAndReturn) {
+  constexpr size_t kAlign = 8;
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs, kAlign);
+
+  // Allow expanding the queue by up to 2 extra blocks.
+  mVarDataProducer->setMaxBlockCountTarget(kBaseMaxBlockCount + 2);
+
+  // Initial state: 3 blocks (Block 0, 1, 2), capacity 128 bytes each.
+  // Push 4 elements of 24-byte payload into Block 0.
+  // Each element slot: 4 (hdr) + 4 (pre-padding to align to 8) +
+  // 24 (payload) + 0 = 32 bytes.
+  // 4 * 32 = 128 bytes, filling Block 0 completely.
+  std::vector<std::byte> elem1(24, std::byte(1));
+  std::vector<std::byte> elem2(24, std::byte(2));
+  std::vector<std::byte> elem3(24, std::byte(3));
+  std::vector<std::byte> elem4(24, std::byte(4));
+  for (const auto &elem : {elem1, elem2, elem3, elem4}) {
+    EXPECT_EQ(mVarDataProducer->push(elem), pw::OkStatus());
+  }
+
+  // Consumer only reads the header (via getHeadSize()) of elem1 before the
+  // producer skips. This pops the 4-byte header and 4-byte pre-padding, leaving
+  // consumer readIndex at offset 8.
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getHeadSize(), elem1.size());
+
+  // Producer writes elem5 into Block 1 (128 bytes) and elem6 into Block 2
+  // (128 bytes). Slot: 4 (hdr) + 4 (pre-padding) + 120 (payload) = 128 bytes.
+  std::vector<std::byte> elem5(120, std::byte(5));
+  std::vector<std::byte> elem6(120, std::byte(6));
+  for (const auto &elem : {elem5, elem6}) {
+    EXPECT_EQ(mVarDataProducer->push(elem), pw::OkStatus());
+  }
+
+  // Producer wraps to Block 0 (where consumer readIndex is at offset 8).
+  // Available space before consumer is 8 bytes.
+  // Attempt to push elem7 with 24 bytes payload (requires 32 bytes slot > 8).
+  // This forces a mid-block skip on Block 0 (setting skipIndex = 8) and inserts
+  // a new block (Block 3).
+  std::vector<std::byte> elem7(24, std::byte(7));
+  EXPECT_EQ(mVarDataProducer->push(elem7), pw::OkStatus());
+
+  VarDataProducerPeer peer(*mVarDataProducer);
+  EXPECT_EQ(peer.blockCount(), kBaseMinBlockCount + 1);
+
+  // Consumer reads elem1 (whose header was already loaded before the skip),
+  // followed by unread elements from Block 0 (elem2, elem3, elem4), Block 1
+  // (elem5), Block 2 (elem6), reaches Block 0 (second pass) where it hits
+  // skipIndex = 8, and follows the skip into Block 3 to read elem7.
+  for (const auto &elem :
+       {elem1, elem2, elem3, elem4, elem5, elem6, elem7}) {
+    auto peekResult = mVarDataConsumers[0].peek();
+    ASSERT_EQ(peekResult.status(), pw::OkStatus());
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(peekResult->data()) % kAlign, 0u);
+    EXPECT_EQ(peekResult->size(), elem.size());
+    EXPECT_EQ(std::memcmp(peekResult->data(), elem.data(), elem.size()), 0);
+    EXPECT_EQ(mVarDataConsumers[0].release(), pw::OkStatus());
+  }
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
+
+  // Continue writing to wrap all the way around the ring and return to Block 0.
+  // The newly inserted Block 3 currently has 32 bytes used (96 bytes
+  // remaining). Fill remainder of Block 3 with elem8 (88 bytes payload: 4 + 4 +
+  // 88 = 96 bytes). Fill Block 1 with elem9 (120 bytes payload: 4 + 4 + 120 =
+  // 128 bytes). Fill Block 2 with elem10 (120 bytes payload: 4 + 4 + 120 = 128
+  // bytes).
+  std::vector<std::byte> elem8(88, std::byte(8));
+  std::vector<std::byte> elem9(120, std::byte(9));
+  std::vector<std::byte> elem10(120, std::byte(10));
+  for (const auto &elem : {elem8, elem9, elem10}) {
+    EXPECT_EQ(mVarDataProducer->push(elem), pw::OkStatus());
+  }
+
+  // Consumer reads elem8, elem9, elem10 before producer returns to Block 0.
+  for (const auto &elem : {elem8, elem9, elem10}) {
+    auto peekResult = mVarDataConsumers[0].peek();
+    ASSERT_EQ(peekResult.status(), pw::OkStatus());
+    EXPECT_EQ(reinterpret_cast<uintptr_t>(peekResult->data()) % kAlign, 0u);
+    EXPECT_EQ(peekResult->size(), elem.size());
+    EXPECT_EQ(std::memcmp(peekResult->data(), elem.data(), elem.size()), 0);
+    EXPECT_EQ(mVarDataConsumers[0].release(), pw::OkStatus());
+  }
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
+
+  // Producer now returns to Block 0. On entry, Block 0's baseIndex is
+  // updated to the previous skipIndex (8) and its skipIndex is reset to
+  // capacity (128).
+  // Write elem11 into Block 0 starting at offset 8 (112 bytes payload:
+  // 4 + 4 + 112 = 120 bytes).
+  std::vector<std::byte> elem11(112, std::byte(11));
+  EXPECT_EQ(mVarDataProducer->push(elem11), pw::OkStatus());
+
+  // Consumer reads elem11 from returned Block 0 and verifies alignment and
+  // data.
+  auto peek11 = mVarDataConsumers[0].peek();
+  ASSERT_EQ(peek11.status(), pw::OkStatus());
+  EXPECT_EQ(reinterpret_cast<uintptr_t>(peek11->data()) % kAlign, 0u);
+  EXPECT_EQ(std::memcmp(peek11->data(), elem11.data(), elem11.size()), 0);
+  EXPECT_EQ(mVarDataConsumers[0].release(), pw::OkStatus());
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].empty(), true);
+  EXPECT_EQ(mVarDataProducer->size(), 0);
 }
 
 TEST_F(QueueTest, UntypedProducerAndTypedConsumer) {

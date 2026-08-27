@@ -741,7 +741,7 @@ class EventLoopManager : public NonCopyable {
   uint32_t getBleCapabilitiesLocked();
 
   /**
-Same as chreBleGetFilterCapabilities, but must be called with the global API
+   * Same as chreBleGetFilterCapabilities, but must be called with the global API
    * mutex locked.
    *
    * @return The BLE filter capabilities.

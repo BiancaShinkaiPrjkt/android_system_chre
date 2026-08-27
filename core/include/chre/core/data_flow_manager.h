@@ -499,8 +499,10 @@ class DataFlowManager : public NonCopyable {
    *    variable-size elements.
    *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
    */
-  uint32_t variableSinkGetHeadSize(Nanoapp *nanoapp, uint64_t hubId,
-                                   uint32_t dataFlowId, uint32_t *size);
+  uint32_t variableSinkGetHeadVariableElementSize(Nanoapp *nanoapp,
+                                                  uint64_t hubId,
+                                                  uint32_t dataFlowId,
+                                                  uint32_t *size);
 
   /**
    * Handles the result of an async allocation of a data flow region.
@@ -963,13 +965,18 @@ class DataFlowManager : public NonCopyable {
   //! source nanoapp and router.
   //! @param nanoappDataFlow The data flow containing the sink.
   //! @param endpoint The endpoint identifying the sink.
-  void destroySink(NanoappDataFlow *nanoappDataFlow,
-                   message::Endpoint endpoint);
+  //! @param regionInvalidated [optional] True if the metadata region was
+  //! invalidated to skip decrements.
+  void destroySink(NanoappDataFlow *nanoappDataFlow, message::Endpoint endpoint,
+                   bool regionInvalidated = false);
 
   //! Helper function to destroy a data flow and its associated resources.
   //! @param dataFlow Pointer to the data flow to destroy. Must be an element of
   //! mDataFlows.
-  void destroyDataFlowInternal(NanoappDataFlow *dataFlow);
+  //! @param regionInvalidated [optional] True if the primary region was
+  //! invalidated to skip decrements.
+  void destroyDataFlowInternal(NanoappDataFlow *dataFlow,
+                               bool regionInvalidated = false);
 
   //! Helper to lookup the NanoappDataFlow for a given data flow ID.
   NanoappDataFlow *findNanoappDataFlow(message::DataFlowId dataFlowId);
@@ -985,10 +992,14 @@ class DataFlowManager : public NonCopyable {
   PendingSinkRegionAllocation *findPendingSinkRegionAllocation(
       message::Endpoint sinkId);
 
-  //! Helper to decrement the ref count of a sink metadata region if it exists,
-  //! possibly deallocating the region.
-  //! @param sinkId The sink ID of the sink metadata region to decrement.
-  void decrementSinkMetadataRegionRefCount(message::Endpoint sinkId);
+  //! Helper to cleanup a sink metadata region, decrementing the ref count if
+  //! not invalidated, and erasing the region from mSinkMetadataRegions if
+  //! deallocated or invalidated.
+  //! @param region Pointer to the SinkMetadataRegion to clean up.
+  //! @param invalidated [optional] True if the region was invalidated to skip
+  //! ref count decrements.
+  void cleanupSinkMetadataRegion(SinkMetadataRegion *region,
+                                 bool invalidated = false);
 
   //! Helper to lookup a SinkMetadataRegion.
   SinkMetadataRegion *findSinkMetadataRegion(message::Endpoint sinkId);

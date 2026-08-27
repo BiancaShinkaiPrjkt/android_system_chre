@@ -518,7 +518,7 @@ uint32_t ChreApiDataFlowFunctions::SinkGetHeadVariableElementSize(
   Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
       ->getDataFlowManager()
-      .variableSinkGetHeadSize(nanoapp, hubId, dataFlowId, size);
+      .variableSinkGetHeadVariableElementSize(nanoapp, hubId, dataFlowId, size);
 #else
   UNUSED_VAR(hubId);
   UNUSED_VAR(dataFlowId);

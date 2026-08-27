@@ -301,7 +301,7 @@ class VariableDataFlowSink : public DataFlowSinkBase {
    * Calling this while peek()ing the current head element will still return the
    * same value.
    *
-   * See {@link chreDataFlowVariableSizeSinkGetHeadSize()} for more details.
+   * See {@link chreDataFlowSinkGetHeadVariableElementSize()} for more details.
    *
    * @return The size of the head element in bytes on success, or an error
    *     status.

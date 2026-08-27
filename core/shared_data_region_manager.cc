@@ -197,6 +197,11 @@ void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
   }
 
   auto result = MakeUnique<DataFlowAllocationResult>();
+  if (result == nullptr) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+
   result->cookie = cookie;
   result->status = status;
   result->regionId = regionId;
@@ -216,14 +221,40 @@ void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
 }
 
 void SharedDataRegionManager::handleRegionInvalidated(int32_t regionId) {
+  struct InvalidatedRegionData {
+    int32_t regionId;
+    std::variant<std::monostate, UniquePtr<pw::Allocator>,
+                 UniquePtr<pw::allocator::Pool>>
+        allocator;
+  };
+
+  auto data = MakeUnique<InvalidatedRegionData>();
+  if (data.isNull()) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+  data->regionId = regionId;
+
+  {
+    LockGuard lock(mMutex);
+    for (RegionRefCounter &regionRef : mRegions) {
+      if (regionRef.regionId == regionId) {
+        data->allocator = std::move(regionRef.allocator);
+        mRegions.erase(&regionRef);
+        break;
+      }
+    }
+  }
+
   EventLoopManagerSingleton::get()->deferCallback(
-      SystemCallbackType::SharedDataRegionInvalidated,
-      NestedDataPtr<int32_t>(regionId),
-      [](uint16_t /*type*/, void *data, void * /*extraData*/) {
-        NestedDataPtr<int32_t> regionId(data);
+      SystemCallbackType::SharedDataRegionInvalidated, std::move(data),
+      [](SystemCallbackType /*type*/, UniquePtr<InvalidatedRegionData> &&data) {
         EventLoopManagerSingleton::get()
             ->getDataFlowManager()
-            .handleAllocatedRegionInvalidated(regionId);
+            .handleAllocatedRegionInvalidated(data->regionId);
+        // data contains the allocator for the region, and will be used during
+        // cleanup when the reference count goes to zero. Once the above
+        // returns, the allocator will be destroyed.
       });
 }
 

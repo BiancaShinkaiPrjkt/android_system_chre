@@ -1328,6 +1328,11 @@ static void chppPurgeDatagrams(struct ChppTransportState *context) {
     CHPP_FREE_AND_NULLIFY(context->rxDatagram.payload);
   }
 
+  if (context->transportLoopbackData.length > 0) {
+    context->transportLoopbackData.length = 0;
+    CHPP_FREE_AND_NULLIFY(context->transportLoopbackData.payload);
+  }
+
   for (size_t i = 0; i < CHPP_TX_DATAGRAM_QUEUE_LEN; i++) {
     if (context->txDatagramQueue.datagram[i].length > 0) {
       CHPP_FREE_AND_NULLIFY(context->txDatagramQueue.datagram[i].payload);
@@ -1545,6 +1550,7 @@ void chppTransportInitWithConfig(struct ChppTransportState *transportContext,
   transportContext->linkContext = linkContext;
 
   transportContext->disabled = (config != NULL) ? config->startDisabled : false;
+  transportContext->transitionInProgress = false;
 
   if (!transportContext->disabled) {
     linkApi->init(linkContext, transportContext);
@@ -1590,39 +1596,45 @@ static void chppTransportDoDisable(struct ChppTransportState *transportContext) 
   CHPP_LOGI("Disabling CHPP transport");
 
   chppMutexLock(&transportContext->mutex);
-  if (!transportContext->disabled) {
-    if (transportContext->initialized && transportContext->linkApi != NULL) {
-      transportContext->linkApi->deinit(transportContext->linkContext);
-    }
-
-    // Abort ongoing RX packet assembly
-    chppSetRxState(transportContext, CHPP_STATE_PREAMBLE);
-
-    // Purge any ongoing RX and pending TX datagrams
-    chppPurgeDatagrams(transportContext);
-
-    // Close all open requests on all clients & services with CHPP_APP_ERROR_DISABLED
-    struct ChppAppState *appContext = transportContext->appContext;
-    if (appContext != NULL) {
-      for (uint8_t i = 0; i < appContext->registeredClientCount; i++) {
-        appContext->registeredClientStates[i]->openState = CHPP_OPEN_STATE_CLOSED;
-        chppCloseOpenRequestsWithError(appContext->registeredClientStates[i],
-                                       CHPP_ENDPOINT_CLIENT, /*clearOnly=*/false,
-                                       CHPP_APP_ERROR_DISABLED);
-      }
-      for (uint8_t i = 0; i < appContext->registeredServiceCount; i++) {
-        appContext->registeredServiceStates[i]->openState = CHPP_OPEN_STATE_CLOSED;
-        chppCloseOpenRequestsWithError(appContext->registeredServiceStates[i],
-                                       CHPP_ENDPOINT_SERVICE, /*clearOnly=*/false,
-                                       CHPP_APP_ERROR_DISABLED);
-      }
-    }
-
-    transportContext->disabled = true;
-    chppConditionVariableSignal(&transportContext->disableCondVar);
+  if (transportContext->disabled) {
+    chppMutexUnlock(&transportContext->mutex);
+    return;
   }
 
+  transportContext->disabled = true;
   chppMutexUnlock(&transportContext->mutex);
+
+  // De-initialize the link layer
+  if (transportContext->initialized && transportContext->linkApi != NULL) {
+    transportContext->linkApi->deinit(transportContext->linkContext);
+  }
+
+  // Close all open requests on all clients & services
+  struct ChppAppState *appContext = transportContext->appContext;
+  if (appContext != NULL) {
+    for (uint8_t i = 0; i < appContext->registeredClientCount; i++) {
+      appContext->registeredClientStates[i]->openState = CHPP_OPEN_STATE_CLOSED;
+      chppCloseOpenRequestsWithError(appContext->registeredClientStates[i],
+                                     CHPP_ENDPOINT_CLIENT, /*clearOnly=*/false,
+                                     CHPP_APP_ERROR_DISABLED);
+    }
+    for (uint8_t i = 0; i < appContext->registeredServiceCount; i++) {
+      appContext->registeredServiceStates[i]->openState = CHPP_OPEN_STATE_CLOSED;
+      chppCloseOpenRequestsWithError(appContext->registeredServiceStates[i],
+                                     CHPP_ENDPOINT_SERVICE, /*clearOnly=*/false,
+                                     CHPP_APP_ERROR_DISABLED);
+    }
+  }
+
+  // Purge queues, reset transport state, and notify waiting caller thread
+  chppMutexLock(&transportContext->mutex);
+  chppPurgeDatagrams(transportContext);
+  chppResetTransportContext(transportContext);
+  transportContext->resetState = CHPP_RESET_STATE_NONE;
+  transportContext->transitionInProgress = false;
+  chppMutexUnlock(&transportContext->mutex);
+
+  chppConditionVariableSignal(&transportContext->disableCondVar);
 }
 
 static void chppTransportDoEnable(struct ChppTransportState *transportContext) {
@@ -1630,22 +1642,31 @@ static void chppTransportDoEnable(struct ChppTransportState *transportContext) {
   CHPP_LOGI("Enabling CHPP transport");
 
   chppMutexLock(&transportContext->mutex);
-  if (transportContext->disabled) {
-    transportContext->disabled = false;
-
-    if (transportContext->initialized && transportContext->linkApi != NULL) {
-      transportContext->linkApi->init(transportContext->linkContext, transportContext);
-    }
-
-    chppConditionVariableSignal(&transportContext->disableCondVar);
+  if (!transportContext->disabled) {
     chppMutexUnlock(&transportContext->mutex);
-
-    // Trigger a standard reset to initiate connection re-establishment
-    chppReset(transportContext, CHPP_TRANSPORT_ATTR_RESET,
-              CHPP_TRANSPORT_ERROR_NONE);
-  } else {
-    chppMutexUnlock(&transportContext->mutex);
+    return;
   }
+
+  transportContext->disabled = false;
+  chppMutexUnlock(&transportContext->mutex);
+
+  // Initialize link layer without holding transport mutex
+  if (transportContext->initialized && transportContext->linkApi != NULL) {
+    transportContext->linkApi->init(transportContext->linkContext,
+                                    transportContext);
+  }
+
+  // Complete transition and notify waiting caller thread
+  chppMutexLock(&transportContext->mutex);
+  transportContext->transitionInProgress = false;
+  chppMutexUnlock(&transportContext->mutex);
+
+  chppConditionVariableSignal(&transportContext->disableCondVar);
+
+  // Trigger a standard reset to initiate connection re-establishment
+  // (chppReset acquires transportContext->mutex internally)
+  chppReset(transportContext, CHPP_TRANSPORT_ATTR_RESET,
+            CHPP_TRANSPORT_ERROR_NONE);
 }
 
 static bool chppTransportSetEnabled(struct ChppTransportState *transportContext,
@@ -1654,25 +1675,40 @@ static bool chppTransportSetEnabled(struct ChppTransportState *transportContext,
 
   bool success = true;
   chppMutexLock(&transportContext->mutex);
-  // transportContext->disabled has opposite polarity to `enable`;
-  // when they are equal, a state change is required.
-  if (transportContext->disabled == enable) {
-    chppNotifierSignal(&transportContext->notifier,
-                       enable ? CHPP_TRANSPORT_SIGNAL_ENABLE
-                              : CHPP_TRANSPORT_SIGNAL_DISABLE);
-    while (success && (transportContext->disabled == enable)) {
-      success = chppConditionVariableTimedWait(
-          &transportContext->disableCondVar, &transportContext->mutex,
-          CHPP_TRANSPORT_RESET_TIMEOUT_NS);
-    }
 
-    if (!success && (transportContext->disabled == enable)) {
-      CHPP_LOGE("Timed out waiting for CHPP transport to %s",
-                enable ? "enable" : "disable");
-    }
+  // Reject if another task is already transitioning the transport
+  if (transportContext->transitionInProgress) {
+    CHPP_LOGW(
+        "Transport transition already in progress, rejecting request to %s",
+        enable ? "enable" : "disable");
+    chppMutexUnlock(&transportContext->mutex);
+    return false;
   }
-  chppMutexUnlock(&transportContext->mutex);
 
+  // Return immediately if already in the target state
+  if (transportContext->disabled == !enable) {
+    chppMutexUnlock(&transportContext->mutex);
+    return true;
+  }
+
+  // Initiate the requested state transition
+  transportContext->transitionInProgress = true;
+  chppNotifierSignal(&transportContext->notifier,
+                     enable ? CHPP_TRANSPORT_SIGNAL_ENABLE
+                            : CHPP_TRANSPORT_SIGNAL_DISABLE);
+
+  while (success && transportContext->transitionInProgress) {
+    success = chppConditionVariableTimedWait(
+        &transportContext->disableCondVar, &transportContext->mutex,
+        CHPP_TRANSPORT_RESET_TIMEOUT_NS);
+  }
+
+  if (!success) {
+    CHPP_LOGE("Timed out waiting for CHPP transport to %s",
+              enable ? "enable" : "disable");
+  }
+
+  chppMutexUnlock(&transportContext->mutex);
   return success;
 }
 
@@ -1722,6 +1758,12 @@ bool chppRxDataCb(struct ChppTransportState *context, const uint8_t *buf,
   size_t consumed = 0;
   while (consumed < len) {
     chppMutexLock(&context->mutex);
+    if (context->disabled) {
+      chppMutexUnlock(&context->mutex);
+      CHPP_LOGD("Transport disabled mid-stream, discarding remaining RX bytes");
+      return false;
+    }
+
     // TODO: Investigate fine-grained locking, e.g. separating variables that
     // are only relevant to a particular path.
     // Also consider removing some of the finer-grained locks altogether for

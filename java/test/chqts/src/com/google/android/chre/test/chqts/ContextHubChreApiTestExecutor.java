@@ -27,7 +27,7 @@ import android.hardware.location.NanoAppBinary;
 
 import androidx.test.InstrumentationRegistry;
 
-import com.google.android.utils.chre.ChreApiTestUtil;
+import com.google.android.utils.chre.ChreApiRpcClient;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.pigweed.ChreRpcClient;
 
@@ -36,13 +36,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import dev.pigweed.pw_rpc.Service;
-
-/**
- * A base class for test executors that uses RPC-Based nanoapp.
- */
+/** A base class for test executors that uses RPC-Based nanoapp. */
 public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
-
     public static final long CHRE_API_TEST_NANOAPP_ID = 0x476f6f675400000dL;
     public static final long CHRE_API_TEST2_NANOAPP_ID = 0x476f6f675400000eL;
     public static final long CHRE_API_TEST_SENSORS_NANOAPP_ID = 0x476f6f6754000017L;
@@ -94,7 +89,7 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
     /**
      * Constructs an executor for one or more statically linked (preloaded) nanoapps.
      *
-     * @param isStatic   True if these nanoapps are statically linked (preloaded).
+     * @param isStatic True if these nanoapps are statically linked (preloaded).
      */
     public ContextHubChreApiTestExecutor(List<Long> nanoAppIds, boolean isStatic) {
         mNanoAppBinaries = Collections.emptyList();
@@ -108,9 +103,8 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
     }
 
     /**
-     * Initializes the Context Hub environment by retrieving the ContextHubManager,
-     * validating its existence, selecting the default Context Hub, and registering
-     * this executor as a client.
+     * Initializes the Context Hub environment by retrieving the ContextHubManager, validating its
+     * existence, selecting the default Context Hub, and registering this executor as a client.
      */
     private void initializeContextHub() {
         mContextHubManager = mContext.getSystemService(ContextHubManager.class);
@@ -121,16 +115,10 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
         mContextHubClient = mContextHubManager.createClient(mContextHub, this);
     }
 
-    /**
-     * Sets up the RPC client for a given nanoapp ID and adds it to the active clients list.
-     */
+    /** Sets up the RPC client for a given nanoapp ID and adds it to the active clients list. */
     private void setUpRpcClient(long nanoAppId) {
-        Service chreApiService = (nanoAppId == CHRE_API_TEST_SENSORS_NANOAPP_ID)
-                ? ChreApiTestUtil.getChreApiSensorsService()
-                : ChreApiTestUtil.getChreApiService();
-        mRpcClients.add(new ChreRpcClient(
-                mContextHubManager, mContextHub, nanoAppId,
-                List.of(chreApiService), this));
+        mRpcClients.add(
+                new ChreApiRpcClient(mContextHubManager, mContextHub, nanoAppId, this));
     }
 
     @Override
@@ -141,11 +129,11 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
     /** Should be invoked before run() is invoked to set up the test, e.g. in a @Before method. */
     public void init() {
         if (!mIsStatic) {
-            for (NanoAppBinary nanoapp: mNanoAppBinaries) {
+            for (NanoAppBinary nanoapp : mNanoAppBinaries) {
                 ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHub, nanoapp);
             }
         } else {
-            for (long nanoAppId: mStaticNanoAppIds) {
+            for (long nanoAppId : mStaticNanoAppIds) {
                 ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHub, nanoAppId);
             }
         }
@@ -157,18 +145,20 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
             assertWithMessage("CHRE reset during the test").fail();
         }
 
-        for (NanoAppBinary nanoapp: mNanoAppBinaries) {
-            ChreTestUtil.unloadNanoAppAssertSuccess(mContextHubManager, mContextHub,
-                    nanoapp.getNanoAppId());
+        for (NanoAppBinary nanoapp : mNanoAppBinaries) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHub, nanoapp.getNanoAppId());
         }
         mContextHubClient.close();
     }
 
     /**
-     * Gets the first RPC client in the list or returns null if the list is null or empty.
-     * This is useful for tests with only one nanoapp/client.
+     * Gets the first RPC client in the list or returns null if the list is null or empty. This is
+     * useful for tests with only one nanoapp/client.
      */
-    public ChreRpcClient getRpcClient() {
-        return mRpcClients != null && !mRpcClients.isEmpty() ? mRpcClients.get(0) : null;
+    public ChreApiRpcClient getRpcClient() {
+        return mRpcClients != null && !mRpcClients.isEmpty()
+                ? (ChreApiRpcClient) mRpcClients.get(0)
+                : null;
     }
 }

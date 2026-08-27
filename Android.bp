@@ -113,17 +113,10 @@ cc_defaults {
     name: "contexthub_hal_defaults",
     vendor: true,
     srcs: [":contexthub_hal_common_srcs"],
-    include_dirs: [
-        "system/chre/host/common/include/",
-        "system/chre/host/hal_generic/aidl/",
-        "system/chre/host/hal_generic/common/",
-        "system/chre/platform/shared/fbs/include",
-        "system/chre/platform/shared/include/",
-        "system/chre/util/include/",
-    ],
     header_libs: [
         "chre_api",
         "chre_flatbuffers",
+        "chre_host_common_headers",
     ],
     shared_libs: [
         "android.frameworks.stats-V2-ndk",
@@ -711,6 +704,7 @@ cc_library_headers {
     export_include_dirs: [
         ".",
         "host/common/include",
+        "host/hal_generic/aidl",
         "host/hal_generic/common",
         "platform/shared/fbs/include",
         "platform/shared/include",
