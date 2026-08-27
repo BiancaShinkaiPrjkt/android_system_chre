@@ -1593,7 +1593,6 @@ cc_library_static {
         "platform/shared/log_common.cc",
         "platform/shared/mbedtls/mbedtls_memory.cc",
         "platform/shared/nanoapp_loader.cc",
-        "platform/shared/nanoapp_loader_manager.cc",
         "platform/shared/nanoapp_load_manager.cc",
         "platform/shared/nanoapp/*.cc",
         "platform/shared/tokenized_log.cc",

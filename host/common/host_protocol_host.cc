@@ -107,14 +107,6 @@ void HostProtocolHost::encodeHubInfoRequest(FlatBufferBuilder &builder) {
   finalize(builder, fbs::ChreMessage::HubInfoRequest, request.Union());
 }
 
-void HostProtocolHost::encodeConfigureMemoryPoolsRequest(
-    FlatBufferBuilder &builder, uint32_t sramPoolSize, uint32_t dramPoolSize) {
-  auto request = fbs::CreateConfigureMemoryPoolsRequest(builder, sramPoolSize,
-                                                        dramPoolSize);
-  finalize(builder, fbs::ChreMessage::ConfigureMemoryPoolsRequest,
-           request.Union());
-}
-
 void HostProtocolHost::encodeDebugConfiguration(FlatBufferBuilder &builder) {
 #ifdef CHRE_HEALTH_MONITOR_CHECK_CRASH
   auto request = fbs::CreateDebugConfiguration(builder, true);

@@ -20,7 +20,6 @@
 #include <cstring>
 
 #include "chre/platform/shared/nanoapp_loader.h"
-#include "chre/variant/config.h"
 
 #include "chre.h"
 #include "chre/platform/assert.h"
@@ -323,6 +322,16 @@ const ExportedData kExportedData[] = {
 CHRE_DEPRECATED_EPILOGUE
 // clang-format on
 
+void destroyAndFreeLoader(NanoappLoader *loader, bool isTcm) {
+  // Call the destructor explicitly as memoryFree() never calls it.
+  loader->~NanoappLoader();
+  if (isTcm) {
+    memoryFree(loader);
+  } else {
+    memoryFreeDram(loader);
+  }
+}
+
 }  // namespace
 
 bool NanoappLoader::MemoryMapping::construct(const ProgramHeader *first,
@@ -428,36 +437,36 @@ void NanoappLoader::MemoryMapping::wipeCache() const {
 }
 
 NanoappLoader *NanoappLoader::create(void *elfInput, size_t elfLen,
-                                     bool mapIntoTcm,
-                                     pw::Allocator &allocator) {
+                                     bool mapIntoTcm) {
   if (elfInput == nullptr) {
     LOGE("Elf header must not be null");
     return nullptr;
   }
 
-  auto *loader = static_cast<NanoappLoader *>(
-      allocator.Allocate(pw::allocator::Layout::Of<NanoappLoader>()));
+  NanoappLoader *loader;
+  if (mapIntoTcm) {
+    loader = static_cast<NanoappLoader *>(memoryAlloc(sizeof(NanoappLoader)));
+  } else {
+    loader =
+        static_cast<NanoappLoader *>(memoryAllocDram(sizeof(NanoappLoader)));
+  }
   if (loader == nullptr) {
     LOG_OOM();
     return nullptr;
   }
-  new (loader) NanoappLoader(elfInput, elfLen, mapIntoTcm, allocator);
+  new (loader) NanoappLoader(elfInput, elfLen, mapIntoTcm);
 
   if (loader->open()) {
     return loader;
   }
 
-  destroy(loader);
+  destroyAndFreeLoader(loader, mapIntoTcm);
   return nullptr;
 }
 
 void NanoappLoader::destroy(NanoappLoader *loader) {
-  if (loader != nullptr) {
-    pw::Allocator &allocator = loader->mSelfAllocator;
-    loader->close();
-    loader->~NanoappLoader();
-    allocator.Deallocate(loader);
-  }
+  loader->close();
+  destroyAndFreeLoader(loader, loader->mIsTcmBinary);
 }
 
 void *NanoappLoader::findExportedSymbol(const char *name) {
