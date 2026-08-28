@@ -775,4 +775,10 @@ void ContextHubV4Impl::handleSessionFailure(const std::shared_ptr<HostHub> &hub,
   hub->closeSession(session, Reason::UNSPECIFIED).IgnoreError();
 }
 
+void ContextHubV4Impl::dump(int fd) const {
+  if (mDataFlowManager != nullptr) {
+    mDataFlowManager->dump(fd);
+  }
+}
+
 }  // namespace android::hardware::contexthub::common::implementation

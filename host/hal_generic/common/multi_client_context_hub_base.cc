@@ -1128,6 +1128,10 @@ binder_status_t MultiClientContextHubBase::dump(int fd,
          chreConnectionDump.size());
   }
 
+  if (mV4Impl) {
+    mV4Impl->dump(fd);
+  }
+
   if (!WriteStringToFd("\n-- End of Context Hub HAL dump --\n\n", fd)) {
     LOGW("Failed to write the end dump banner");
   }

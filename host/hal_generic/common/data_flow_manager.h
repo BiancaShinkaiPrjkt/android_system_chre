@@ -21,7 +21,6 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -240,6 +239,19 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   virtual pw::Result<std::vector<PrunedEndpointDataFlowEntry>> pruneEndpoint(
       EndpointId endpointId) EXCLUDES(mLock);
 
+  // Location info for a sink's metadata region and offset.
+  struct SinkMetadataLocation {
+    int32_t regionId = 0;
+    uint32_t metadataOffsetBytes = 0;
+  };
+
+  /**
+   * Dumps debug state for all active data flows to the provided file descriptor.
+   *
+   * @param fd File descriptor to write debug information into.
+   */
+  void dump(int fd) EXCLUDES(mLock);
+
  protected:
   // Data associated with a host hub.
   struct HostHubData {
@@ -251,7 +263,7 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   struct DataFlow {
     DataFlowInfo info;
     EndpointId source;
-    std::set<EndpointId> sinks;
+    std::map<EndpointId, SinkMetadataLocation> sinks;
     DataFlowId id;
     bool isHostSource;
 

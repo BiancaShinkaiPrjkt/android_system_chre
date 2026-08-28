@@ -17,9 +17,11 @@
 #include "data_flow_manager.h"
 
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 
@@ -29,7 +31,6 @@
 #include <aidl/android/hardware/contexthub/DataFlowSinkRegistrationParams.h>
 #include <aidl/android/hardware/contexthub/EndpointId.h>
 #include <aidl/android/hardware/contexthub/SharedDataRegionRequirements.h>
-#include <android-base/unique_fd.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -1186,6 +1187,374 @@ TEST_F(DataFlowManagerTest, AddOffloadSourceMultipleDataFlows) {
   EXPECT_EQ(mDataFlowManager->verifyEndpointOnDataFlow(flowId2, source,
                                                        /*isHost=*/false),
             pw::OkStatus());
+}
+
+static std::string captureDumpOutput(DataFlowManager &manager) {
+  int pipeFds[2];
+  if (pipe(pipeFds) != 0) {
+    return "";
+  }
+  manager.dump(pipeFds[1]);
+  close(pipeFds[1]);
+
+  std::string output;
+  char buf[256];
+  ssize_t bytesRead;
+  while ((bytesRead = read(pipeFds[0], buf, sizeof(buf))) > 0) {
+    output.append(buf, bytesRead);
+  }
+  close(pipeFds[0]);
+  return output;
+}
+
+static ndk::ScopedFileDescriptor createTestShmemFd(size_t size,
+                                                   void **outAddr) {
+  std::string tempPath =
+      ::testing::TempDir() + "/test_dataflow_shmem_XXXXXX";
+  int fd = mkstemp(tempPath.data());
+  if (fd < 0) {
+    return ndk::ScopedFileDescriptor(-1);
+  }
+  unlink(tempPath.c_str());
+  if (ftruncate(fd, size) != 0) {
+    close(fd);
+    return ndk::ScopedFileDescriptor(-1);
+  }
+  void *addr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (addr == MAP_FAILED) {
+    close(fd);
+    return ndk::ScopedFileDescriptor(-1);
+  }
+  std::memset(addr, 0, size);
+  if (outAddr != nullptr) {
+    *outAddr = addr;
+  }
+  return ndk::ScopedFileDescriptor(fd);
+}
+
+TEST_F(DataFlowManagerTest, DumpEmptyDataFlows) {
+  std::string dump = captureDumpOutput(*mDataFlowManager);
+  EXPECT_THAT(dump, ::testing::HasSubstr(
+                        "=================== CONTEXT HUB DATA FLOWS (HAL) "
+                        "==================="));
+  EXPECT_THAT(dump, ::testing::HasSubstr("No active Data Flows."));
+}
+
+TEST_F(DataFlowManagerTest, DumpActiveDataFlowWithSharedMemory) {
+  EndpointId source{.id = 1, .hubId = kHubId};
+  EndpointId sink{.id = 2, .hubId = kSinkHubId};
+
+  size_t shmemSize = 4096;
+  void *shmemAddr = nullptr;
+  auto shmemFd = createTestShmemFd(shmemSize, &shmemAddr);
+  ASSERT_NE(shmemFd.get(), -1);
+  ASSERT_NE(shmemAddr, nullptr);
+
+  // Set up shared memory data structures
+  uint8_t *basePtr = static_cast<uint8_t *>(shmemAddr);
+
+  // 1. DataFlowMetadata at offset 0
+  auto *meta =
+      reinterpret_cast<SharedDataRegion::DataFlowMetadata *>(basePtr);
+  meta->version.major = 1;
+  meta->version.minor = 1;
+  meta->version.patch = 0;
+  meta->sourceMetadataOffsetBytes = 64;
+  meta->blockCapacityBytes = 4096;
+  meta->blockListEpoch = (2 << 16) | 1;  // 2 blocks, epoch 1
+  meta->elementConfig = SharedDataRegion::DataFlowElementConfig::make<
+      SharedDataRegion::DataFlowElementConfig::Tag::fixedSize>(
+      SharedDataRegion::DataFlowElementConfig::FixedSize{
+          .elementSizeBytes = 128,
+          .elementAlignmentBytes = 8,
+      });
+
+  // 2. DataFlowSourceMetadata at offset 64
+  auto *srcMeta = reinterpret_cast<SharedDataRegion::DataFlowSourceMetadata *>(
+      basePtr + 64);
+  srcMeta->writeIndex = 42;
+  srcMeta->indexCorrection = 0;
+  srcMeta->tailBlockOffsetBytes = 128;
+  // Store epoch = 4 in reserved field (+4)
+  *reinterpret_cast<uint32_t *>(srcMeta->reserved.data() + 4) = 4;
+
+  // 3. BlockHeader 0 at offset 128
+  auto *blk0 = reinterpret_cast<SharedDataRegion::DataFlowBlockHeader *>(
+      basePtr + 128);
+  blk0->baseIndex = 0;
+  blk0->skipIndex = 4096;
+  blk0->nextBlockOffsetBytes = 256;
+  *reinterpret_cast<uint32_t *>(blk0->reserved.data()) = 0;
+
+  // 4. BlockHeader 1 at offset 256
+  auto *blk1 = reinterpret_cast<SharedDataRegion::DataFlowBlockHeader *>(
+      basePtr + 256);
+  blk1->baseIndex = 32;
+  blk1->skipIndex = 4096;
+  blk1->nextBlockOffsetBytes = 128;
+  *reinterpret_cast<uint32_t *>(blk1->reserved.data()) = 0;
+
+  // 5. DataFlowSinkMetadata at offset 512
+  auto *sinkMeta = reinterpret_cast<SharedDataRegion::DataFlowSinkMetadata *>(
+      basePtr + 512);
+  sinkMeta->version.major = 1;
+  sinkMeta->version.minor = 1;
+  sinkMeta->version.patch = 0;
+  sinkMeta->readIndex = 10;
+  sinkMeta->indexCorrection = 0;
+  sinkMeta->sourceFlags = static_cast<int32_t>(
+      SharedDataRegion::DataFlowSinkMetadata::SourceFlags::BLOCKING);
+  sinkMeta->sinkFlags = static_cast<int32_t>(
+      SharedDataRegion::DataFlowSinkMetadata::SinkFlags::CLEARED);
+  sinkMeta->initialHeadBlockOffsetBytes = 128;
+  sinkMeta->initialBlockListEpoch = 1;
+  sinkMeta->isOverwritable = false;
+
+  // Configure mock allocator to return region with shmemFd
+  allocateRegion(kRegionId);
+  EXPECT_CALL(*mRegionAllocator, getRegionInfo(kRegionId))
+      .WillRepeatedly(Invoke([&shmemFd, shmemSize](int32_t id) {
+        return pw::Result<SharedDataRegion>(SharedDataRegion{
+            .id = id,
+            .sharedMemory = ndk::ScopedFileDescriptor(dup(shmemFd.get())),
+            .sizeBytes = static_cast<int64_t>(shmemSize),
+        });
+      }));
+
+  DataFlowInfo info{.region = {.id = kRegionId},
+                    .metadataOffsetBytes = 0,
+                    .alertFds = createAlertFds(true)};
+
+  EXPECT_CALL(*mEpollWaiter, addTriggers(_, _, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_RESULT_OK_AND_ASSIGN(
+      DataFlowId flowId,
+      mDataFlowManager->addHostSourceDataFlow(source, info));
+
+  DataFlowSinkRegistrationParams sinkParams{
+      .context = {.id = flowId,
+                  .metadataOffsetBytes = 512,
+                  .alertFds = createAlertFds(false)},
+      .sourceId = source,
+      .sinkId = sink,
+  };
+
+  EXPECT_CALL(*mRegionAllocator, consumerRequiresSeparateRegion(sink.hubId))
+      .WillRepeatedly(Return(false));
+  EXPECT_CALL(*mEpollWaiter, addTriggers(flowId, sink, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_TRUE(mDataFlowManager->addOffloadSink(sinkParams).ok());
+
+  std::string dump = captureDumpOutput(*mDataFlowManager);
+
+  EXPECT_THAT(dump, ::testing::HasSubstr("DataFlow ID: 1"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Host Sourced"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("DataFlow Config: Version=1.1.0"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("ElementSize=128"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("WriteIndex=42"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Epoch=4 [CONSISTENT]"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Block List (Expected Blocks: 2, Traversed: 2)"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("[Block 0] Offset: 0x80"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("[Block 1] Offset: 0x100"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Registered Sinks (1)"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Offload Sink"));
+  EXPECT_THAT(dump, ::testing::HasSubstr(
+                        "Metadata Location: Region ID 1 | Offset 0x200"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("ReadIndex=10"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("InitialHeadBlockOffset=0x80"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("InitialBlockListEpoch=0x1"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Overwritable=false"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("SourceFlags=0x2 (BLOCKING)"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("SinkFlags=0x0 (CLEARED)"));
+
+  munmap(shmemAddr, shmemSize);
+}
+
+TEST_F(DataFlowManagerTest, DumpCorruptedOffsetHandledSafely) {
+  EndpointId source{.id = 1, .hubId = kHubId};
+
+  size_t shmemSize = 4096;
+  void *shmemAddr = nullptr;
+  auto shmemFd = createTestShmemFd(shmemSize, &shmemAddr);
+  ASSERT_NE(shmemFd.get(), -1);
+  ASSERT_NE(shmemAddr, nullptr);
+
+  allocateRegion(kRegionId);
+  EXPECT_CALL(*mRegionAllocator, getRegionInfo(kRegionId))
+      .WillRepeatedly(Invoke([&shmemFd, shmemSize](int32_t id) {
+        return pw::Result<SharedDataRegion>(SharedDataRegion{
+            .id = id,
+            .sharedMemory = ndk::ScopedFileDescriptor(dup(shmemFd.get())),
+            .sizeBytes = static_cast<int64_t>(shmemSize),
+        });
+      }));
+
+  // Out of bounds metadata offset (0x8000 > 4096)
+  DataFlowInfo info{.region = {.id = kRegionId},
+                    .metadataOffsetBytes = 0x8000,
+                    .alertFds = createAlertFds(true)};
+
+  EXPECT_CALL(*mEpollWaiter, addTriggers(_, _, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_RESULT_OK_AND_ASSIGN(
+      DataFlowId flowId,
+      mDataFlowManager->addHostSourceDataFlow(source, info));
+
+  std::string dump = captureDumpOutput(*mDataFlowManager);
+
+  EXPECT_THAT(dump, ::testing::HasSubstr("DataFlow ID: 1"));
+  EXPECT_THAT(dump, ::testing::HasSubstr(
+                        "DataFlow Config: [CORRUPTED OFFSET: 0x8000]"));
+
+  munmap(shmemAddr, shmemSize);
+}
+
+TEST_F(DataFlowManagerTest, DumpVariableSizeElementDataFlow) {
+  EndpointId source{.id = 1, .hubId = kHubId};
+
+  size_t shmemSize = 4096;
+  void *shmemAddr = nullptr;
+  auto shmemFd = createTestShmemFd(shmemSize, &shmemAddr);
+  ASSERT_NE(shmemFd.get(), -1);
+  ASSERT_NE(shmemAddr, nullptr);
+
+  uint8_t *basePtr = static_cast<uint8_t *>(shmemAddr);
+
+  // 1. DataFlowMetadata with variable size elements
+  auto *meta =
+      reinterpret_cast<SharedDataRegion::DataFlowMetadata *>(basePtr);
+  meta->version.major = 1;
+  meta->version.minor = 1;
+  meta->version.patch = 0;
+  meta->sourceMetadataOffsetBytes = 64;
+  meta->blockCapacityBytes = 4096;
+  meta->blockListEpoch = (2 << 16) | 0;  // 2 blocks, epoch 0
+  meta->elementConfig = SharedDataRegion::DataFlowElementConfig::make<
+      SharedDataRegion::DataFlowElementConfig::Tag::variableSize>(
+      SharedDataRegion::DataFlowElementConfig::VariableSize{
+          .elementAlignmentBytes = 4,
+      });
+
+  // 2. DataFlowSourceMetadata at offset 64
+  auto *srcMeta = reinterpret_cast<SharedDataRegion::DataFlowSourceMetadata *>(
+      basePtr + 64);
+  srcMeta->writeIndex = 100;
+  srcMeta->indexCorrection = 0;
+  srcMeta->tailBlockOffsetBytes = 128;
+  *reinterpret_cast<uint32_t *>(srcMeta->reserved.data() + 4) = 2;
+
+  // 3. BlockHeader at offset 128 with corrupted next block offset (0x9000 > 4096)
+  auto *blk0 = reinterpret_cast<SharedDataRegion::DataFlowBlockHeader *>(
+      basePtr + 128);
+  blk0->baseIndex = 0;
+  blk0->skipIndex = 4096;
+  blk0->nextBlockOffsetBytes = 0x9000;
+  *reinterpret_cast<uint32_t *>(blk0->reserved.data()) = 0;
+
+  allocateRegion(kRegionId);
+  EXPECT_CALL(*mRegionAllocator, getRegionInfo(kRegionId))
+      .WillRepeatedly(Invoke([&shmemFd, shmemSize](int32_t id) {
+        return pw::Result<SharedDataRegion>(SharedDataRegion{
+            .id = id,
+            .sharedMemory = ndk::ScopedFileDescriptor(dup(shmemFd.get())),
+            .sizeBytes = static_cast<int64_t>(shmemSize),
+        });
+      }));
+
+  DataFlowInfo info{.region = {.id = kRegionId},
+                    .metadataOffsetBytes = 0,
+                    .alertFds = createAlertFds(true)};
+
+  EXPECT_CALL(*mEpollWaiter, addTriggers(_, _, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_RESULT_OK_AND_ASSIGN(
+      DataFlowId flowId,
+      mDataFlowManager->addHostSourceDataFlow(source, info));
+
+  std::string dump = captureDumpOutput(*mDataFlowManager);
+
+  EXPECT_THAT(dump, ::testing::HasSubstr("ElementSize=Variable"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("Alignment=4"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("WriteIndex=100"));
+  EXPECT_THAT(dump, ::testing::HasSubstr("[CORRUPTED BLOCK HEADER]"));
+
+  munmap(shmemAddr, shmemSize);
+}
+
+TEST_F(DataFlowManagerTest, DumpPrematureCycleHandledWithWarning) {
+  EndpointId source{.id = 1, .hubId = kHubId};
+
+  size_t shmemSize = 4096;
+  void *shmemAddr = nullptr;
+  auto shmemFd = createTestShmemFd(shmemSize, &shmemAddr);
+  ASSERT_NE(shmemFd.get(), -1);
+  ASSERT_NE(shmemAddr, nullptr);
+
+  uint8_t *basePtr = static_cast<uint8_t *>(shmemAddr);
+
+  auto *meta =
+      reinterpret_cast<SharedDataRegion::DataFlowMetadata *>(basePtr);
+  meta->version.major = 1;
+  meta->version.minor = 1;
+  meta->version.patch = 0;
+  meta->sourceMetadataOffsetBytes = 64;
+  meta->blockCapacityBytes = 4096;
+  // Specify expectedBlockCount = 3, but the ring only has 1 block looping to
+  // itself (0x100 -> 0x100)
+  meta->blockListEpoch = (3 << 16) | 0;
+  meta->elementConfig = SharedDataRegion::DataFlowElementConfig::make<
+      SharedDataRegion::DataFlowElementConfig::Tag::fixedSize>(
+      SharedDataRegion::DataFlowElementConfig::FixedSize{
+          .elementSizeBytes = 64,
+          .elementAlignmentBytes = 4,
+      });
+
+  auto *srcMeta =
+      reinterpret_cast<SharedDataRegion::DataFlowSourceMetadata *>(basePtr + 64);
+  srcMeta->writeIndex = 10;
+  srcMeta->indexCorrection = 0;
+  srcMeta->tailBlockOffsetBytes = 0x100;
+  *reinterpret_cast<uint32_t *>(srcMeta->reserved.data() + 4) = 0;
+
+  auto *blk =
+      reinterpret_cast<SharedDataRegion::DataFlowBlockHeader *>(basePtr + 0x100);
+  blk->baseIndex = 0;
+  blk->skipIndex = -1;
+  blk->nextBlockOffsetBytes = 0x100;  // Cycles back to 0x100
+
+  allocateRegion(kRegionId);
+  EXPECT_CALL(*mRegionAllocator, getRegionInfo(kRegionId))
+      .WillRepeatedly(Invoke([&shmemFd, shmemSize](int32_t id) {
+        return pw::Result<SharedDataRegion>(SharedDataRegion{
+            .id = id,
+            .sharedMemory = ndk::ScopedFileDescriptor(dup(shmemFd.get())),
+            .sizeBytes = static_cast<int64_t>(shmemSize),
+        });
+      }));
+
+  EXPECT_CALL(*mEpollWaiter, addTriggers(_, _, _))
+      .WillOnce(Return(pw::OkStatus()));
+
+  ASSERT_TRUE(
+      mDataFlowManager
+          ->addHostSourceDataFlow(
+              source,
+              DataFlowInfo{
+                  .region = {.id = kRegionId},
+                  .metadataOffsetBytes = 0,
+                  .alertFds = createAlertFds(true),
+              })
+          .ok());
+
+  std::string dump = captureDumpOutput(*mDataFlowManager);
+
+  EXPECT_THAT(dump, ::testing::HasSubstr("Expected Blocks: 3, Traversed: 1"));
+
+  munmap(shmemAddr, shmemSize);
 }
 
 }  // namespace
