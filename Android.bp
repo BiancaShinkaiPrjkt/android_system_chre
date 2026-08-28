@@ -76,6 +76,7 @@ filegroup {
 filegroup {
     name: "contexthub_hal_common_srcs",
     srcs: [
+        "data_flow/data_flow_inspection_util.cc",
         "host/common/file_stream.cc",
         "host/common/fragmented_load_transaction.cc",
         "host/common/host_protocol_host.cc",
@@ -117,6 +118,7 @@ cc_defaults {
         "chre_api",
         "chre_flatbuffers",
         "chre_host_common_headers",
+        "chre_integration_headers",
     ],
     shared_libs: [
         "android.frameworks.stats-V2-ndk",
@@ -137,6 +139,11 @@ cc_defaults {
         "chre_flags_c_lib",
         "chre_metrics_reporter",
         "event_logger",
+        "pw_allocator",
+        "pw_bytes",
+        "pw_containers",
+        "pw_span",
+        "pw_status",
     ],
     cflags: [
         "-DCHRE_IS_HOST_BUILD",
@@ -572,6 +579,7 @@ cc_test_host {
     name: "chre_hal_unit_tests",
     vendor: true,
     srcs: [
+        "data_flow/data_flow_inspection_util.cc",
         "host/common/fragmented_load_transaction.cc",
         "host/common/hal_client.cc",
         "host/common/host_protocol_host.cc",
@@ -584,6 +592,7 @@ cc_test_host {
         "platform/shared/host_protocol_common.cc",
     ],
     local_include_dirs: [
+        "data_flow/include",
         "host/common/include",
         "host/hal_generic/aidl/",
         "host/hal_generic/common/",
@@ -600,8 +609,13 @@ cc_test_host {
         "chre_host_util",
         "event_logger",
         "libgmock",
+        "pw_allocator",
         "pw_base64",
+        "pw_bytes",
+        "pw_containers",
         "pw_detokenizer",
+        "pw_span",
+        "pw_status",
     ],
     shared_libs: [
         "android.frameworks.stats-V2-ndk",
@@ -620,6 +634,7 @@ cc_test_host {
     header_libs: [
         "chre_api",
         "chre_flatbuffers",
+        "chre_integration_headers",
     ],
     defaults: [
         "chre_linux_cflags",
@@ -1807,6 +1822,7 @@ filegroup {
         "platform/linux/log_buffer_manager.cc",
         "platform/linux/platform_debug_dump_manager.cc",
         "data_flow/queue.cc",
+        "data_flow/data_flow_inspection_util.cc",
         "data_flow/bitmap_buddy_allocator.cc",
         "data_flow/data_flow_allocator.cc",
         "data_flow/non_intrusive_pool.cc",

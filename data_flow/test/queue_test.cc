@@ -3405,6 +3405,8 @@ TEST_F(QueueTest, ConcurrencyStressTest) {
   for (auto &t : threads) {
     t.join();
   }
+  mConsumers.clear();
+  mProducer.reset();
 }
 
 TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
@@ -3660,6 +3662,8 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTest) {
   for (auto &t : threads) {
     t.join();
   }
+  mVarDataConsumers.clear();
+  mVarDataProducer.reset();
 }
 
 TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
@@ -3928,6 +3932,8 @@ TEST_F(QueueTest, VariableSizeConcurrencyStressTestReserveCommit) {
   for (auto &t : threads) {
     t.join();
   }
+  mVarDataConsumers.clear();
+  mVarDataProducer.reset();
 }
 
 TEST_F(QueueTest, DebugAccessors) {
