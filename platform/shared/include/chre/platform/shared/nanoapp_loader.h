@@ -24,9 +24,7 @@
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/fixed_size_vector.h"
 #include "chre/util/optional.h"
-#include "chre/util/pigweed/default_pw_allocator.h"
 #include "chre/variant/config.h"
-#include "pw_allocator/allocator.h"
 
 namespace chre {
 
@@ -109,30 +107,6 @@ class NanoappLoader {
 
   NanoappLoader() = delete;
 
-  explicit NanoappLoader(void *elfInput, size_t elfLen, bool mapIntoTcm,
-                         pw::Allocator &allocator = DefaultPwAllocator::get())
-      : mBinary(static_cast<uint8_t *>(elfInput)),
-        mBinaryLen(elfLen),
-        mIsTcmBinary(mapIntoTcm),
-        mSelfAllocator(allocator) {}
-
-  /**
-   * Opens the ELF binary. This maps the binary into memory, resolves symbols,
-   * and invokes any static initializers.
-   *
-   * <p>This function must be called before any symbol-finding functions.
-   *
-   * @return true if all required opening steps were completed.
-   */
-  bool open();
-
-  /**
-   * Closes the loader, freeing any state associated with the loaded ELF binary
-   * and unmapping it from memory. Prior to unmapping from memory, any static
-   * termination functions will be invoked.
-   */
-  void close();
-
   /**
    * Factory method to create a NanoappLoader Instance after loading
    * the buffer containing the ELF binary.
@@ -140,13 +114,10 @@ class NanoappLoader {
    * @param elfInput Buffer containing the elf file
    * @param mapIntoTcm Indicates whether the elfBinary should be mapped into
    *     tightly coupled memory.
-   * @param allocator The memory allocator used to allocate this loader.
    * @return Class instance on successful load and verification,
    *     nullptr otherwise.
    */
-  static NanoappLoader *create(
-      void *elfInput, size_t elfLen, bool mapIntoTcm,
-      pw::Allocator &allocator = DefaultPwAllocator::get());
+  static NanoappLoader *create(void *elfInput, size_t elfLen, bool mapIntoTcm);
 
   /**
    * Closes and destroys the NanoappLoader instance.
@@ -324,6 +295,29 @@ class NanoappLoader {
     bool mIsInTcm = false;
   };
 
+  explicit NanoappLoader(void *elfInput, size_t elfLen, bool mapIntoTcm) {
+    mBinary = static_cast<uint8_t *>(elfInput);
+    mBinaryLen = elfLen;
+    mIsTcmBinary = mapIntoTcm;
+  }
+
+  /**
+   * Opens the ELF binary. This maps the binary into memory, resolves symbols,
+   * and invokes any static initializers.
+   *
+   * <p>This function must be called before any symbol-finding functions.
+   *
+   * @return true if all required opening steps were completed.
+   */
+  bool open();
+
+  /**
+   * Closes the loader, freeing any state associated with the loaded ELF binary
+   * and unmapping it from memory. Prior to unmapping from memory, any static
+   * termination functions will be invoked.
+   */
+  void close();
+
   /** Name of various segments in the ELF that need to be looked up. */
   static constexpr const char *kDynsymTableName = ".dynsym";
   static constexpr const char *kDynstrTableName = ".dynstr";
@@ -374,9 +368,6 @@ class NanoappLoader {
 
   /** Whether this loader instance is managing a TCM nanoapp binary. */
   bool mIsTcmBinary = false;
-
-  /** Reference to the allocator used to allocate this loader. */
-  pw::Allocator &mSelfAllocator;
 
   /** Cache of the .init_array properties */
   size_t mInitArrayAddr = 0;

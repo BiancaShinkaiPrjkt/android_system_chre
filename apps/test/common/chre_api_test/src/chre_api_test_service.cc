@@ -504,7 +504,7 @@ bool ChreApiTestService::validateInputAndCallChreGetHostEndpointInfo(
     const chre_rpc_ChreGetHostEndpointInfoInput &request,
     chre_rpc_ChreGetHostEndpointInfoOutput &response) {
   if (request.hostEndpointId > std::numeric_limits<uint16_t>::max()) {
-    TLOGE("Host Endpoint Id cannot exceed max of uint16_t");
+    TLOGE("Host Endpoint ID cannot exceed max of uint16_t");
     return false;
   }
 

@@ -1225,16 +1225,19 @@ class ConsumerBase {
     uint32_t readIndex;
     uint32_t correction;
     uint32_t blockIndex;
-    uint32_t advanceOverReadIndex = 0;
+    uint32_t advanceOverReadIndex;
 
-    SimulatedState() = default;
-    explicit SimulatedState(ConsumerBase &consumer)
-        : headBlock(consumer.mHeadBlock),
-          readIndex(consumer.mDesc->readIndex),
-          correction(static_cast<uint32_t>(consumer.mDesc->indexCorrection)),
-          blockIndex((readIndex + correction) % consumer.kBlockCapacity) {
-      consumer.updateBlockHeaderData(headBlock, blockIndex,
-                                     /*advanceOverReadIndex=*/0);
+    static pw::Result<SimulatedState> create(ConsumerBase &consumer) {
+      SimulatedState state{
+          .headBlock = consumer.mHeadBlock,
+          .readIndex = static_cast<uint32_t>(consumer.mDesc->readIndex),
+          .correction = static_cast<uint32_t>(consumer.mDesc->indexCorrection),
+          .blockIndex =
+              (state.readIndex + state.correction) % consumer.kBlockCapacity,
+          .advanceOverReadIndex = 0};
+      PW_TRY(consumer.updateBlockHeaderData(state.headBlock, state.blockIndex,
+                                            /*advanceOverReadIndex=*/0));
+      return state;
     }
   };
 
@@ -1344,18 +1347,14 @@ class ConsumerBase {
    * This helper contains the core traversal and block transition logic. It does
    * not modify the shared read index `mDesc->readIndex`.
    *
-   * @param simulatedHeadBlock [in, out] The simulated block header data.
-   * @param blockIndex [in, out] The simulated block index.
-   * @param correction [in, out] The simulated index correction.
-   * @param absIndex The absolute starting index for this simulation.
+   * @param state [in, out] The simulated consumer state to advance and update.
    * @param count The number of bytes to advance.
    * @param buf [optional] Buffer to copy data into.
    * @param stopOnNextBlock Iff true, stops advance at next block boundary.
    * @return The number of bytes actually advanced.
    */
   pw::Result<size_t> simulatedAdvance(
-      BlockHeaderData &simulatedHeadBlock, uint32_t &blockIndex,
-      uint32_t &correction, uint32_t absIndex, size_t count,
+      SimulatedState &state, size_t count,
       std::optional<pw::ByteSpan> buf = std::nullopt,
       bool stopOnNextBlock = false);
 

@@ -696,7 +696,9 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
         ChreApiTest.Capabilities capabilitiesResponse =
                 ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreBleGetCapabilities");
-
+        assertWithMessage("BLE capabilities response from CHRE is null")
+                .that(capabilitiesResponse)
+                .isNotNull();
         int capabilities = capabilitiesResponse.getCapabilities();
         Log.d(TAG, String.format("CHRE Capabilitites = 0x%08X, Required = 0x%08X",
                                     capabilities, requiredCapabilities));
@@ -707,6 +709,9 @@ public class ContextHubBleTestExecutor extends ContextHubChreApiTestExecutor {
             ChreApiTest.Capabilities filterCapabilitiesResponse =
                     ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(),
                             "chre.rpc.ChreApiTestService.ChreBleGetFilterCapabilities");
+            assertWithMessage("BLE filter capabilities response from CHRE is null")
+                    .that(filterCapabilitiesResponse)
+                    .isNotNull();
             int filterCapabilities = filterCapabilitiesResponse.getCapabilities();
             Log.d(TAG, String.format("CHRE FilterCapabilitites = 0x%08X, Required = 0x%08X",
                                         filterCapabilities, requiredFilterCapabilities));

@@ -939,17 +939,6 @@ table DataFlowAlert {
   waking:bool;
 }
 
-/// Request from the host to pre-allocate memory pools for NanoappLoaders in SRAM
-/// and DRAM before loading a batch of nanoapps. This minimizes heap
-/// fragmentation during nanoapp initialization.
-table ConfigureMemoryPoolsRequest {
-  /// Number of NanoappLoader instances to pre-allocate in the SRAM pool.
-  sram_pool_size:uint;
-
-  /// Number of NanoappLoader instances to pre-allocate in the DRAM pool.
-  dram_pool_size:uint;
-}
-
 /// A union that joins together all possible messages. Note that in FlatBuffers,
 /// unions have an implicit type
 union ChreMessage {
@@ -1036,7 +1025,6 @@ union ChreMessage {
   UnregisterDataFlowSink,
   DataFlowStopped,
   DataFlowAlert,
-  ConfigureMemoryPoolsRequest,
 }
 
 struct HostAddress {

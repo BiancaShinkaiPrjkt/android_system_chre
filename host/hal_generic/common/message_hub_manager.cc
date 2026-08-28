@@ -126,13 +126,13 @@ pw::Result<std::pair<uint16_t, uint16_t>> HostHub::reserveSessionIdRange(
   std::lock_guard lock(mManager.mLock);
   PW_TRY(checkValidLocked());
   if (!size || size > kSessionIdMaxRange) {
-    LOGE("Hub %" PRId64 " tried to allocate %" PRIu16 " session ids",
+    LOGE("Hub %" PRId64 " tried to allocate %" PRIu16 " session IDs",
          kInfo.hubId, size);
     return pw::Status::InvalidArgument();
   }
   if (mManager.mNextSessionId < kHostSessionIdBase ||
       USHRT_MAX - mManager.mNextSessionId + 1 < size) {
-    LOGW("Could not allocate %" PRIu16 " session ids, ids exhausted", size);
+    LOGW("Could not allocate %" PRIu16 " session IDs, IDs exhausted", size);
     return pw::Status::ResourceExhausted();
   }
   mSessionIdRanges.push_back(
@@ -160,14 +160,14 @@ pw::Status HostHub::openSession(const EndpointId &hostEndpoint,
     // Validate the session id.
     if (hostInitiated) {
       if (!sessionIdInRangeLocked(sessionId)) {
-        LOGE("Session id %" PRIu16 " out of range for hub %" PRId64, sessionId,
+        LOGE("Session ID %" PRIu16 " out of range for hub %" PRId64, sessionId,
              kInfo.hubId);
         return pw::Status::OutOfRange();
       }
     } else if (sessionId >= kHostSessionIdBase) {
       LOGE("Remote endpoint (%" PRId64 ", %" PRId64
            ") attempting to start "
-           "session with invalid id %" PRIu16,
+           "session with invalid ID %" PRIu16,
            embeddedEndpoint.hubId, embeddedEndpoint.id, sessionId);
       return pw::Status::InvalidArgument();
     }
@@ -186,7 +186,7 @@ pw::Status HostHub::openSession(const EndpointId &hostEndpoint,
              kInfo.hubId, sessionId);
         return pw::Status::InvalidArgument();
       } else {
-        LOGE("(host? %" PRId32 ") trying to override session id %" PRIu16
+        LOGE("(host? %" PRId32 ") trying to override session ID %" PRIu16
              ", hub %" PRId64,
              hostInitiated, sessionId, kInfo.hubId);
         return pw::Status::AlreadyExists();

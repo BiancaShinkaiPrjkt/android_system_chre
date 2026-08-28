@@ -143,7 +143,4 @@ void HostMessageHandlers::handleDebugConfiguration(
           debugConfiguration->health_monitor_failure_crash());
 }
 
-void HostMessageHandlers::handleConfigureMemoryPoolsRequest(
-    uint32_t /* sramPoolSize */, uint32_t /* dramPoolSize */) {}
-
 }  // namespace chre

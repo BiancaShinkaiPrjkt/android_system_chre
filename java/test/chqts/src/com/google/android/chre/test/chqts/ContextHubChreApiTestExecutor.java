@@ -72,9 +72,6 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
         mIsStatic = false;
         mNanoAppId = nanoapps.isEmpty() ? 0 : nanoapps.get(0).getNanoAppId();
         initializeContextHub();
-        for (NanoAppBinary nanoapp : nanoapps) {
-            setUpRpcClient(nanoapp.getNanoAppId());
-        }
     }
 
     /**
@@ -97,9 +94,6 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
         mNanoAppId = nanoAppIds.isEmpty() ? 0 : nanoAppIds.get(0);
         mStaticNanoAppIds.addAll(nanoAppIds);
         initializeContextHub();
-        for (long nanoAppId : nanoAppIds) {
-            setUpRpcClient(nanoAppId);
-        }
     }
 
     /**
@@ -128,28 +122,46 @@ public class ContextHubChreApiTestExecutor extends ContextHubClientCallback {
 
     /** Should be invoked before run() is invoked to set up the test, e.g. in a @Before method. */
     public void init() {
+        for (ChreRpcClient client : mRpcClients) {
+            client.close();
+        }
+        mRpcClients.clear();
+
         if (!mIsStatic) {
             for (NanoAppBinary nanoapp : mNanoAppBinaries) {
                 ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHub, nanoapp);
             }
+            for (NanoAppBinary nanoapp : mNanoAppBinaries) {
+                setUpRpcClient(nanoapp.getNanoAppId());
+            }
         } else {
             for (long nanoAppId : mStaticNanoAppIds) {
                 ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHub, nanoAppId);
+            }
+            for (long nanoAppId : mStaticNanoAppIds) {
+                setUpRpcClient(nanoAppId);
             }
         }
     }
 
     /** Cleans up the test, should be invoked in e.g. @After method. */
     public void deinit() {
-        if (mChreReset.get()) {
-            assertWithMessage("CHRE reset during the test").fail();
-        }
+        try {
+            for (ChreRpcClient client : mRpcClients) {
+                client.close();
+            }
+            mRpcClients.clear();
 
-        for (NanoAppBinary nanoapp : mNanoAppBinaries) {
-            ChreTestUtil.unloadNanoAppAssertSuccess(
-                    mContextHubManager, mContextHub, nanoapp.getNanoAppId());
+            for (NanoAppBinary nanoapp : mNanoAppBinaries) {
+                ChreTestUtil.unloadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHub, nanoapp.getNanoAppId());
+            }
+            mContextHubClient.close();
+        } finally {
+            if (mChreReset.get()) {
+                assertWithMessage("CHRE reset during the test").fail();
+            }
         }
-        mContextHubClient.close();
     }
 
     /**

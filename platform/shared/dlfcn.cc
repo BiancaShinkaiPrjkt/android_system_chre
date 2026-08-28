@@ -19,12 +19,10 @@
 #include "chre/platform/assert.h"
 #include "chre/platform/log.h"
 #include "chre/platform/shared/nanoapp_loader.h"
-#include "chre/platform/shared/nanoapp_loader_manager.h"
 #include "chre/util/unique_ptr.h"
 
 void *dlopenbuf(void *elfBinary, size_t elfLen, bool mapIntoTcm) {
-  return chre::NanoappLoaderManager::get().create(elfBinary, elfLen,
-                                                  mapIntoTcm);
+  return chre::NanoappLoader::create(elfBinary, elfLen, mapIntoTcm);
 }
 
 void *dlsym(void *handle, const char *symbol) {
@@ -51,8 +49,7 @@ int dlclose(void *handle) {
   int rv = -1;
 
   if (handle != nullptr) {
-    chre::NanoappLoaderManager::get().destroy(
-        static_cast<chre::NanoappLoader *>(handle));
+    chre::NanoappLoader::destroy(static_cast<chre::NanoappLoader *>(handle));
     rv = 0;
   }
 

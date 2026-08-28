@@ -45,6 +45,25 @@ class SegmentedQueue : public NonCopyable {
 
  public:
   /**
+   * Function used to decide if an element in the queue matches a certain
+   * condition.
+   *
+   * @see removeMatchesFromBack and searchMatches.
+   */
+  using MatchingFunction =
+      typename std::conditional<std::is_pointer<ElementType>::value ||
+                                    std::is_fundamental<ElementType>::value,
+                                bool(ElementType, void *, void *),
+                                bool(const ElementType &, void *,
+                                     void *)>::type;
+
+  using FreeFunction =
+      typename std::conditional<std::is_pointer<ElementType>::value ||
+                                    std::is_fundamental<ElementType>::value,
+                                void(ElementType, void *),
+                                void(ElementType &, void *)>::type;
+
+  /**
    * Construct a new Segmented Queue object.
    *
    * @param maxBlockCount: The maximum number of block that this queue can hold.
@@ -187,24 +206,6 @@ class SegmentedQueue : public NonCopyable {
                      DynamicVector<ElementType> *outElements = nullptr,
                      size_t *outMatchedCount = nullptr);
 
-  /**
-   * Function used to decide if an element in the queue matches a certain
-   * condition.
-   *
-   * @see removeMatchesFromBack and searchMatches.
-   */
-  using MatchingFunction =
-      typename std::conditional<std::is_pointer<ElementType>::value ||
-                                    std::is_fundamental<ElementType>::value,
-                                bool(ElementType, void *, void *),
-                                bool(const ElementType &, void *,
-                                     void *)>::type;
-
-  using FreeFunction =
-      typename std::conditional<std::is_pointer<ElementType>::value ||
-                                    std::is_fundamental<ElementType>::value,
-                                void(ElementType, void *),
-                                void(ElementType &, void *)>::type;
   /**
    * Removes maxNumOfElementsRemoved of elements that satisfies matchFunc.
    *

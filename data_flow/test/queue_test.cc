@@ -1350,6 +1350,25 @@ TEST_F(QueueTest, PeekAcrossBlocks) {
   }
 }
 
+TEST_F(QueueTest, PopAcrossBlocks) {
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  // Push data spanning across more than 2 blocks (kBlockCapacity = 32
+  // elements).
+  constexpr size_t kTotalElements = kBlockCapacity * 2 + 10;
+  std::vector<int> data(kTotalElements);
+  std::iota(data.begin(), data.end(), 1);
+  EXPECT_RESULT_EQ(mProducer->push(data), kTotalElements);
+
+  // Pop all elements in a single call across the block boundaries.
+  std::vector<int> popped(kTotalElements);
+  EXPECT_EQ(mConsumers[0].pop(pw::span(popped)), pw::OkStatus());
+  EXPECT_EQ(popped, data);
+  EXPECT_RESULT_EQ(mConsumers[0].empty(), true);
+}
+
 TEST_F(QueueTest, ConsumerResyncSuccess) {
   std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
       {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
@@ -1584,6 +1603,46 @@ TEST_F(QueueTest, VariableDataConsumerGetReadableCountEmpty) {
   initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
 
   EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), 0);
+}
+
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountZeroCeiling) {
+  // Verifies that getReadableCount with a ceiling of 0 returns 0 immediately.
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  std::vector<std::byte> data = {std::byte(1), std::byte(2)};
+  EXPECT_EQ(mVarDataProducer->push(data), pw::OkStatus());
+
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(0), 0u);
+}
+
+TEST_F(QueueTest, VariableDataConsumerGetReadableCountAcrossBlocks) {
+  // Verifies that getReadableCount accurately counts elements distributed
+  // across multiple blocks, exercising simulatedAdvance and block transitions
+  // in getElementHeader and skipElementData.
+  std::vector<std::pair<LocalNotifyArgs, ConsumerPolicyBuilder>> consumerArgs =
+      {{kEmptyLocalNotifyArgs, ConsumerPolicyBuilder().setNonOverwritable()}};
+  initLocalVarDataEndpoints(kEmptyLocalNotifyArgs, consumerArgs);
+
+  // Each element: 4 bytes header + 28 bytes payload = 32 bytes slot.
+  // With block capacity = 128 bytes, 4 elements fill 1 block.
+  // Pushing 7 elements will span across 2 blocks.
+  constexpr size_t kNumElements = 7;
+  for (size_t i = 0; i < kNumElements; ++i) {
+    std::vector<std::byte> data(28, static_cast<std::byte>(i + 1));
+    ASSERT_EQ(mVarDataProducer->push(data), pw::OkStatus());
+  }
+
+  // Count without ceiling (all readable elements across blocks).
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(), kNumElements);
+
+  // Count with ceilings that fall before, at, and after the block boundary.
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(1), 1);
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(kNumElements - 1),
+                   kNumElements - 1);
+  EXPECT_RESULT_EQ(mVarDataConsumers[0].getReadableCount(kNumElements + 1),
+                   kNumElements);
 }
 
 TEST_F(QueueTest, VariableDataConsumerGetReadableCountMultiple) {

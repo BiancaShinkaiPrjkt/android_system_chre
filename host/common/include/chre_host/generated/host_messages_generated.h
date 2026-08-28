@@ -287,10 +287,6 @@ struct DataFlowAlert;
 struct DataFlowAlertBuilder;
 struct DataFlowAlertT;
 
-struct ConfigureMemoryPoolsRequest;
-struct ConfigureMemoryPoolsRequestBuilder;
-struct ConfigureMemoryPoolsRequestT;
-
 struct HostAddress;
 
 struct MessageContainer;
@@ -903,12 +899,11 @@ enum class ChreMessage : uint8_t {
   UnregisterDataFlowSink = 53,
   DataFlowStopped = 54,
   DataFlowAlert = 55,
-  ConfigureMemoryPoolsRequest = 56,
   MIN = NONE,
-  MAX = ConfigureMemoryPoolsRequest
+  MAX = DataFlowAlert
 };
 
-inline const ChreMessage (&EnumValuesChreMessage())[57] {
+inline const ChreMessage (&EnumValuesChreMessage())[56] {
   static const ChreMessage values[] = {
     ChreMessage::NONE,
     ChreMessage::NanoappMessage,
@@ -965,14 +960,13 @@ inline const ChreMessage (&EnumValuesChreMessage())[57] {
     ChreMessage::RegisterDataFlowSink,
     ChreMessage::UnregisterDataFlowSink,
     ChreMessage::DataFlowStopped,
-    ChreMessage::DataFlowAlert,
-    ChreMessage::ConfigureMemoryPoolsRequest
+    ChreMessage::DataFlowAlert
   };
   return values;
 }
 
 inline const char * const *EnumNamesChreMessage() {
-  static const char * const names[58] = {
+  static const char * const names[57] = {
     "NONE",
     "NanoappMessage",
     "HubInfoRequest",
@@ -1029,14 +1023,13 @@ inline const char * const *EnumNamesChreMessage() {
     "UnregisterDataFlowSink",
     "DataFlowStopped",
     "DataFlowAlert",
-    "ConfigureMemoryPoolsRequest",
     nullptr
   };
   return names;
 }
 
 inline const char *EnumNameChreMessage(ChreMessage e) {
-  if (flatbuffers::IsOutRange(e, ChreMessage::NONE, ChreMessage::ConfigureMemoryPoolsRequest)) return "";
+  if (flatbuffers::IsOutRange(e, ChreMessage::NONE, ChreMessage::DataFlowAlert)) return "";
   const size_t index = static_cast<size_t>(e);
   return EnumNamesChreMessage()[index];
 }
@@ -1263,10 +1256,6 @@ template<> struct ChreMessageTraits<chre::fbs::DataFlowStopped> {
 
 template<> struct ChreMessageTraits<chre::fbs::DataFlowAlert> {
   static const ChreMessage enum_value = ChreMessage::DataFlowAlert;
-};
-
-template<> struct ChreMessageTraits<chre::fbs::ConfigureMemoryPoolsRequest> {
-  static const ChreMessage enum_value = ChreMessage::ConfigureMemoryPoolsRequest;
 };
 
 struct ChreMessageUnion {
@@ -1740,14 +1729,6 @@ struct ChreMessageUnion {
   const chre::fbs::DataFlowAlertT *AsDataFlowAlert() const {
     return type == ChreMessage::DataFlowAlert ?
       reinterpret_cast<const chre::fbs::DataFlowAlertT *>(value) : nullptr;
-  }
-  chre::fbs::ConfigureMemoryPoolsRequestT *AsConfigureMemoryPoolsRequest() {
-    return type == ChreMessage::ConfigureMemoryPoolsRequest ?
-      reinterpret_cast<chre::fbs::ConfigureMemoryPoolsRequestT *>(value) : nullptr;
-  }
-  const chre::fbs::ConfigureMemoryPoolsRequestT *AsConfigureMemoryPoolsRequest() const {
-    return type == ChreMessage::ConfigureMemoryPoolsRequest ?
-      reinterpret_cast<const chre::fbs::ConfigureMemoryPoolsRequestT *>(value) : nullptr;
   }
 };
 
@@ -8215,85 +8196,6 @@ inline flatbuffers::Offset<DataFlowAlert> CreateDataFlowAlertDirect(
 
 flatbuffers::Offset<DataFlowAlert> CreateDataFlowAlert(flatbuffers::FlatBufferBuilder &_fbb, const DataFlowAlertT *_o, const flatbuffers::rehasher_function_t *_rehasher = nullptr);
 
-struct ConfigureMemoryPoolsRequestT : public flatbuffers::NativeTable {
-  typedef ConfigureMemoryPoolsRequest TableType;
-  uint32_t sram_pool_size;
-  uint32_t dram_pool_size;
-  ConfigureMemoryPoolsRequestT()
-      : sram_pool_size(0),
-        dram_pool_size(0) {
-  }
-};
-
-/// Request from the host to pre-allocate memory pools for NanoappLoaders in SRAM
-/// and DRAM before loading a batch of nanoapps. This minimizes heap
-/// fragmentation during nanoapp initialization.
-struct ConfigureMemoryPoolsRequest FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
-  typedef ConfigureMemoryPoolsRequestT NativeTableType;
-  typedef ConfigureMemoryPoolsRequestBuilder Builder;
-  enum FlatBuffersVTableOffset FLATBUFFERS_VTABLE_UNDERLYING_TYPE {
-    VT_SRAM_POOL_SIZE = 4,
-    VT_DRAM_POOL_SIZE = 6
-  };
-  /// Number of NanoappLoader instances to pre-allocate in the SRAM pool.
-  uint32_t sram_pool_size() const {
-    return GetField<uint32_t>(VT_SRAM_POOL_SIZE, 0);
-  }
-  bool mutate_sram_pool_size(uint32_t _sram_pool_size) {
-    return SetField<uint32_t>(VT_SRAM_POOL_SIZE, _sram_pool_size, 0);
-  }
-  /// Number of NanoappLoader instances to pre-allocate in the DRAM pool.
-  uint32_t dram_pool_size() const {
-    return GetField<uint32_t>(VT_DRAM_POOL_SIZE, 0);
-  }
-  bool mutate_dram_pool_size(uint32_t _dram_pool_size) {
-    return SetField<uint32_t>(VT_DRAM_POOL_SIZE, _dram_pool_size, 0);
-  }
-  bool Verify(flatbuffers::Verifier &verifier) const {
-    return VerifyTableStart(verifier) &&
-           VerifyField<uint32_t>(verifier, VT_SRAM_POOL_SIZE) &&
-           VerifyField<uint32_t>(verifier, VT_DRAM_POOL_SIZE) &&
-           verifier.EndTable();
-  }
-  ConfigureMemoryPoolsRequestT *UnPack(const flatbuffers::resolver_function_t *_resolver = nullptr) const;
-  void UnPackTo(ConfigureMemoryPoolsRequestT *_o, const flatbuffers::resolver_function_t *_resolver = nullptr) const;
-  static flatbuffers::Offset<ConfigureMemoryPoolsRequest> Pack(flatbuffers::FlatBufferBuilder &_fbb, const ConfigureMemoryPoolsRequestT* _o, const flatbuffers::rehasher_function_t *_rehasher = nullptr);
-};
-
-struct ConfigureMemoryPoolsRequestBuilder {
-  typedef ConfigureMemoryPoolsRequest Table;
-  flatbuffers::FlatBufferBuilder &fbb_;
-  flatbuffers::uoffset_t start_;
-  void add_sram_pool_size(uint32_t sram_pool_size) {
-    fbb_.AddElement<uint32_t>(ConfigureMemoryPoolsRequest::VT_SRAM_POOL_SIZE, sram_pool_size, 0);
-  }
-  void add_dram_pool_size(uint32_t dram_pool_size) {
-    fbb_.AddElement<uint32_t>(ConfigureMemoryPoolsRequest::VT_DRAM_POOL_SIZE, dram_pool_size, 0);
-  }
-  explicit ConfigureMemoryPoolsRequestBuilder(flatbuffers::FlatBufferBuilder &_fbb)
-        : fbb_(_fbb) {
-    start_ = fbb_.StartTable();
-  }
-  ConfigureMemoryPoolsRequestBuilder &operator=(const ConfigureMemoryPoolsRequestBuilder &);
-  flatbuffers::Offset<ConfigureMemoryPoolsRequest> Finish() {
-    const auto end = fbb_.EndTable(start_);
-    auto o = flatbuffers::Offset<ConfigureMemoryPoolsRequest>(end);
-    return o;
-  }
-};
-
-inline flatbuffers::Offset<ConfigureMemoryPoolsRequest> CreateConfigureMemoryPoolsRequest(
-    flatbuffers::FlatBufferBuilder &_fbb,
-    uint32_t sram_pool_size = 0,
-    uint32_t dram_pool_size = 0) {
-  ConfigureMemoryPoolsRequestBuilder builder_(_fbb);
-  builder_.add_dram_pool_size(dram_pool_size);
-  builder_.add_sram_pool_size(sram_pool_size);
-  return builder_.Finish();
-}
-
-flatbuffers::Offset<ConfigureMemoryPoolsRequest> CreateConfigureMemoryPoolsRequest(flatbuffers::FlatBufferBuilder &_fbb, const ConfigureMemoryPoolsRequestT *_o, const flatbuffers::rehasher_function_t *_rehasher = nullptr);
-
 struct MessageContainerT : public flatbuffers::NativeTable {
   typedef MessageContainer TableType;
   chre::fbs::ChreMessageUnion message;
@@ -8484,9 +8386,6 @@ struct MessageContainer FLATBUFFERS_FINAL_CLASS : private flatbuffers::Table {
   }
   const chre::fbs::DataFlowAlert *message_as_DataFlowAlert() const {
     return message_type() == chre::fbs::ChreMessage::DataFlowAlert ? static_cast<const chre::fbs::DataFlowAlert *>(message()) : nullptr;
-  }
-  const chre::fbs::ConfigureMemoryPoolsRequest *message_as_ConfigureMemoryPoolsRequest() const {
-    return message_type() == chre::fbs::ChreMessage::ConfigureMemoryPoolsRequest ? static_cast<const chre::fbs::ConfigureMemoryPoolsRequest *>(message()) : nullptr;
   }
   void *mutable_message() {
     return GetPointer<void *>(VT_MESSAGE);
@@ -8734,10 +8633,6 @@ template<> inline const chre::fbs::DataFlowStopped *MessageContainer::message_as
 
 template<> inline const chre::fbs::DataFlowAlert *MessageContainer::message_as<chre::fbs::DataFlowAlert>() const {
   return message_as_DataFlowAlert();
-}
-
-template<> inline const chre::fbs::ConfigureMemoryPoolsRequest *MessageContainer::message_as<chre::fbs::ConfigureMemoryPoolsRequest>() const {
-  return message_as_ConfigureMemoryPoolsRequest();
 }
 
 struct MessageContainerBuilder {
@@ -10917,35 +10812,6 @@ inline flatbuffers::Offset<DataFlowAlert> CreateDataFlowAlert(flatbuffers::FlatB
       _waking);
 }
 
-inline ConfigureMemoryPoolsRequestT *ConfigureMemoryPoolsRequest::UnPack(const flatbuffers::resolver_function_t *_resolver) const {
-  std::unique_ptr<chre::fbs::ConfigureMemoryPoolsRequestT> _o = std::unique_ptr<chre::fbs::ConfigureMemoryPoolsRequestT>(new ConfigureMemoryPoolsRequestT());
-  UnPackTo(_o.get(), _resolver);
-  return _o.release();
-}
-
-inline void ConfigureMemoryPoolsRequest::UnPackTo(ConfigureMemoryPoolsRequestT *_o, const flatbuffers::resolver_function_t *_resolver) const {
-  (void)_o;
-  (void)_resolver;
-  { auto _e = sram_pool_size(); _o->sram_pool_size = _e; }
-  { auto _e = dram_pool_size(); _o->dram_pool_size = _e; }
-}
-
-inline flatbuffers::Offset<ConfigureMemoryPoolsRequest> ConfigureMemoryPoolsRequest::Pack(flatbuffers::FlatBufferBuilder &_fbb, const ConfigureMemoryPoolsRequestT* _o, const flatbuffers::rehasher_function_t *_rehasher) {
-  return CreateConfigureMemoryPoolsRequest(_fbb, _o, _rehasher);
-}
-
-inline flatbuffers::Offset<ConfigureMemoryPoolsRequest> CreateConfigureMemoryPoolsRequest(flatbuffers::FlatBufferBuilder &_fbb, const ConfigureMemoryPoolsRequestT *_o, const flatbuffers::rehasher_function_t *_rehasher) {
-  (void)_rehasher;
-  (void)_o;
-  struct _VectorArgs { flatbuffers::FlatBufferBuilder *__fbb; const ConfigureMemoryPoolsRequestT* __o; const flatbuffers::rehasher_function_t *__rehasher; } _va = { &_fbb, _o, _rehasher}; (void)_va;
-  auto _sram_pool_size = _o->sram_pool_size;
-  auto _dram_pool_size = _o->dram_pool_size;
-  return chre::fbs::CreateConfigureMemoryPoolsRequest(
-      _fbb,
-      _sram_pool_size,
-      _dram_pool_size);
-}
-
 inline MessageContainerT *MessageContainer::UnPack(const flatbuffers::resolver_function_t *_resolver) const {
   std::unique_ptr<chre::fbs::MessageContainerT> _o = std::unique_ptr<chre::fbs::MessageContainerT>(new MessageContainerT());
   UnPackTo(_o.get(), _resolver);
@@ -11383,10 +11249,6 @@ inline bool VerifyChreMessage(flatbuffers::Verifier &verifier, const void *obj, 
       auto ptr = reinterpret_cast<const chre::fbs::DataFlowAlert *>(obj);
       return verifier.VerifyTable(ptr);
     }
-    case ChreMessage::ConfigureMemoryPoolsRequest: {
-      auto ptr = reinterpret_cast<const chre::fbs::ConfigureMemoryPoolsRequest *>(obj);
-      return verifier.VerifyTable(ptr);
-    }
     default: return true;
   }
 }
@@ -11625,10 +11487,6 @@ inline void *ChreMessageUnion::UnPack(const void *obj, ChreMessage type, const f
       auto ptr = reinterpret_cast<const chre::fbs::DataFlowAlert *>(obj);
       return ptr->UnPack(resolver);
     }
-    case ChreMessage::ConfigureMemoryPoolsRequest: {
-      auto ptr = reinterpret_cast<const chre::fbs::ConfigureMemoryPoolsRequest *>(obj);
-      return ptr->UnPack(resolver);
-    }
     default: return nullptr;
   }
 }
@@ -11855,10 +11713,6 @@ inline flatbuffers::Offset<void> ChreMessageUnion::Pack(flatbuffers::FlatBufferB
       auto ptr = reinterpret_cast<const chre::fbs::DataFlowAlertT *>(value);
       return CreateDataFlowAlert(_fbb, ptr, _rehasher).Union();
     }
-    case ChreMessage::ConfigureMemoryPoolsRequest: {
-      auto ptr = reinterpret_cast<const chre::fbs::ConfigureMemoryPoolsRequestT *>(value);
-      return CreateConfigureMemoryPoolsRequest(_fbb, ptr, _rehasher).Union();
-    }
     default: return 0;
   }
 }
@@ -12083,10 +11937,6 @@ inline ChreMessageUnion::ChreMessageUnion(const ChreMessageUnion &u) : type(u.ty
     }
     case ChreMessage::DataFlowAlert: {
       FLATBUFFERS_ASSERT(false);  // chre::fbs::DataFlowAlertT not copyable.
-      break;
-    }
-    case ChreMessage::ConfigureMemoryPoolsRequest: {
-      value = new chre::fbs::ConfigureMemoryPoolsRequestT(*reinterpret_cast<chre::fbs::ConfigureMemoryPoolsRequestT *>(u.value));
       break;
     }
     default:
@@ -12368,11 +12218,6 @@ inline void ChreMessageUnion::Reset() {
     }
     case ChreMessage::DataFlowAlert: {
       auto ptr = reinterpret_cast<chre::fbs::DataFlowAlertT *>(value);
-      delete ptr;
-      break;
-    }
-    case ChreMessage::ConfigureMemoryPoolsRequest: {
-      auto ptr = reinterpret_cast<chre::fbs::ConfigureMemoryPoolsRequestT *>(value);
       delete ptr;
       break;
     }
