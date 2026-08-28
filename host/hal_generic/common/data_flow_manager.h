@@ -147,6 +147,19 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   addOffloadSink(const DataFlowSinkRegistrationParams &params) EXCLUDES(mLock);
 
   /**
+   * Updates the metadata offset for an offload sink on a data flow.
+   *
+   * @param dataFlowId The ID of the data flow.
+   * @param sink The sink endpoint of the data flow.
+   * @param metadataOffsetBytes The offset of the sink metadata in its shared data region.
+   * @return pw::OkStatus() on success, otherwise:
+   *   - pw::Status::NotFound() if the data flow or sink is not found.
+   */
+  virtual pw::Status updateOffloadSinkMetadataOffset(
+      DataFlowId dataFlowId, EndpointId sink, uint32_t metadataOffsetBytes)
+      EXCLUDES(mLock);
+
+  /**
    * Initializes the state for a host sink on a data flow.
    *
    * If the data flow hasn't previously been shared with a host endpoint,

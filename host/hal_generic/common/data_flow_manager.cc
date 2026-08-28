@@ -494,6 +494,26 @@ DataFlowManager::addOffloadSink(const DataFlowSinkRegistrationParams &params) {
       std::move(region));
 }
 
+pw::Status DataFlowManager::updateOffloadSinkMetadataOffset(
+    DataFlowId dataFlowId, EndpointId sink, uint32_t metadataOffsetBytes) {
+  std::lock_guard lock(mLock);
+  auto dataFlowIt = mIdToDataFlow.find(dataFlowId);
+  if (dataFlowIt == mIdToDataFlow.end()) {
+    LOGE("Data flow (0x%" PRIx64 ", %" PRId32 ") not found", dataFlowId.hubId,
+         dataFlowId.id);
+    return pw::Status::NotFound();
+  }
+  auto sinkIt = dataFlowIt->second->sinks.find(sink);
+  if (sinkIt == dataFlowIt->second->sinks.end()) {
+    LOGE("Sink (0x%" PRIx64 ", 0x%" PRIx64
+         ") not registered on data flow (0x%" PRIx64 ", %" PRId32 ")",
+         sink.hubId, sink.id, dataFlowId.hubId, dataFlowId.id);
+    return pw::Status::NotFound();
+  }
+  sinkIt->second.metadataOffsetBytes = metadataOffsetBytes;
+  return pw::OkStatus();
+}
+
 pw::Result<DataFlowSinkContext> DataFlowManager::addHostSink(
     DataFlowId dataFlowId, EndpointId source, EndpointId sink,
     int32_t primaryRegionId, int32_t sinkMetadataRegionId,

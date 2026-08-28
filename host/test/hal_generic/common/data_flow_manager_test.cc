@@ -384,6 +384,32 @@ TEST_F(DataFlowManagerTest, AddOffloadSinkFailures) {
             pw::Status::AlreadyExists());
 }
 
+TEST_F(DataFlowManagerTest, UpdateOffloadSinkMetadataOffset) {
+  EndpointId source{.id = 1, .hubId = kHubId};
+  ASSERT_RESULT_OK_AND_ASSIGN(DataFlowId flowId,
+                              createHostSourceDataFlow(source, kRegionId));
+
+  EndpointId sink{.id = 2, .hubId = kSinkHubId};
+  addOffloadSink(flowId, source, sink);
+
+  // Success
+  EXPECT_EQ(
+      mDataFlowManager->updateOffloadSinkMetadataOffset(flowId, sink, 0x200),
+      pw::OkStatus());
+
+  // Data flow not found
+  DataFlowId unknownFlowId{.hubId = kHubId, .id = 999};
+  EXPECT_EQ(
+      mDataFlowManager->updateOffloadSinkMetadataOffset(unknownFlowId, sink, 0x200),
+      pw::Status::NotFound());
+
+  // Sink not registered on data flow
+  EndpointId unknownSink{.id = 999, .hubId = kSinkHubId};
+  EXPECT_EQ(
+      mDataFlowManager->updateOffloadSinkMetadataOffset(flowId, unknownSink, 0x200),
+      pw::Status::NotFound());
+}
+
 TEST_F(DataFlowManagerTest, RemoveDataFlowHostSource) {
   EndpointId source{.id = 1, .hubId = kHubId};
   ASSERT_RESULT_OK_AND_ASSIGN(DataFlowId flowId,

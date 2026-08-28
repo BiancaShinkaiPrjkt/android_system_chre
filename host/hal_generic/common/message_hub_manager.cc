@@ -352,6 +352,9 @@ pw::Result<DataFlowSinkRegistrationParams> HostHub::addSinkToDataFlow(
                                                  params.sinkId));
     return pw::Status::Internal();
   }
+  PW_TRY(mManager.mDataFlowManager->updateOffloadSinkMetadataOffset(
+      params.context.id, params.sinkId,
+      static_cast<uint32_t>(completeParams.context.metadataOffsetBytes)));
   // Validate the request again and assemble the complete registration
   // parameters.
   PW_TRY(checkValidLocked());
