@@ -2259,64 +2259,6 @@ void logOffsetError(const char *methodName, const char *variableName) {
   PW_LOG_ERROR("%s: %s is nullptr", methodName, variableName);
 }
 
-void setPendingWrite(ProducerDesc &desc, uint32_t value) {
-  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
-  ::chre::AtomicUint32Ref(*reinterpret_cast<uint32_t *>(desc.reserved.data()))
-      .store(value);
-}
-
-uint32_t getPendingWrite(const ProducerDesc &desc) {
-  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
-  return ::chre::AtomicUint32Ref(
-             *reinterpret_cast<const uint32_t *>(desc.reserved.data()))
-      .load();
-}
-
-void setWriteIndexOnSkip(BlockHeader &block, uint32_t value) {
-  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
-  ::chre::AtomicUint32Ref(*reinterpret_cast<uint32_t *>(block.reserved.data()))
-      .store(value);
-}
-
-uint32_t getWriteIndexOnSkip(const BlockHeader &block) {
-  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
-  return ::chre::AtomicUint32Ref(
-             *reinterpret_cast<const uint32_t *>(block.reserved.data()))
-      .load();
-}
-
-void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value) {
-  static_assert(sizeof(BlockHeader::reserved) >= 8);
-  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
-  ::chre::AtomicUint32Ref(
-      *reinterpret_cast<uint32_t *>(block.reserved.data() + 4))
-      .store(value);
-}
-
-uint32_t getPrevBlockOffsetBytes(const BlockHeader &block) {
-  static_assert(sizeof(BlockHeader::reserved) >= 8);
-  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
-  return ::chre::AtomicUint32Ref(
-             *reinterpret_cast<const uint32_t *>(block.reserved.data() + 4))
-      .load();
-}
-
-void setProducerDescEpoch(ProducerDesc &desc, uint32_t value) {
-  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
-  static_assert(sizeof(ProducerDesc::reserved) >= 8);
-  ::chre::AtomicUint32Ref(
-      *reinterpret_cast<uint32_t *>(desc.reserved.data() + 4))
-      .store(value);
-}
-
-uint32_t getProducerDescEpoch(const ProducerDesc &desc) {
-  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
-  static_assert(sizeof(ProducerDesc::reserved) >= 8);
-  return ::chre::AtomicUint32Ref(
-             *reinterpret_cast<const uint32_t *>(desc.reserved.data() + 4))
-      .load();
-}
-
 }  // namespace internal
 
 namespace {

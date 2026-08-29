@@ -275,14 +275,23 @@ struct ScopedMemoryAccess {
  * @param desc The producer descriptor.
  * @param value The value to set for the pendingWrite field.
  */
-void setPendingWrite(ProducerDesc &desc, uint32_t value);
+inline void setPendingWrite(ProducerDesc &desc, uint32_t value) {
+  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
+  ::chre::AtomicUint32Ref(*reinterpret_cast<uint32_t *>(desc.reserved.data()))
+      .store(value);
+}
 
 /**
  * @return The value of the pendingWrite field in ProducerDesc reserved storage.
  *
  * @param desc The producer descriptor.
  */
-uint32_t getPendingWrite(const ProducerDesc &desc);
+inline uint32_t getPendingWrite(const ProducerDesc &desc) {
+  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
+  return ::chre::AtomicUint32Ref(
+             *reinterpret_cast<const uint32_t *>(desc.reserved.data()))
+      .load();
+}
 
 /**
  * Sets the value of the writeIndexOnSkip field in BlockHeader reserved storage.
@@ -290,7 +299,11 @@ uint32_t getPendingWrite(const ProducerDesc &desc);
  * @param block The block header.
  * @param value The value to set for the writeIndexOnSkip field.
  */
-void setWriteIndexOnSkip(BlockHeader &block, uint32_t value);
+inline void setWriteIndexOnSkip(BlockHeader &block, uint32_t value) {
+  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
+  ::chre::AtomicUint32Ref(*reinterpret_cast<uint32_t *>(block.reserved.data()))
+      .store(value);
+}
 
 /**
  * @return The value of the writeIndexOnSkip field in BlockHeader reserved
@@ -298,7 +311,12 @@ void setWriteIndexOnSkip(BlockHeader &block, uint32_t value);
  *
  * @param block The block header.
  */
-uint32_t getWriteIndexOnSkip(const BlockHeader &block);
+inline uint32_t getWriteIndexOnSkip(const BlockHeader &block) {
+  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
+  return ::chre::AtomicUint32Ref(
+             *reinterpret_cast<const uint32_t *>(block.reserved.data()))
+      .load();
+}
 
 /**
  * Sets the value of the prevBlockOffsetBytes field in BlockHeader reserved
@@ -307,7 +325,13 @@ uint32_t getWriteIndexOnSkip(const BlockHeader &block);
  * @param block The block header.
  * @param value The value to set for the prevBlockOffsetBytes field.
  */
-void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value);
+inline void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value) {
+  static_assert(sizeof(BlockHeader::reserved) >= 8);
+  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
+  ::chre::AtomicUint32Ref(
+      *reinterpret_cast<uint32_t *>(block.reserved.data() + 4))
+      .store(value);
+}
 
 /**
  * @return The value of the prevBlockOffsetBytes field in BlockHeader reserved
@@ -315,7 +339,13 @@ void setPrevBlockOffsetBytes(BlockHeader &block, uint32_t value);
  *
  * @param block The block header.
  */
-uint32_t getPrevBlockOffsetBytes(const BlockHeader &block);
+inline uint32_t getPrevBlockOffsetBytes(const BlockHeader &block) {
+  static_assert(sizeof(BlockHeader::reserved) >= 8);
+  static_assert(offsetof(BlockHeader, reserved) % 4 == 0);
+  return ::chre::AtomicUint32Ref(
+             *reinterpret_cast<const uint32_t *>(block.reserved.data() + 4))
+      .load();
+}
 
 /**
  * Sets the value of the epoch field in ProducerDesc reserved storage.
@@ -328,14 +358,26 @@ uint32_t getPrevBlockOffsetBytes(const BlockHeader &block);
  * @param desc The producer descriptor.
  * @param value The value to set for the epoch field.
  */
-void setProducerDescEpoch(ProducerDesc &desc, uint32_t value);
+inline void setProducerDescEpoch(ProducerDesc &desc, uint32_t value) {
+  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
+  static_assert(sizeof(ProducerDesc::reserved) >= 8);
+  ::chre::AtomicUint32Ref(
+      *reinterpret_cast<uint32_t *>(desc.reserved.data() + 4))
+      .store(value);
+}
 
 /**
  * @return The value of the epoch field in ProducerDesc reserved storage.
  *
  * @param desc The producer descriptor.
  */
-uint32_t getProducerDescEpoch(const ProducerDesc &desc);
+inline uint32_t getProducerDescEpoch(const ProducerDesc &desc) {
+  static_assert(offsetof(ProducerDesc, reserved) % 4 == 0);
+  static_assert(sizeof(ProducerDesc::reserved) >= 8);
+  return ::chre::AtomicUint32Ref(
+             *reinterpret_cast<const uint32_t *>(desc.reserved.data() + 4))
+      .load();
+}
 
 /** Base class for Producers of any ElementType. */
 class ProducerBase {
@@ -1525,6 +1567,34 @@ inline void ProducerBase::forEachBlock(Function callback) const {
   } while (curr != nullptr && curr != mTailBlock && count < mBlockCount);
 }
 
+/**
+ * Safely casts an offset within a shared memory region to a pointer of type T.
+ *
+ * Checks that the base is non-null, that the offset is valid (not kOffsetInvalid),
+ * that the entire object fits within the region boundaries, and that the address
+ * satisfies the alignment requirement of T.
+ *
+ * @param base The base address of the shared memory region.
+ * @param regionSize The size of the shared memory region in bytes.
+ * @param offset The byte offset from base.
+ * @return A pointer to T if valid, or nullptr if bounds or alignment checks fail.
+ */
+template <typename T>
+inline T *fromOffsetSafe(uintptr_t base, size_t regionSize, uint32_t offset,
+                         size_t objectSize = sizeof(T),
+                         size_t objectAlignment = alignof(T)) {
+  if (base == 0 || offset == kOffsetInvalid) {
+    return nullptr;
+  }
+  if (objectSize <= regionSize && offset <= regionSize - objectSize) {
+    uintptr_t addr = base + offset;
+    if (objectAlignment == 0 || (addr % objectAlignment) == 0) {
+      return reinterpret_cast<T *>(addr);
+    }
+  }
+  return nullptr;
+}
+
 // Returns a pointer to the object at given offset from shmemBase or nullptr.
 template <typename ObjType>
 inline constexpr pw::Result<ObjType *> fromOffset(
@@ -1535,13 +1605,12 @@ inline constexpr pw::Result<ObjType *> fromOffset(
   if (offset == kOffsetInvalid && allowNull) {
     return nullptr;
   }
-  if (offset != kOffsetInvalid && layout.size() <= region.size &&
-      offset <= region.size - layout.size()) {
-    // All objects that would be accessed this way are allocated with fixed
-    // alignment, however we should still check against bad values at runtime.
-    if (auto addr = region.base + offset; !(addr & (layout.alignment() - 1))) {
-      return reinterpret_cast<ObjType *>(addr);
-    }
+  // All objects that would be accessed this way are allocated with fixed alignment,
+  // however we should still check against bad values at runtime.
+  auto *ptr = fromOffsetSafe<ObjType>(region.base, region.size, offset,
+                                      layout.size(), layout.alignment());
+  if (ptr != nullptr) {
+    return ptr;
   }
   internal::logOffsetError(methodName, fieldName);
   return pw::Status::Internal();

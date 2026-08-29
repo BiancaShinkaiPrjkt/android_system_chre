@@ -143,6 +143,9 @@ class MockDataFlowManager : public DataFlowManager {
       (pw::Result<std::pair<DataFlowInfo, std::optional<SharedDataRegion>>>),
       addOffloadSink, (const DataFlowSinkRegistrationParams &params),
       (override));
+  MOCK_METHOD(pw::Status, updateOffloadSinkMetadataOffset,
+              (DataFlowId flowId, EndpointId sink, uint32_t metadataOffsetBytes),
+              (override));
   MOCK_METHOD(pw::Result<DataFlowSinkContext>, addHostSink,
               (DataFlowId flowId, EndpointId source, EndpointId sink,
                int32_t primaryRegionId, int32_t sinkMetadataRegionId,
@@ -909,6 +912,10 @@ TEST_F(MessageHubManagerTest, AddSinkToHostSourceDataFlow) {
       }));
 
   const int32_t kSinkMetadataOffsetBytes = 1024;
+  EXPECT_CALL(*mDataFlowManager,
+              updateOffloadSinkMetadataOffset(params.context.id, params.sinkId,
+                                              kSinkMetadataOffsetBytes))
+      .WillOnce(Return(pw::OkStatus()));
   auto callback = SharedRefBase::make<MockRegisterOffloadSinkCallback>();
   EXPECT_CALL(*callback, addSinkInRegion(_, _))
       .WillOnce(Invoke([](const std::optional<SharedDataRegion> &,
@@ -941,6 +948,10 @@ TEST_F(MessageHubManagerTest, AddSinkToHostSourceDataFlowWithRegion) {
       }));
 
   const int32_t kSinkMetadataOffsetBytes = 1024;
+  EXPECT_CALL(*mDataFlowManager,
+              updateOffloadSinkMetadataOffset(params.context.id, params.sinkId,
+                                              kSinkMetadataOffsetBytes))
+      .WillOnce(Return(pw::OkStatus()));
   auto callback = SharedRefBase::make<MockRegisterOffloadSinkCallback>();
   EXPECT_CALL(*callback, addSinkInRegion(_, _))
       .WillOnce(Invoke([](const std::optional<SharedDataRegion> &region,
@@ -975,6 +986,10 @@ TEST_F(MessageHubManagerTest, AddSinkToHostSourceDataFlowWithSession) {
       }));
 
   const int32_t kSinkMetadataOffsetBytes = 1024;
+  EXPECT_CALL(*mDataFlowManager,
+              updateOffloadSinkMetadataOffset(params.context.id, params.sinkId,
+                                              kSinkMetadataOffsetBytes))
+      .WillOnce(Return(pw::OkStatus()));
   auto callback = SharedRefBase::make<MockRegisterOffloadSinkCallback>();
   EXPECT_CALL(*callback, addSinkInRegion(_, _))
       .WillOnce(Invoke([](const std::optional<SharedDataRegion> &,

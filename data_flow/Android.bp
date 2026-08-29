@@ -33,6 +33,7 @@ cc_library {
     ],
     srcs: [
         "bitmap_buddy_allocator.cc",
+        "data_flow_inspection_util.cc",
         "host/*.cc",
         "data_flow_allocator.cc",
         "non_intrusive_pool.cc",
@@ -81,10 +82,12 @@ cc_test_host {
     srcs: [
         "bitmap_buddy_allocator.cc",
         "data_flow_allocator.cc",
+        "data_flow_inspection_util.cc",
         "non_intrusive_pool.cc",
         "host/*.cc",
         "queue.cc",
         "test/bitmap_buddy_allocator_test.cc",
+        "test/data_flow_inspection_util_test.cc",
         "test/host/notification_manager_test.cc",
         "test/host/region_manager_test.cc",
         "test/queue_test.cc",
